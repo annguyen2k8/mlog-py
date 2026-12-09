@@ -3217,10 +3217,14 @@ MLOG_EXPORTS: Set[str] = (
         "Array",
         "beta",
         "BuiltinVarToken",
+        "analyze_content",
         "compile_py",
         "CompileResult",
         "ColorChannels",
         "content",
+        "ContentDependency",
+        "ContentDependencyReport",
+        "ContentReferenceLocation",
         "decompile",
         "decompile_with_source_map",
         "IntEnum",
@@ -3229,6 +3233,7 @@ MLOG_EXPORTS: Set[str] = (
         "main",
         "null",
         "raw",
+        "UnknownContentReference",
         "Vars",
         "__version__",
         "_ControlCallable",
@@ -3275,6 +3280,14 @@ def generate_pyi() -> str:
     lines.append("from typing import Any, Dict, List, Literal, NamedTuple, Optional, Tuple, Union, overload")
     lines.append("from . import beta as beta")
     lines.append("from . import content as content")
+    lines.append(
+        "from mlog.content_analyzer import ("
+        "ContentDependency as ContentDependency, "
+        "ContentDependencyReport as ContentDependencyReport, "
+        "ContentReferenceLocation as ContentReferenceLocation, "
+        "UnknownContentReference as UnknownContentReference, "
+        "analyze_content as analyze_content)"
+    )
     lines.append("from mlog.content import BlockDef, ItemDef, LiquidDef, StatusEffectDef, TeamDef, UnitDef, WeatherDef")
     lines.append("from .decompiler.sourcemap import SourceMap as SourceMap")
     lines.append("from .ir import IRNode as IRNode")

@@ -130,6 +130,13 @@ from .validator import MlogValidator, ValidationError
 from .comments import transform_comments_to_print
 from . import beta
 from . import content
+from .content_analyzer import (
+    ContentDependency,
+    ContentDependencyReport,
+    ContentReferenceLocation,
+    UnknownContentReference,
+    analyze_content,
+)
 from .decompiler import decompile, decompile_with_source_map
 
 # Null constant representing null in Mindustry Logic

@@ -18,6 +18,7 @@ _SUBMODULES = (
     "compiler",
     "constants",
     "content",
+    "content_analyzer",
     "emitter",
     "errors",
     "extract_content",

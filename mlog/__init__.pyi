@@ -8,6 +8,7 @@ from enum import Enum, IntEnum as IntEnum
 from typing import Any, Dict, List, Literal, NamedTuple, Optional, Tuple, Union, overload
 from . import beta as beta
 from . import content as content
+from mlog.content_analyzer import (ContentDependency as ContentDependency, ContentDependencyReport as ContentDependencyReport, ContentReferenceLocation as ContentReferenceLocation, UnknownContentReference as UnknownContentReference, analyze_content as analyze_content)
 from mlog.content import BlockDef, ItemDef, LiquidDef, StatusEffectDef, TeamDef, UnitDef, WeatherDef
 from .decompiler.sourcemap import SourceMap as SourceMap
 from .ir import IRNode as IRNode
@@ -2009,6 +2010,9 @@ __all__ = [
     "ColorChannels",
     "CompileResult",
     "Condition",
+    "ContentDependency",
+    "ContentDependencyReport",
+    "ContentReferenceLocation",
     "ControlProperty",
     "CutsceneAction",
     "DrawType",
@@ -2035,6 +2039,7 @@ __all__ = [
     "TileLayer",
     "UnitControl",
     "Units",
+    "UnknownContentReference",
     "Vars",
     "Weathers",
     "_ControlCallable",
@@ -2052,6 +2057,7 @@ __all__ = [
     "_UnitControlCallable",
     "_UnitLocateCallable",
     "__version__",
+    "analyze_content",
     "beta",
     "bullet",
     "clientdata",

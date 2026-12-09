@@ -317,6 +317,8 @@ See [`examples/compiler/content_aware_dsl.py`](examples/compiler/content_aware_d
 
 For reverse translation, pass `content_aware=True` to `decompile(...)` / `decompile_with_source_map(...)` (or `--content-aware` in CLI) to resolve unambiguous Mindustry content tokens to `mlog.content` paths (`content.items.copper`, `content.units.ground.dagger`, `content.blocks.turret.duo`, etc.) instead of raw strings. Default mode (`content_aware=False`) remains unchanged; unknown, ambiguous, quoted string literals, or `content`-shadowed programs are left untouched for safety. See [`examples/decompiler/content_aware_decompile.py`](examples/decompiler/content_aware_decompile.py).
 
+To inspect which Mindustry content a Python DSL script or `.mlog` file depends on, use `analyze_content(...)` -> `ContentDependencyReport` (supporting `.items`, `.blocks`, `.units`, `.liquids`, `.status_effects`, `.teams`, `.weathers`, `.unknown_references`, `.to_json()`, and `.to_markdown()`). See [`examples/content_dependency_analysis.py`](examples/content_dependency_analysis.py).
+
 ---
 
 ## Testing & Verification
