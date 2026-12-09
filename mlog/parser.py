@@ -2,10 +2,111 @@
 
 import ast
 import difflib
-from typing import Set, Union
+from typing import Dict, Optional, Set, Tuple, Union
 
+from .content import ContentDef, content as _mlog_content
 from .errors import CompileError, SourceLocation
 from .metadata import ALLOWED_INTRINSICS, MLOG_EXPORTS
+
+CONTENT_COLLECTION_NAMES: Tuple[str, ...] = (
+    "items",
+    "liquids",
+    "blocks",
+    "units",
+    "status_effects",
+    "weathers",
+    "teams",
+    "sectors",
+    "planets",
+    "unit_commands",
+    "unit_stances",
+)
+
+CONTENT_MODULE_EXPORTS: Set[str] = {
+    "content",
+    *CONTENT_COLLECTION_NAMES,
+    "ContentType",
+    "BlockCategory",
+    "UnitCategory",
+}
+
+
+def resolve_content_attr_chain(
+    node: ast.Attribute,
+    content_aliases: Set[str],
+    collection_aliases: Dict[str, str],
+    filename: str = "<stdin>",
+) -> Optional[Tuple[str, str, Optional[ContentDef], Optional[str]]]:
+    """Resolve a static ``mlog.content`` attribute chain.
+
+    Returns ``(kind, collection_name, content_def, prop_name)`` where ``kind``
+    is ``"collection"``, ``"def"``, or ``"prop"``, or ``None`` if *node* does
+    not start with a known content root. Raises ``CompileError`` on invalid
+    collection, member, or property names.
+    """
+    parts = []
+    cur: ast.AST = node
+    while isinstance(cur, ast.Attribute):
+        parts.append(cur.attr)
+        cur = cur.value
+    if not isinstance(cur, ast.Name):
+        return None
+    parts.append(cur.id)
+    parts.reverse()
+
+    rest: Optional[list] = None
+    if len(parts) >= 3 and parts[0] == "src" and parts[1] == "mlog" and parts[2] == "content":
+        rest = parts[3:]
+    elif len(parts) >= 2 and parts[0] == "mlog" and parts[1] == "content":
+        rest = parts[2:]
+    elif parts[0] in content_aliases:
+        rest = parts[1:]
+    elif parts[0] in collection_aliases:
+        rest = [collection_aliases[parts[0]], *parts[1:]]
+    else:
+        return None
+
+    if not rest:
+        return None
+
+    loc = get_loc(node, filename)
+    collection_name = rest[0]
+    if collection_name not in CONTENT_COLLECTION_NAMES:
+        matches = difflib.get_close_matches(collection_name, CONTENT_COLLECTION_NAMES, n=1)
+        hint = f". Did you mean '{matches[0]}'?" if matches else ""
+        raise CompileError(f"unknown content collection '{collection_name}'{hint}", loc)
+
+    if len(rest) == 1:
+        return ("collection", collection_name, None, None)
+
+    coll = getattr(_mlog_content, collection_name)
+    member_name = rest[1]
+    cdef = coll._by_attr.get(member_name) or coll._by_name.get(member_name)
+    if cdef is None:
+        candidates = list(coll._by_attr.keys())
+        matches = difflib.get_close_matches(member_name, candidates, n=1)
+        hint = f". Did you mean '{collection_name}.{matches[0]}'?" if matches else ""
+        raise CompileError(f"unknown {collection_name} content '{member_name}'{hint}", loc)
+
+    if len(rest) == 2:
+        return ("def", collection_name, cdef, None)
+
+    if len(rest) == 3:
+        prop_name = rest[2]
+        if prop_name.startswith("_") or not hasattr(cdef, prop_name):
+            raise CompileError(
+                f"unknown property '{prop_name}' on {cdef.content_type.value} '{cdef.name}'",
+                loc,
+            )
+        val = getattr(cdef, prop_name)
+        if val is not None and not isinstance(val, (str, int, float, bool)):
+            raise CompileError(
+                f"property '{prop_name}' on {cdef.content_type.value} '{cdef.name}' is not a compile-time scalar constant",
+                loc,
+            )
+        return ("prop", collection_name, cdef, prop_name)
+
+    raise CompileError("unsupported nested attribute access on content definition", loc)
 
 
 # Mapping of ast node types to human-readable names for error reporting
@@ -84,6 +185,8 @@ class ASTValidator(ast.NodeVisitor):
         self.beta_block_array_symbols: Set[str] = set()
         self.legacy_array_symbols: Set[str] = set()
         self.beta_module_aliases: Set[str] = {"beta"}
+        self.content_module_aliases: Set[str] = set()
+        self.content_collection_aliases: Dict[str, str] = {}
 
     def error(self, msg: str, node: ast.AST):
         loc = get_loc(node, self.filename)
@@ -98,8 +201,25 @@ class ASTValidator(ast.NodeVisitor):
                 for alias in stmt.names:
                     if alias.name in ("mlog.beta", "src.mlog.beta"):
                         self.beta_module_aliases.add(alias.asname or "beta")
+                    elif alias.name in ("mlog.content", "src.mlog.content"):
+                        if alias.asname:
+                            self.content_module_aliases.add(alias.asname)
+                        else:
+                            self.content_module_aliases.add("content")
             elif isinstance(stmt, ast.ImportFrom):
-                if stmt.module in ("mlog.beta", "src.mlog.beta", "beta"):
+                if stmt.module in ("mlog.content", "src.mlog.content", "content"):
+                    for alias in stmt.names:
+                        imported = alias.name
+                        target = alias.asname or alias.name
+                        if imported == "content":
+                            self.content_module_aliases.add(target)
+                        elif imported in CONTENT_COLLECTION_NAMES:
+                            self.content_collection_aliases[target] = imported
+                        elif imported == "*":
+                            self.content_module_aliases.add("content")
+                            for cname in CONTENT_COLLECTION_NAMES:
+                                self.content_collection_aliases[cname] = cname
+                elif stmt.module in ("mlog.beta", "src.mlog.beta", "beta"):
                     for alias in stmt.names:
                         imported = alias.name
                         target = alias.asname or alias.name
@@ -125,6 +245,9 @@ class ASTValidator(ast.NodeVisitor):
                         elif imported == "*":
                             self.legacy_array_symbols.add("Array")
                             self.beta_array_symbols.discard("Array")
+                            self.content_module_aliases.add("content")
+                        elif imported == "content":
+                            self.content_module_aliases.add(target)
         extract_int_enums(node, self.filename, registry=self.constant_registry)
         if self.allow_functions:
             for stmt in node.body:
@@ -228,6 +351,10 @@ class ASTValidator(ast.NodeVisitor):
                 if alias.asname is not None and alias.asname not in ("beta", alias.name):
                     self.error(f"import aliasing ('as {alias.asname}') is not supported; use 'as beta' or direct import", node)
                 continue
+            if alias.name in ("mlog.content", "src.mlog.content"):
+                if alias.asname is not None and alias.asname not in ("content", alias.name):
+                    self.error(f"import aliasing ('as {alias.asname}') is not supported; use 'as content' or direct import", node)
+                continue
             if alias.name not in ("mlog", "src.mlog", "mlog_registry", "src.mlog_registry"):
                 self.error("unsupported Python feature: import statement", node)
 
@@ -238,6 +365,18 @@ class ASTValidator(ast.NodeVisitor):
                     self.error(f"cannot import name '{alias.name}' from 'enum': only 'IntEnum' is supported in MVP", node)
                 if alias.asname is not None and alias.asname != alias.name:
                     self.error(f"import aliasing ('as {alias.asname}') is not supported", node)
+            return
+
+        if node.module in ("mlog.content", "src.mlog.content", "content"):
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                if alias.asname is not None and alias.asname != alias.name:
+                    self.error(f"import aliasing ('as {alias.asname}') is not supported", node)
+                if alias.name not in CONTENT_MODULE_EXPORTS:
+                    matches = difflib.get_close_matches(alias.name, list(CONTENT_MODULE_EXPORTS), n=1)
+                    hint = f". Did you mean '{matches[0]}'?" if matches else ""
+                    self.error(f"cannot import name '{alias.name}' from '{node.module}'{hint}", node)
             return
 
         if node.module in ("mlog.beta", "src.mlog.beta", "beta"):
@@ -270,6 +409,13 @@ class ASTValidator(ast.NodeVisitor):
 
     def visit_Attribute(self, node: ast.Attribute):
         from .mlog_registry import ENUM_CLASS_TO_REGISTRY, BUILTIN_VARIABLES_DATA
+        if resolve_content_attr_chain(
+            node,
+            self.content_module_aliases,
+            self.content_collection_aliases,
+            self.filename,
+        ) is not None:
+            return
         if isinstance(node.value, ast.Attribute) and isinstance(node.value.value, ast.Name):
             if node.value.value.id in ("mlog", "src.mlog") and node.value.attr == "beta":
                 BETA_METHODS = {"LocalArray", "BlockArray", "Array"}

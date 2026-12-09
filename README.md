@@ -298,6 +298,23 @@ print(content.sectors_on_planet("serpulo"))
 
 See [`examples/content_discovery.py`](examples/content_discovery.py) for a complete runnable walkthrough.
 
+`mlog.content` definitions also integrate directly with the mlog DSL (`sensor`, `ubind`, `ucontrol`, `ulocate`, `setblock`, `spawn`, `status`, `fetch`, `query`, `weathersense`, `weatherset`, `control.config`, `lookup` via `.logic_id`) with static category validation in both the compiler and `.pyi` type stubs:
+
+```python
+from mlog import control, lookup, sensor, ubind, ucontrol, ulocate
+from mlog.content import blocks, items, units
+
+ubind(units.flare)
+copper = sensor("core1", items.copper)
+item0 = lookup.item(items.copper.logic_id)
+ore_x, ore_y, found = ulocate.ore(items.copper)
+if found:
+    ucontrol.build(ore_x, ore_y, blocks.conveyor, 0, 0)
+control.config("sorter1", items.silicon)
+```
+
+See [`examples/compiler/content_aware_dsl.py`](examples/compiler/content_aware_dsl.py) for a compilable example.
+
 ---
 
 ## Testing & Verification

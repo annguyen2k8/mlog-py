@@ -34,6 +34,7 @@ These examples show how to write Python code that compiles directly into Mindust
 | [`functions.py`](compiler/functions.py) | Custom Procedures | Defining reusable functions with arguments and return values. |
 | [`roundtrip_demo.py`](compiler/roundtrip_demo.py) | Interactive Demo | Standalone script demonstrating live compilation of multiple beginner patterns. |
 | [`content_discovery.py`](content_discovery.py) | Mindustry Content API | Discovering and inspecting Items, Blocks, Units, Liquids, Status Effects, Sectors, and relationships via `mlog.content`. |
+| [`content_aware_dsl.py`](compiler/content_aware_dsl.py) | Content-Aware DSL | Using typed `mlog.content` definitions (`items`, `blocks`, `units`, `.logic_id`, `.localized_name`) directly in `sensor`, `ubind`, `ucontrol`, `ulocate`, `control`, and `lookup`. |
 
 ### How to Compile Any Example
 

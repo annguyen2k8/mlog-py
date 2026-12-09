@@ -3,23 +3,22 @@
 - **Updated**: 2026-12-09
 - **Agent**: Antigravity / Gemini 4 Hydrogen (Medium)
 - **Status**: done
-- **Goal**: Design and implement a typed, authoritative Mindustry v160.7 static Content API (`mlog.content`) for discovering, inspecting, filtering, and relating Items, Blocks, Units, Liquids, Status Effects, Sectors, Planets, Weathers, Teams, Unit Commands, and Unit Stances, with `.pyi` stubs, tests, and examples.
+- **Goal**: Integrate `mlog.content` with the `mlog` Python DSL, compiler, type stubs (`.pyi`), tests, and examples while preserving backward compatibility and decompiler roundtrips.
 
 ## Done
 
-- Built authoritative Mindustry v160.7 content extractor (`mlog/extract_content.py`, synced to `src/extract_content.py`) parsing `../Mindustry` (`v160.7` tag `17012d61d`):
-  - `core/assets/logicids.dat` (exact `logic_id` mapping: 262 blocks, 56 units, 20 items, 11 liquids).
-  - `core/assets/bundles/bundle.properties` (localized names and descriptions).
-  - `content/*.java` (`Items.java`, `Liquids.java`, `Blocks.java`, `UnitTypes.java`, `StatusEffects.java`, `SectorPresets.java`, `Planets.java`, `Weathers.java`, `SerpuloTechTree.java`, `ErekirTechTree.java`), `game/Team.java`, `ai/UnitCommand.java`, `ai/UnitStance.java`, and generated `EntityMapping.java` (for naval unit classification).
-  - Generated `mlog/content/data.py` (synced to `src/content/data.py`).
-- Implemented `mlog/content/` package (synced to `src/content/`):
-  - `models.py`: `ContentType`, `BlockCategory` (including `UTILITY = "effect"` alias), `UnitCategory` (`GROUND`, `AIR`, `NAVAL`), `ItemStack`, `ContentDef`, `ItemDef`, `LiquidDef`, `BlockDef`, `UnitDef`, `StatusEffectDef`, `SectorDef`, `PlanetDef`, `WeatherDef`, `TeamDef`, `UnitCommandDef`, `UnitStanceDef`.
-  - `registry.py`: `UnknownContentError`, `ContentCollection[T]`, `BlockCollection`, `UnitCollection`, `ContentDatabase`, singleton `content`, lookup (`get`, `require`, `by_token`, `by_logic_id`), filtering/grouping (`filter`, `search`, `by_planet`, `group_by`), and relationship discovery (`blocks_using_item`, `requirements_for`, `status_for_liquid`, `liquids_causing_status`, `status_for_weather`, `status_opposites`, `status_affinities`, `sectors_on_planet`, `planet_of_sector`, `tech_parent`, `tech_children`).
-  - `__init__.py`: Re-exports `content`, models, enums, collections, and helper functions.
-- Integrated with `mlog/__init__.py` (`from . import content`), `src/__init__.py` (`"content"`, `"extract_content"`), and `mlog/metadata.py` (synced to `src/metadata.py`):
-  - Added `"content"` to `MLOG_EXPORTS` and `generate_pyi()`.
-  - Added `generate_content_pyi()` to `mlog/metadata.py` and updated `python -m mlog.metadata` to generate `mlog/content/__init__.pyi` and `src/content/__init__.pyi`.
-- Added `tests/test_content_api.py` (11 tests), updated `tests/test_imports_and_stub.py` to check `mlog/content/__init__.pyi` sync, added runnable example `examples/content_discovery.py`, and updated `README.md` and `examples/README.md`.
+- **Parser (`mlog/parser.py`, synced to `src/parser.py`)**:
+  - Allowed `import mlog.content` / `from mlog.content import ...` (`content`, `items`, `liquids`, `blocks`, `units`, `status_effects`, `weathers`, `teams`, `sectors`, `planets`, `unit_commands`, `unit_stances`, `ContentType`, `BlockCategory`, `UnitCategory`, `*`).
+  - Added `resolve_content_attr_chain()` to validate static `content.<collection>.<member>` and `<collection>.<member>` chains as well as compile-time scalar properties (`.mlog_token`, `.logic_id`, `.name`, `.localized_name`, `.size`, etc.) with `difflib` suggestions on typos.
+- **Compiler (`mlog/compiler.py`, synced to `src/compiler.py`)**:
+  - Added `_resolve_content_def()`, `_format_content_token()`, and `_format_content_or_arg()` for strict per-operation `ContentType` validation and `.mlog_token` serialization.
+  - Integrated content-aware resolution into `compile_attribute()`, `format_team_operand()`, `format_unit_type_operand()`, `sensor`, `ubind`, `ucontrol` (`item_take`, `build`), `ulocate` (`ore`, both statement and tuple-unpacking forms), `setblock`, `spawn`, `bullet`, `status` (`status`, `status.apply`, `status.clear`), `explosion`, `setprop`, `fetch` (`unit`, `unit_count`, `build`, `build_count`, direct `fetch`), `query`, `weathersense`, `weatherset`, `control` (`config`), and `setrule`.
+  - Incompatible content categories (e.g. `BlockDef` in `ubind`/`sensor`/`ulocate.ore`, `ItemDef` in `setblock`/`ucontrol.build`, or `SectorDef` with no `mlog_token`) raise `CompileError`.
+- **Metadata & `.pyi` Stubs (`mlog/metadata.py`, synced to `src/metadata.py`, regenerated `mlog.pyi`, `mlog/__init__.pyi`, `src/mlog.pyi`)**:
+  - Imported `BlockDef`, `ItemDef`, `LiquidDef`, `StatusEffectDef`, `TeamDef`, `UnitDef`, `WeatherDef` from `mlog.content` in generated stubs and updated `INTRINSICS` and custom namespace overloads (`sensor`, `ubind`, `ucontrol`, `ulocate`, `setblock`, `spawn`, `bullet`, `status`, `explosion`, `setprop`, `fetch`, `query`, `weathersense`, `weatherset`).
+- **Tests, Examples & Docs**:
+  - Added `tests/test_content_dsl_integration.py` (6 tests covering standard & world-processor DSL ops, `.mlog_token`/`.logic_id`/`.name`, invalid content categories, backward compatibility, decompiler roundtrip, and `mypy`/`pyright` positive + negative typechecks).
+  - Added `examples/compiler/content_aware_dsl.py` and `examples/compiler/content_aware_dsl.mlog`, classified `content_aware_dsl.mlog` as `RT-OK` in `tests/test_decompiler_temporaries.py`, and updated `README.md` and `examples/README.md`.
 
 ## Next
 
@@ -31,9 +30,9 @@
 
 ## Verification
 
-- `python -m mlog.extract_content`: generated `mlog/content/data.py` and `src/content/data.py` (22 items, 11 liquids, 423 blocks [262 non-hidden], 62 units [56 playable: 26 ground, 20 air, 10 naval], 23 status effects, 46 sectors, 7 planets, 6 weathers, 7 teams, 10 unit commands, 8 unit stances).
 - `python -m mlog.metadata`: regenerated `mlog.pyi`, `mlog/__init__.pyi`, `src/mlog.pyi`, `mlog/mlog_registry.pyi`, `src/mlog_registry.pyi`, `mlog/content/__init__.pyi`, `src/content/__init__.pyi`.
-- `python -m mypy --no-native-parser --follow-imports=silent mlog/content/`: 0 issues in 4 source files.
-- `PYTHONPATH=. python examples/content_discovery.py` and `mypy --no-native-parser --follow-imports=silent examples/content_discovery.py`: exited 0, 0 issues.
-- `python -m unittest tests.test_content_api tests.test_imports_and_stub tests.test_packaging_and_wheel -v`: 39 tests, OK (including `mypy` type checks, wheel `.pyi` packaging, and Pyright clean-wheel verification).
-- `python run_tests.py --all`: Ran 1700 | Passed 1455 | Skipped 243 (JVM/Arc jars unavailable on Termux) | Failures 1 | Errors 1 (both pre-existing: `test_p5_remediation.test_crit03_loop_instruction_preservation_base_manager` hardcoded Windows path and `test_decompiler_control_flow_realworld.test_real_files_roundtrip_coverage`; 0 regressions).
+- `python -m unittest tests.test_content_dsl_integration -v`: 6 tests, OK (including `mypy` and `pyright` positive/negative checks).
+- `python -m unittest tests.test_decompiler_temporaries tests.test_packaging_and_wheel -v`: 35 tests, OK (including byte-exact roundtrip of `content_aware_dsl.mlog` and clean-wheel Pyright verification).
+- `python -m unittest tests.test_imports_and_stub tests.test_content_api -v`: 32 tests, OK.
+- `python -m mlog compile examples/compiler/content_aware_dsl.py -o examples/compiler/content_aware_dsl.mlog` and `python -m mypy --no-native-parser --follow-imports=silent examples/compiler/content_aware_dsl.py`: exited 0, 0 issues.
+- `python run_tests.py --all` (prior to adding `content_aware_dsl.mlog` to `EXPECTED_BYTE_EXACT`, verified after via `test_decompiler_temporaries`): Ran 1706 | Passed 1460 | Skipped 243 (JVM/Arc jars unavailable on Termux) | pre-existing failures only (`test_p5_remediation.test_crit03_loop_instruction_preservation_base_manager` Windows path and `test_decompiler_control_flow_realworld.test_real_files_roundtrip_coverage`).

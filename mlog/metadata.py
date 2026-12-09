@@ -1460,7 +1460,7 @@ INTRINSIC_DEFINITIONS: List[IntrinsicDef] = [
                 params=[
                     IntrinsicParam("dest", "Any"),
                     IntrinsicParam("block", "Any"),
-                    IntrinsicParam("prop", "Union[SensorProperty, str]"),
+                    IntrinsicParam("prop", "Union[SensorProperty, Items, Liquids, StatusEffects, ItemDef, LiquidDef, StatusEffectDef, str]"),
                 ],
                 return_type="Any",
                 docstring="Read property from block into dest variable (statement form).",
@@ -1468,7 +1468,7 @@ INTRINSIC_DEFINITIONS: List[IntrinsicDef] = [
             IntrinsicSignature(
                 params=[
                     IntrinsicParam("block", "Any"),
-                    IntrinsicParam("prop", "Union[SensorProperty, str]"),
+                    IntrinsicParam("prop", "Union[SensorProperty, Items, Liquids, StatusEffects, ItemDef, LiquidDef, StatusEffectDef, str]"),
                 ],
                 return_type="Any",
                 docstring="Read property from block and return result (expression form: dest = sensor(...)).",
@@ -1838,7 +1838,7 @@ INTRINSIC_DEFINITIONS: List[IntrinsicDef] = [
         valid_arg_counts=(1,),
         signatures=[
             IntrinsicSignature(
-                params=[IntrinsicParam("unit_type", "Union[Units, str]")],
+                params=[IntrinsicParam("unit_type", "Union[Units, UnitDef, str]")],
                 return_type="None",
                 docstring="Bind a unit.",
             ),
@@ -2413,10 +2413,10 @@ INTRINSIC_DEFINITIONS: List[IntrinsicDef] = [
             IntrinsicSignature(
                 params=[
                     IntrinsicParam("layer", "Union[TileLayer, str]"),
-                    IntrinsicParam("block", "Any"),
+                    IntrinsicParam("block", "Union[BlockDef, str]"),
                     IntrinsicParam("x", "Any"),
                     IntrinsicParam("y", "Any"),
-                    IntrinsicParam("team", "Any", default='"@derelict"'),
+                    IntrinsicParam("team", "Union[Teams, TeamDef, str]", default='"@derelict"'),
                     IntrinsicParam("rotation", "Any", default="0"),
                 ],
                 return_type="None",
@@ -2446,11 +2446,11 @@ INTRINSIC_DEFINITIONS: List[IntrinsicDef] = [
         signatures=[
             IntrinsicSignature(
                 params=[
-                    IntrinsicParam("type", "Union[Units, str]"),
+                    IntrinsicParam("type", "Union[Units, UnitDef, str]"),
                     IntrinsicParam("x", "Any"),
                     IntrinsicParam("y", "Any"),
                     IntrinsicParam("rotation", "Any"),
-                    IntrinsicParam("team", "Union[Teams, str]"),
+                    IntrinsicParam("team", "Union[Teams, TeamDef, str]"),
                     IntrinsicParam("effect", "Any", default="0"),
                 ],
                 return_type="Any",
@@ -2458,11 +2458,11 @@ INTRINSIC_DEFINITIONS: List[IntrinsicDef] = [
             ),
             IntrinsicSignature(
                 params=[
-                    IntrinsicParam("type", "Union[Units, str]"),
+                    IntrinsicParam("type", "Union[Units, UnitDef, str]"),
                     IntrinsicParam("x", "Any"),
                     IntrinsicParam("y", "Any"),
                     IntrinsicParam("rotation", "Any"),
-                    IntrinsicParam("team", "Union[Teams, str]"),
+                    IntrinsicParam("team", "Union[Teams, TeamDef, str]"),
                     IntrinsicParam("result", "Any"),
                     IntrinsicParam("effect", "Any", default="0"),
                 ],
@@ -2499,12 +2499,12 @@ INTRINSIC_DEFINITIONS: List[IntrinsicDef] = [
         signatures=[
             IntrinsicSignature(
                 params=[
-                    IntrinsicParam("from_", "Any"),
-                    IntrinsicParam("index", "Any"),
+                    IntrinsicParam("from_", "Union[Units, UnitDef, BlockDef, str]"),
+                    IntrinsicParam("index", "Union[Items, ItemDef, int, str]"),
                     IntrinsicParam("x", "Any"),
                     IntrinsicParam("y", "Any"),
                     IntrinsicParam("rotation", "Any"),
-                    IntrinsicParam("team", "Union[Teams, str]"),
+                    IntrinsicParam("team", "Union[Teams, TeamDef, str]"),
                     IntrinsicParam("owner", "Any", default='"null"'),
                     IntrinsicParam("damage", "Any", default="-1"),
                     IntrinsicParam("velocityScl", "Any", default="1"),
@@ -2518,12 +2518,12 @@ INTRINSIC_DEFINITIONS: List[IntrinsicDef] = [
             IntrinsicSignature(
                 params=[
                     IntrinsicParam("result", "Any"),
-                    IntrinsicParam("from_", "Any"),
-                    IntrinsicParam("index", "Any"),
+                    IntrinsicParam("from_", "Union[Units, UnitDef, BlockDef, str]"),
+                    IntrinsicParam("index", "Union[Items, ItemDef, int, str]"),
                     IntrinsicParam("x", "Any"),
                     IntrinsicParam("y", "Any"),
                     IntrinsicParam("rotation", "Any"),
-                    IntrinsicParam("team", "Union[Teams, str]"),
+                    IntrinsicParam("team", "Union[Teams, TeamDef, str]"),
                     IntrinsicParam("owner", "Any", default='"null"'),
                     IntrinsicParam("damage", "Any", default="-1"),
                     IntrinsicParam("velocityScl", "Any", default="1"),
@@ -2556,7 +2556,7 @@ INTRINSIC_DEFINITIONS: List[IntrinsicDef] = [
             IntrinsicSignature(
                 params=[
                     IntrinsicParam("clear", "Any"),
-                    IntrinsicParam("effect", "Union[StatusEffects, str]"),
+                    IntrinsicParam("effect", "Union[StatusEffects, StatusEffectDef, str]"),
                     IntrinsicParam("unit", "Any"),
                     IntrinsicParam("duration", "Any", default="0"),
                 ],
@@ -2589,7 +2589,7 @@ INTRINSIC_DEFINITIONS: List[IntrinsicDef] = [
         signatures=[
             IntrinsicSignature(
                 params=[
-                    IntrinsicParam("team", "Union[Teams, str]"),
+                    IntrinsicParam("team", "Union[Teams, TeamDef, str]"),
                     IntrinsicParam("x", "Any"),
                     IntrinsicParam("y", "Any"),
                     IntrinsicParam("radius", "Any"),
@@ -2678,7 +2678,7 @@ INTRINSIC_DEFINITIONS: List[IntrinsicDef] = [
         signatures=[
             IntrinsicSignature(
                 params=[
-                    IntrinsicParam("type", "Any"),
+                    IntrinsicParam("type", "Union[SensorProperty, Items, Liquids, StatusEffects, ItemDef, LiquidDef, StatusEffectDef, str]"),
                     IntrinsicParam("of", "Any"),
                     IntrinsicParam("value", "Any"),
                 ],
@@ -2712,7 +2712,7 @@ INTRINSIC_DEFINITIONS: List[IntrinsicDef] = [
             IntrinsicSignature(
                 params=[
                     IntrinsicParam("type", "Union[FetchType, str]"),
-                    IntrinsicParam("team", "Union[Teams, str]"),
+                    IntrinsicParam("team", "Union[Teams, TeamDef, str]"),
                     IntrinsicParam("index", "Any", default="0"),
                     IntrinsicParam("extra", "Any", default="0"),
                 ],
@@ -2723,7 +2723,7 @@ INTRINSIC_DEFINITIONS: List[IntrinsicDef] = [
                 params=[
                     IntrinsicParam("type", "Union[FetchType, str]"),
                     IntrinsicParam("result", "Any"),
-                    IntrinsicParam("team", "Union[Teams, str]"),
+                    IntrinsicParam("team", "Union[Teams, TeamDef, str]"),
                     IntrinsicParam("index", "Any", default="0"),
                     IntrinsicParam("extra", "Any", default="0"),
                 ],
@@ -2807,14 +2807,14 @@ INTRINSIC_DEFINITIONS: List[IntrinsicDef] = [
         valid_arg_counts=(1, 2),
         signatures=[
             IntrinsicSignature(
-                params=[IntrinsicParam("weather", "Union[Weathers, str]")],
+                params=[IntrinsicParam("weather", "Union[Weathers, WeatherDef, str]")],
                 return_type="Any",
                 docstring="Query whether weather event is active.",
             ),
             IntrinsicSignature(
                 params=[
                     IntrinsicParam("to", "Any"),
-                    IntrinsicParam("weather", "Union[Weathers, str]"),
+                    IntrinsicParam("weather", "Union[Weathers, WeatherDef, str]"),
                 ],
                 return_type="None",
                 docstring="Query whether weather event is active into destination variable.",
@@ -2838,7 +2838,7 @@ INTRINSIC_DEFINITIONS: List[IntrinsicDef] = [
         signatures=[
             IntrinsicSignature(
                 params=[
-                    IntrinsicParam("weather", "Union[Weathers, str]"),
+                    IntrinsicParam("weather", "Union[Weathers, WeatherDef, str]"),
                     IntrinsicParam("state", "Any", default="1"),
                 ],
                 return_type="None",
@@ -3275,6 +3275,7 @@ def generate_pyi() -> str:
     lines.append("from typing import Any, Dict, List, Literal, NamedTuple, Optional, Tuple, Union, overload")
     lines.append("from . import beta as beta")
     lines.append("from . import content as content")
+    lines.append("from mlog.content import BlockDef, ItemDef, LiquidDef, StatusEffectDef, TeamDef, UnitDef, WeatherDef")
     lines.append("from .decompiler.sourcemap import SourceMap as SourceMap")
     lines.append("from .ir import IRNode as IRNode")
     lines.append("")
@@ -3388,22 +3389,22 @@ def generate_pyi() -> str:
     for name in sorted(INTRINSICS.keys()):
         if name == "sensor":
             lines.append("@overload")
-            lines.append("def sensor(dest: Any, block: Any, prop: Union[SensorProperty, str]) -> Any:")
+            lines.append("def sensor(dest: Any, block: Any, prop: Union[SensorProperty, Items, Liquids, StatusEffects, ItemDef, LiquidDef, StatusEffectDef, str]) -> Any:")
             lines.append('    """Read property from block into dest variable (statement form)."""')
             lines.append("    ...")
             lines.append("")
             lines.append("@overload")
-            lines.append("def sensor(block: Any, prop: Union[SensorProperty, str]) -> Any:")
+            lines.append("def sensor(block: Any, prop: Union[SensorProperty, Items, Liquids, StatusEffects, ItemDef, LiquidDef, StatusEffectDef, str]) -> Any:")
             lines.append('    """Read property from block and return result (expression form: dest = sensor(...))."""')
             lines.append("    ...")
             lines.append("")
             lines.append("@overload")
-            lines.append("def sensor(block: Any, prop: Union[SensorProperty, str], *, dest: Any) -> None:")
+            lines.append("def sensor(block: Any, prop: Union[SensorProperty, Items, Liquids, StatusEffects, ItemDef, LiquidDef, StatusEffectDef, str], *, dest: Any) -> None:")
             lines.append('    """Read property from block into target dest variable (keyword statement form)."""')
             lines.append("    ...")
             lines.append("")
             lines.append("@overload")
-            lines.append("def sensor(block: Any, prop: Union[SensorProperty, str], *, out: Any) -> None:")
+            lines.append("def sensor(block: Any, prop: Union[SensorProperty, Items, Liquids, StatusEffects, ItemDef, LiquidDef, StatusEffectDef, str], *, out: Any) -> None:")
             lines.append('    """Read property from block into target out variable (keyword statement form)."""')
             lines.append("    ...")
             lines.append("")
@@ -3470,9 +3471,9 @@ def generate_pyi() -> str:
             lines.append("        status.clear(unit, StatusEffects.BURNING)")
             lines.append('        status.clear(unit, "@burning")')
             lines.append('    """')
-            lines.append("    def __call__(self, clear: Any, effect: Union[StatusEffects, str], unit: Any, duration: Any = 0) -> None: ...")
-            lines.append("    def apply(self, unit: Any, effect: Union[StatusEffects, str], duration: Any = 0) -> None: ...")
-            lines.append("    def clear(self, unit: Any, effect: Union[StatusEffects, str]) -> None: ...")
+            lines.append("    def __call__(self, clear: Any, effect: Union[StatusEffects, StatusEffectDef, str], unit: Any, duration: Any = 0) -> None: ...")
+            lines.append("    def apply(self, unit: Any, effect: Union[StatusEffects, StatusEffectDef, str], duration: Any = 0) -> None: ...")
+            lines.append("    def clear(self, unit: Any, effect: Union[StatusEffects, StatusEffectDef, str]) -> None: ...")
             lines.append("")
             lines.append("status: _StatusCallable")
             lines.append("")
@@ -3496,59 +3497,59 @@ def generate_pyi() -> str:
             lines.append('    """')
             lines.append("    def __call__(self, type_: Union[FetchType, str], target_or_team: Any, team_or_index: Any = 0, index_or_extra: Any = 0, extra: Any = 0) -> Any: ...")
             lines.append("    @overload")
-            lines.append("    def unit(self, team: Union[Teams, str], index: Any, type: Any = 0) -> Any: ...")
+            lines.append("    def unit(self, team: Union[Teams, TeamDef, str], index: Any, type: Union[Units, UnitDef, int, str] = 0) -> Any: ...")
             lines.append("    @overload")
-            lines.append("    def unit(self, team: Union[Teams, str], index: Any, dest: Any) -> None: ...")
+            lines.append("    def unit(self, team: Union[Teams, TeamDef, str], index: Any, dest: Any) -> None: ...")
             lines.append("    @overload")
-            lines.append("    def unit(self, team: Union[Teams, str], index: Any, type: Any, dest: Any) -> None: ...")
+            lines.append("    def unit(self, team: Union[Teams, TeamDef, str], index: Any, type: Union[Units, UnitDef, int, str], dest: Any) -> None: ...")
             lines.append("    @overload")
-            lines.append("    def unit_count(self, team: Union[Teams, str], type: Any = 0) -> int: ...")
+            lines.append("    def unit_count(self, team: Union[Teams, TeamDef, str], type: Union[Units, UnitDef, int, str] = 0) -> int: ...")
             lines.append("    @overload")
-            lines.append("    def unit_count(self, team: Union[Teams, str], dest: Any) -> None: ...")
+            lines.append("    def unit_count(self, team: Union[Teams, TeamDef, str], dest: Any) -> None: ...")
             lines.append("    @overload")
-            lines.append("    def unit_count(self, team: Union[Teams, str], type: Any, dest: Any) -> None: ...")
+            lines.append("    def unit_count(self, team: Union[Teams, TeamDef, str], type: Union[Units, UnitDef, int, str], dest: Any) -> None: ...")
             lines.append("    @overload")
-            lines.append("    def unitCount(self, team: Union[Teams, str], type: Any = 0) -> int: ...")
+            lines.append("    def unitCount(self, team: Union[Teams, TeamDef, str], type: Union[Units, UnitDef, int, str] = 0) -> int: ...")
             lines.append("    @overload")
-            lines.append("    def unitCount(self, team: Union[Teams, str], dest: Any) -> None: ...")
+            lines.append("    def unitCount(self, team: Union[Teams, TeamDef, str], dest: Any) -> None: ...")
             lines.append("    @overload")
-            lines.append("    def unitCount(self, team: Union[Teams, str], type: Any, dest: Any) -> None: ...")
+            lines.append("    def unitCount(self, team: Union[Teams, TeamDef, str], type: Union[Units, UnitDef, int, str], dest: Any) -> None: ...")
             lines.append("    @overload")
-            lines.append("    def player(self, team: Union[Teams, str], index: Any) -> Any: ...")
+            lines.append("    def player(self, team: Union[Teams, TeamDef, str], index: Any) -> Any: ...")
             lines.append("    @overload")
-            lines.append("    def player(self, team: Union[Teams, str], index: Any, dest: Any) -> None: ...")
+            lines.append("    def player(self, team: Union[Teams, TeamDef, str], index: Any, dest: Any) -> None: ...")
             lines.append("    @overload")
-            lines.append("    def player_count(self, team: Union[Teams, str]) -> int: ...")
+            lines.append("    def player_count(self, team: Union[Teams, TeamDef, str]) -> int: ...")
             lines.append("    @overload")
-            lines.append("    def player_count(self, team: Union[Teams, str], dest: Any) -> None: ...")
+            lines.append("    def player_count(self, team: Union[Teams, TeamDef, str], dest: Any) -> None: ...")
             lines.append("    @overload")
-            lines.append("    def playerCount(self, team: Union[Teams, str]) -> int: ...")
+            lines.append("    def playerCount(self, team: Union[Teams, TeamDef, str]) -> int: ...")
             lines.append("    @overload")
-            lines.append("    def playerCount(self, team: Union[Teams, str], dest: Any) -> None: ...")
+            lines.append("    def playerCount(self, team: Union[Teams, TeamDef, str], dest: Any) -> None: ...")
             lines.append("    @overload")
-            lines.append("    def core(self, team: Union[Teams, str], index: Any) -> Any: ...")
+            lines.append("    def core(self, team: Union[Teams, TeamDef, str], index: Any) -> Any: ...")
             lines.append("    @overload")
-            lines.append("    def core(self, team: Union[Teams, str], index: Any, dest: Any) -> None: ...")
+            lines.append("    def core(self, team: Union[Teams, TeamDef, str], index: Any, dest: Any) -> None: ...")
             lines.append("    @overload")
-            lines.append("    def core_count(self, team: Union[Teams, str]) -> int: ...")
+            lines.append("    def core_count(self, team: Union[Teams, TeamDef, str]) -> int: ...")
             lines.append("    @overload")
-            lines.append("    def core_count(self, team: Union[Teams, str], dest: Any) -> None: ...")
+            lines.append("    def core_count(self, team: Union[Teams, TeamDef, str], dest: Any) -> None: ...")
             lines.append("    @overload")
-            lines.append("    def coreCount(self, team: Union[Teams, str]) -> int: ...")
+            lines.append("    def coreCount(self, team: Union[Teams, TeamDef, str]) -> int: ...")
             lines.append("    @overload")
-            lines.append("    def coreCount(self, team: Union[Teams, str], dest: Any) -> None: ...")
+            lines.append("    def coreCount(self, team: Union[Teams, TeamDef, str], dest: Any) -> None: ...")
             lines.append("    @overload")
-            lines.append("    def build(self, team: Union[Teams, str], index: Any, block: Any) -> Any: ...")
+            lines.append("    def build(self, team: Union[Teams, TeamDef, str], index: Any, block: Union[BlockDef, str]) -> Any: ...")
             lines.append("    @overload")
-            lines.append("    def build(self, team: Union[Teams, str], index: Any, block: Any, dest: Any) -> None: ...")
+            lines.append("    def build(self, team: Union[Teams, TeamDef, str], index: Any, block: Union[BlockDef, str], dest: Any) -> None: ...")
             lines.append("    @overload")
-            lines.append("    def build_count(self, team: Union[Teams, str], block: Any) -> int: ...")
+            lines.append("    def build_count(self, team: Union[Teams, TeamDef, str], block: Union[BlockDef, str]) -> int: ...")
             lines.append("    @overload")
-            lines.append("    def build_count(self, team: Union[Teams, str], block: Any, dest: Any) -> None: ...")
+            lines.append("    def build_count(self, team: Union[Teams, TeamDef, str], block: Union[BlockDef, str], dest: Any) -> None: ...")
             lines.append("    @overload")
-            lines.append("    def buildCount(self, team: Union[Teams, str], block: Any) -> int: ...")
+            lines.append("    def buildCount(self, team: Union[Teams, TeamDef, str], block: Union[BlockDef, str]) -> int: ...")
             lines.append("    @overload")
-            lines.append("    def buildCount(self, team: Union[Teams, str], block: Any, dest: Any) -> None: ...")
+            lines.append("    def buildCount(self, team: Union[Teams, TeamDef, str], block: Union[BlockDef, str], dest: Any) -> None: ...")
             lines.append("")
             lines.append("fetch: _FetchCallable")
             lines.append("")
@@ -3592,9 +3593,9 @@ def generate_pyi() -> str:
             lines.append('        query.circle(QueryType.UNIT, Teams.SHARDED, x, y, radius)')
             lines.append('        query.rect(QueryType.BUILDING, Teams.CRUX, x, y, width, height)')
             lines.append('    """')
-            lines.append("    def __call__(self, shape: Union[QueryShape, str], type_: Union[QueryType, str], team: Any, x: Any, y: Any, w: Any, h: Any) -> None: ...")
-            lines.append("    def circle(self, type_: Union[QueryType, str], team: Any, x: Any, y: Any, radius: Any) -> None: ...")
-            lines.append("    def rect(self, type_: Union[QueryType, str], team: Any, x: Any, y: Any, width: Any, height: Any) -> None: ...")
+            lines.append("    def __call__(self, shape: Union[QueryShape, str], type_: Union[QueryType, str], team: Union[Teams, TeamDef, str], x: Any, y: Any, w: Any, h: Any) -> None: ...")
+            lines.append("    def circle(self, type_: Union[QueryType, str], team: Union[Teams, TeamDef, str], x: Any, y: Any, radius: Any) -> None: ...")
+            lines.append("    def rect(self, type_: Union[QueryType, str], team: Union[Teams, TeamDef, str], x: Any, y: Any, width: Any, height: Any) -> None: ...")
             lines.append("")
             lines.append("query: _QueryCallable")
             lines.append("")
@@ -3719,8 +3720,8 @@ def generate_pyi() -> str:
             lines.append("    def targetp(self, unit: Any, shoot: Any) -> None: ...")
             lines.append("    def item_drop(self, to: Any, amount: Any) -> None: ...")
             lines.append("    def itemDrop(self, to: Any, amount: Any) -> None: ...")
-            lines.append("    def item_take(self, from_: Any, item: Any, amount: Any) -> None: ...")
-            lines.append("    def itemTake(self, from_: Any, item: Any, amount: Any) -> None: ...")
+            lines.append("    def item_take(self, from_: Any, item: Union[Items, ItemDef, str], amount: Any) -> None: ...")
+            lines.append("    def itemTake(self, from_: Any, item: Union[Items, ItemDef, str], amount: Any) -> None: ...")
             lines.append("    def pay_drop(self) -> None: ...")
             lines.append("    def payDrop(self) -> None: ...")
             lines.append("    def pay_take(self, take_units: Any) -> None: ...")
@@ -3729,7 +3730,7 @@ def generate_pyi() -> str:
             lines.append("    def payEnter(self) -> None: ...")
             lines.append("    def mine(self, x: Any, y: Any) -> None: ...")
             lines.append("    def flag(self, value: Any) -> None: ...")
-            lines.append("    def build(self, x: Any, y: Any, block: Any, rotation: Any, config: Any) -> None: ...")
+            lines.append("    def build(self, x: Any, y: Any, block: Union[BlockDef, str], rotation: Any, config: Any) -> None: ...")
             lines.append("    def deconstruct(self, x: Any, y: Any) -> None: ...")
             lines.append("    @overload")
             lines.append("    def get_block(self, x: Any, y: Any) -> Tuple[Any, Any, Any]: ...")
@@ -3817,9 +3818,9 @@ def generate_pyi() -> str:
             lines.append('    """')
             lines.append("    def __call__(self, locate: Any, *params: Any) -> Any: ...")
             lines.append("    @overload")
-            lines.append("    def ore(self, ore: Any) -> OreLocateResult: ...")
+            lines.append("    def ore(self, ore: Union[Items, ItemDef, str]) -> OreLocateResult: ...")
             lines.append("    @overload")
-            lines.append("    def ore(self, ore: Any, out_x: Any, out_y: Any, out_found: Any, out_build: Any = None) -> None: ...")
+            lines.append("    def ore(self, ore: Union[Items, ItemDef, str], out_x: Any, out_y: Any, out_found: Any, out_build: Any = None) -> None: ...")
             lines.append("    @overload")
             lines.append("    def building(self, group: Any, enemy: Any) -> LocateResult: ...")
             lines.append("    @overload")

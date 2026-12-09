@@ -1,0 +1,13 @@
+ubind @flare
+sensor copper_count core1 @copper
+lookup item copper_ref 0
+jump 8 greaterThanEq copper_count 200
+ulocate ore core true @copper ore_x ore_y found __tmp0
+jump 8 equal found 0
+ucontrol itemTake core1 @copper 10 0 0
+ucontrol build ore_x ore_y @conveyor 0 0
+control config sorter1 @silicon 0 0 0
+print "Copper"
+print ": "
+print copper_count
+printflush message1

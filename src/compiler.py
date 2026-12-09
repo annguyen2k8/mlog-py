@@ -5,6 +5,7 @@ import difflib
 import math
 from typing import Any, List, Optional, Set, Tuple, Union
 
+from .content import ContentDef, ContentType
 from .errors import CompileError, SourceLocation
 from .ir import IRJump, IRLabel, IRNode, IROp, IRRaw, IRSet
 from .mlog_registry import (
@@ -39,7 +40,12 @@ from .mlog_registry import (
 )
 from .allocator import MemoryBlockAllocator
 from .constants import NamedConstantRegistry
-from .parser import get_loc, parse_and_validate
+from .parser import (
+    CONTENT_COLLECTION_NAMES,
+    get_loc,
+    parse_and_validate,
+    resolve_content_attr_chain,
+)
 
 
 
@@ -841,6 +847,8 @@ class Compiler:
         self.beta_block_array_symbols: Set[str] = set()
         self.legacy_array_symbols: Set[str] = set()
         self.beta_module_aliases: Set[str] = {"beta"}
+        self.content_module_aliases: Set[str] = set()
+        self.content_collection_aliases: dict = {}
 
     def _is_beta_array_constructor(self, func_node: ast.AST) -> bool:
         """Check if an AST node represents a beta.Array constructor call."""
@@ -1321,9 +1329,98 @@ class Compiler:
 
         return dest
 
+    def _resolve_content_def(self, node: ast.AST) -> Optional[ContentDef]:
+        """Resolve an AST node to a static ContentDef if it is a content reference."""
+        if not isinstance(node, ast.Attribute):
+            return None
+        resolved = resolve_content_attr_chain(
+            node,
+            self.content_module_aliases,
+            self.content_collection_aliases,
+            self.filename,
+        )
+        if resolved is None:
+            return None
+        kind, collection_name, cdef, _prop = resolved
+        if kind == "collection":
+            self.error(
+                f"content collection '{collection_name}' cannot be used as a value; access a specific member",
+                node,
+            )
+        if kind == "def":
+            return cdef
+        return None
+
+    def _format_content_token(
+        self,
+        cdef: ContentDef,
+        loc: SourceLocation,
+        *,
+        allowed_types: Tuple[ContentType, ...],
+        context: str,
+    ) -> str:
+        """Validate a ContentDef's category and return its mlog token."""
+        if cdef.content_type not in allowed_types:
+            expected = ", ".join(t.value for t in allowed_types)
+            raise CompileError(
+                f"incompatible content type '{cdef.content_type.value}' ({cdef.name}) for {context}: expected {expected}",
+                loc,
+            )
+        if cdef.mlog_token is None:
+            raise CompileError(
+                f"content '{cdef.name}' ({cdef.content_type.value}) has no mlog_token and cannot be used in {context}",
+                loc,
+            )
+        return cdef.mlog_token
+
+    def _format_content_or_arg(
+        self,
+        node: ast.expr,
+        *,
+        allowed_types: Tuple[ContentType, ...],
+        context: str,
+        is_ident: bool = True,
+    ) -> Union[str, RawValue]:
+        """Resolve a ContentDef argument with type checking or fall back to format_intrinsic_arg."""
+        cdef = self._resolve_content_def(node)
+        if cdef is not None:
+            return self._format_content_token(
+                cdef,
+                self.loc(node),
+                allowed_types=allowed_types,
+                context=context,
+            )
+        return self.format_intrinsic_arg(node, is_ident=is_ident)
+
     def compile_attribute(self, node: ast.Attribute) -> str:
-        """Compile a DSL Enum, user-defined IntEnum, or Vars attribute access, e.g. SensorProperty.HEALTH, State.MINING, or Vars.tick."""
+        """Compile a DSL Enum, user-defined IntEnum, Vars, or mlog.content attribute access."""
         loc = self.loc(node)
+        resolved = resolve_content_attr_chain(
+            node,
+            self.content_module_aliases,
+            self.content_collection_aliases,
+            self.filename,
+        )
+        if resolved is not None:
+            kind, collection_name, cdef, prop_name = resolved
+            if kind == "collection":
+                self.error(
+                    f"content collection '{collection_name}' cannot be used as a value; access a specific member",
+                    node,
+                )
+            assert cdef is not None
+            if kind == "def":
+                if cdef.mlog_token is None:
+                    self.error(
+                        f"content '{cdef.name}' ({cdef.content_type.value}) has no mlog_token and cannot be used as a runtime mlog value",
+                        node,
+                    )
+                return cdef.mlog_token
+            assert prop_name is not None
+            val = getattr(cdef, prop_name)
+            if prop_name == "mlog_token":
+                return "null" if val is None else str(val)
+            return self.format_constant(val, loc)
         if isinstance(node.value, ast.Name):
             cls_name = node.value.id
             if node.attr == "size":
@@ -1448,6 +1545,14 @@ class Compiler:
 
     def format_team_operand(self, node: ast.AST) -> str:
         """Format and validate a team operand, preserving user identifiers (ast.Name)."""
+        cdef = self._resolve_content_def(node)
+        if cdef is not None:
+            return self._format_content_token(
+                cdef,
+                self.loc(node),
+                allowed_types=(ContentType.TEAM,),
+                context="team",
+            )
         if isinstance(node, ast.Constant):
             if node.value in (None, "null", "None"):
                 return "null"
@@ -1467,6 +1572,14 @@ class Compiler:
 
     def format_unit_type_operand(self, node: ast.AST) -> str:
         """Format and validate a unit type operand, allowing runtime variables (ast.Name)."""
+        cdef = self._resolve_content_def(node)
+        if cdef is not None:
+            return self._format_content_token(
+                cdef,
+                self.loc(node),
+                allowed_types=(ContentType.UNIT,),
+                context="unit type",
+            )
         if isinstance(node, ast.Constant):
             if isinstance(node.value, str):
                 return self.validate_arg(node.value, REG_UNIT_TYPES, self.loc(node))
@@ -1942,7 +2055,11 @@ class Compiler:
                     self.error("duplicate argument 'dest' for sensor() (passed as both positional and keyword argument)", call)
                 dest = str(self.format_intrinsic_arg(args[0], is_ident=True))
                 block = str(self.format_intrinsic_arg(args[1], is_ident=True))
-                prop_arg = self.format_intrinsic_arg(args[2], is_ident=True)
+                prop_arg = self._format_content_or_arg(
+                    args[2],
+                    allowed_types=(ContentType.ITEM, ContentType.LIQUID, ContentType.STATUS_EFFECT),
+                    context="sensor property",
+                )
                 prop = self.validate_arg(prop_arg, REG_SENSOR_PROPERTIES, self.loc(args[2]))
                 self.instructions.append(
                     IRRaw(opcode="sensor", args=[dest, block, prop], loc=loc)
@@ -1959,7 +2076,11 @@ class Compiler:
                         call,
                     )
                 block = str(self.format_intrinsic_arg(args[0], is_ident=True))
-                prop_arg = self.format_intrinsic_arg(args[1], is_ident=True)
+                prop_arg = self._format_content_or_arg(
+                    args[1],
+                    allowed_types=(ContentType.ITEM, ContentType.LIQUID, ContentType.STATUS_EFFECT),
+                    context="sensor property",
+                )
                 prop = self.validate_arg(prop_arg, REG_SENSOR_PROPERTIES, self.loc(args[1]))
                 self.instructions.append(
                     IRRaw(opcode="sensor", args=[dest, block, prop], loc=loc)
@@ -1987,6 +2108,23 @@ class Compiler:
             param_strs = [type_str, target]
             for i in range(2, 6):
                 if i < len(args):
+                    if type_str == "config" and i == 2:
+                        cdef = self._resolve_content_def(args[i])
+                        if cdef is not None:
+                            param_strs.append(
+                                self._format_content_token(
+                                    cdef,
+                                    self.loc(args[i]),
+                                    allowed_types=(
+                                        ContentType.ITEM,
+                                        ContentType.LIQUID,
+                                        ContentType.BLOCK,
+                                        ContentType.UNIT,
+                                    ),
+                                    context="control config",
+                                )
+                            )
+                            continue
                     param_strs.append(self.format_control_value(args[i]))
                 else:
                     param_strs.append("0")
@@ -1999,14 +2137,23 @@ class Compiler:
             self.validate_no_keywords(call, func_name)
             if len(args) != 1:
                 self.error("invalid arguments for ubind: expected ubind(unit_type)", call)
-            unit_arg = self.format_intrinsic_arg(args[0], is_ident=True)
-            arg0 = args[0]
-            if isinstance(arg0, ast.Constant) or (isinstance(arg0, ast.Attribute) and isinstance(arg0.value, ast.Name) and arg0.value.id == "Units"):
-                unit_str = self.validate_arg(unit_arg, REG_UNIT_TYPES, self.loc(args[0]))
-            elif isinstance(unit_arg, str) and (unit_arg.startswith("@") or unit_arg in REG_UNIT_TYPES.by_token or unit_arg.upper().replace("-", "_") in REG_UNIT_TYPES.by_source_name):
-                unit_str = self.validate_arg(unit_arg, REG_UNIT_TYPES, self.loc(args[0]))
+            cdef = self._resolve_content_def(args[0])
+            if cdef is not None:
+                unit_str = self._format_content_token(
+                    cdef,
+                    self.loc(args[0]),
+                    allowed_types=(ContentType.UNIT,),
+                    context="ubind",
+                )
             else:
-                unit_str = str(unit_arg)
+                unit_arg = self.format_intrinsic_arg(args[0], is_ident=True)
+                arg0 = args[0]
+                if isinstance(arg0, ast.Constant) or (isinstance(arg0, ast.Attribute) and isinstance(arg0.value, ast.Name) and arg0.value.id == "Units"):
+                    unit_str = self.validate_arg(unit_arg, REG_UNIT_TYPES, self.loc(args[0]))
+                elif isinstance(unit_arg, str) and (unit_arg.startswith("@") or unit_arg in REG_UNIT_TYPES.by_token or unit_arg.upper().replace("-", "_") in REG_UNIT_TYPES.by_source_name):
+                    unit_str = self.validate_arg(unit_arg, REG_UNIT_TYPES, self.loc(args[0]))
+                else:
+                    unit_str = str(unit_arg)
             self.instructions.append(
                 IRRaw(opcode="ubind", args=[unit_str], loc=loc)
             )
@@ -2025,9 +2172,48 @@ class Compiler:
             param_strs = [type_str]
             for i in range(1, 6):
                 if i < len(args):
-                    param_strs.append(
-                        str(self.format_intrinsic_arg(args[i], is_ident=False))
-                    )
+                    if type_str == "itemTake" and i == 2:
+                        param_strs.append(
+                            str(
+                                self._format_content_or_arg(
+                                    args[i],
+                                    allowed_types=(ContentType.ITEM,),
+                                    context="ucontrol itemTake item",
+                                    is_ident=True,
+                                )
+                            )
+                        )
+                    elif type_str == "build" and i == 3:
+                        param_strs.append(
+                            str(
+                                self._format_content_or_arg(
+                                    args[i],
+                                    allowed_types=(ContentType.BLOCK,),
+                                    context="ucontrol build block",
+                                    is_ident=True,
+                                )
+                            )
+                        )
+                    elif type_str == "build" and i == 5:
+                        param_strs.append(
+                            str(
+                                self._format_content_or_arg(
+                                    args[i],
+                                    allowed_types=(
+                                        ContentType.ITEM,
+                                        ContentType.LIQUID,
+                                        ContentType.BLOCK,
+                                        ContentType.UNIT,
+                                    ),
+                                    context="ucontrol build config",
+                                    is_ident=False,
+                                )
+                            )
+                        )
+                    else:
+                        param_strs.append(
+                            str(self.format_intrinsic_arg(args[i], is_ident=False))
+                        )
                 else:
                     param_strs.append("0")
             self.instructions.append(
@@ -2297,9 +2483,21 @@ class Compiler:
                     "invalid arguments for ulocate: expected ulocate(locate, flag, enemy, ore, outX, outY, outFound, outBuild)",
                     call,
                 )
-            params = [
-                str(self.format_intrinsic_arg(a, is_ident=True)) for a in args
-            ]
+            locate_arg = str(self.format_intrinsic_arg(args[0], is_ident=True))
+            params = []
+            for idx_arg, a in enumerate(args):
+                if idx_arg == 3 and locate_arg == "ore":
+                    params.append(
+                        str(
+                            self._format_content_or_arg(
+                                a,
+                                allowed_types=(ContentType.ITEM,),
+                                context="ulocate ore",
+                            )
+                        )
+                    )
+                else:
+                    params.append(str(self.format_intrinsic_arg(a, is_ident=True)))
             self.instructions.append(
                 IRRaw(opcode="ulocate", args=params, loc=loc)
             )
@@ -2408,10 +2606,16 @@ class Compiler:
                 )
             layer_arg = self.format_intrinsic_arg(args[0], is_ident=True)
             layer = self.validate_arg(layer_arg, REG_TILE_LAYERS, self.loc(args[0]))
-            block = str(self.format_intrinsic_arg(args[1], is_ident=True))
+            block = str(
+                self._format_content_or_arg(
+                    args[1],
+                    allowed_types=(ContentType.BLOCK,),
+                    context="setblock block",
+                )
+            )
             x = str(self.format_intrinsic_arg(args[2], is_ident=False))
             y = str(self.format_intrinsic_arg(args[3], is_ident=False))
-            team = str(self.format_intrinsic_arg(args[4], is_ident=True)) if len(args) >= 5 else "@derelict"
+            team = self.format_team_operand(args[4]) if len(args) >= 5 else "@derelict"
             rotation = str(self.format_intrinsic_arg(args[5], is_ident=False)) if len(args) == 6 else "0"
             self.instructions.append(
                 IRRaw(opcode="setblock", args=[layer, block, x, y, team, rotation], loc=loc)
@@ -2466,8 +2670,20 @@ class Compiler:
             # Assignment form: result = bullet(from_, index, x, y, rotation, team, [owner, damage, velocityScl, lifeScl, aimX, aimY]) (6 to 12 args)
             if 7 <= len(args) <= 13 and is_statement and (target_dest is None):
                 dest = str(self.format_intrinsic_arg(args[0], is_ident=True))
-                from_ = str(self.format_intrinsic_arg(args[1], is_ident=True))
-                index = str(self.format_intrinsic_arg(args[2], is_ident=True))
+                from_ = str(
+                    self._format_content_or_arg(
+                        args[1],
+                        allowed_types=(ContentType.UNIT, ContentType.BLOCK),
+                        context="bullet source",
+                    )
+                )
+                index = str(
+                    self._format_content_or_arg(
+                        args[2],
+                        allowed_types=(ContentType.ITEM,),
+                        context="bullet ammo/index",
+                    )
+                )
                 x = str(self.format_intrinsic_arg(args[3], is_ident=False))
                 y = str(self.format_intrinsic_arg(args[4], is_ident=False))
                 rotation = str(self.format_intrinsic_arg(args[5], is_ident=False))
@@ -2488,8 +2704,20 @@ class Compiler:
                 return dest
             elif 6 <= len(args) <= 12 and (target_dest is not None or not is_statement):
                 dest = target_dest if target_dest is not None else self.new_temp(loc)
-                from_ = str(self.format_intrinsic_arg(args[0], is_ident=True))
-                index = str(self.format_intrinsic_arg(args[1], is_ident=True))
+                from_ = str(
+                    self._format_content_or_arg(
+                        args[0],
+                        allowed_types=(ContentType.UNIT, ContentType.BLOCK),
+                        context="bullet source",
+                    )
+                )
+                index = str(
+                    self._format_content_or_arg(
+                        args[1],
+                        allowed_types=(ContentType.ITEM,),
+                        context="bullet ammo/index",
+                    )
+                )
                 x = str(self.format_intrinsic_arg(args[2], is_ident=False))
                 y = str(self.format_intrinsic_arg(args[3], is_ident=False))
                 rotation = str(self.format_intrinsic_arg(args[4], is_ident=False))
@@ -2531,8 +2759,12 @@ class Compiler:
                 clear_val = "false"
             else:
                 clear_val = clear_arg
-            effect_arg = self.format_intrinsic_arg(args[1], is_ident=True)
-            effect = self.validate_arg(effect_arg, REG_STATUS_EFFECTS, self.loc(args[1])) if (effect_arg.startswith("@") or effect_arg.upper().replace("-", "_") in REG_STATUS_EFFECTS.by_source_name) else str(effect_arg)
+            effect_arg = self._format_content_or_arg(
+                args[1],
+                allowed_types=(ContentType.STATUS_EFFECT,),
+                context="status effect",
+            )
+            effect = self.validate_arg(effect_arg, REG_STATUS_EFFECTS, self.loc(args[1])) if (isinstance(effect_arg, str) and (effect_arg.startswith("@") or effect_arg.upper().replace("-", "_") in REG_STATUS_EFFECTS.by_source_name)) else str(effect_arg)
             unit = str(self.format_intrinsic_arg(args[2], is_ident=True))
             duration = str(self.format_intrinsic_arg(args[3], is_ident=False)) if len(args) == 4 else "0"
             self.instructions.append(
@@ -2610,8 +2842,12 @@ class Compiler:
             self.validate_no_keywords(call, func_name)
             if len(args) != 3:
                 self.error("invalid arguments for setprop: expected setprop(type, of, value)", call)
-            type_arg = self.format_intrinsic_arg(args[0], is_ident=True)
-            if type_arg.startswith("@") or type_arg.upper() in REG_SENSOR_PROPERTIES.by_source_name:
+            type_arg = self._format_content_or_arg(
+                args[0],
+                allowed_types=(ContentType.ITEM, ContentType.LIQUID, ContentType.STATUS_EFFECT),
+                context="setprop property",
+            )
+            if isinstance(type_arg, str) and (type_arg.startswith("@") or type_arg.upper() in REG_SENSOR_PROPERTIES.by_source_name):
                 type_ = self.validate_arg(type_arg, REG_SENSOR_PROPERTIES, self.loc(args[0]))
             else:
                 type_ = str(type_arg)
@@ -2632,7 +2868,27 @@ class Compiler:
                 dest = str(self.format_intrinsic_arg(args[1], is_ident=True))
                 team = self.format_team_operand(args[2])
                 index = str(self.format_intrinsic_arg(args[3], is_ident=False)) if len(args) >= 4 else "0"
-                extra = str(self.format_intrinsic_arg(args[4], is_ident=True)) if len(args) >= 5 else "0"
+                if len(args) >= 5:
+                    if type_ in ("unit", "unitCount"):
+                        extra = str(
+                            self._format_content_or_arg(
+                                args[4],
+                                allowed_types=(ContentType.UNIT,),
+                                context="fetch unit type",
+                            )
+                        )
+                    elif type_ in ("build", "buildCount"):
+                        extra = str(
+                            self._format_content_or_arg(
+                                args[4],
+                                allowed_types=(ContentType.BLOCK,),
+                                context="fetch build block",
+                            )
+                        )
+                    else:
+                        extra = str(self.format_intrinsic_arg(args[4], is_ident=True))
+                else:
+                    extra = "0"
                 self.instructions.append(
                     IRRaw(opcode="fetch", args=[type_, dest, team, index, extra], loc=loc)
                 )
@@ -2643,7 +2899,27 @@ class Compiler:
                 type_ = self.validate_arg(type_arg, REG_FETCH_TYPES, self.loc(args[0]))
                 team = self.format_team_operand(args[1])
                 index = str(self.format_intrinsic_arg(args[2], is_ident=False)) if len(args) >= 3 else "0"
-                extra = str(self.format_intrinsic_arg(args[3], is_ident=True)) if len(args) >= 4 else "0"
+                if len(args) >= 4:
+                    if type_ in ("unit", "unitCount"):
+                        extra = str(
+                            self._format_content_or_arg(
+                                args[3],
+                                allowed_types=(ContentType.UNIT,),
+                                context="fetch unit type",
+                            )
+                        )
+                    elif type_ in ("build", "buildCount"):
+                        extra = str(
+                            self._format_content_or_arg(
+                                args[3],
+                                allowed_types=(ContentType.BLOCK,),
+                                context="fetch build block",
+                            )
+                        )
+                    else:
+                        extra = str(self.format_intrinsic_arg(args[3], is_ident=True))
+                else:
+                    extra = "0"
                 self.instructions.append(
                     IRRaw(opcode="fetch", args=[type_, dest, team, index, extra], loc=loc)
                 )
@@ -2674,7 +2950,17 @@ class Compiler:
             rule_arg = self.format_intrinsic_arg(args[0], is_ident=True)
             rule = self.validate_arg(rule_arg, REG_LOGIC_RULES, self.loc(args[0]))
             val = str(self.format_intrinsic_arg(args[1], is_ident=False))
-            p1 = str(self.format_intrinsic_arg(args[2], is_ident=True)) if len(args) >= 3 else "0"
+            p1 = (
+                str(
+                    self._format_content_or_arg(
+                        args[2],
+                        allowed_types=(ContentType.TEAM,),
+                        context="setrule team",
+                    )
+                )
+                if len(args) >= 3
+                else "0"
+            )
             p2 = str(self.format_intrinsic_arg(args[3], is_ident=False)) if len(args) >= 4 else "0"
             p3 = str(self.format_intrinsic_arg(args[4], is_ident=False)) if len(args) >= 5 else "0"
             p4 = str(self.format_intrinsic_arg(args[5], is_ident=False)) if len(args) >= 6 else "0"
@@ -2689,24 +2975,36 @@ class Compiler:
             # Expression form: to = weathersense(weather) (1 arg)
             if target_dest is not None and len(args) == 1:
                 dest = target_dest
-                w_arg = self.format_intrinsic_arg(args[0], is_ident=True)
-                weather = self.validate_arg(w_arg, REG_WEATHERS, self.loc(args[0])) if (w_arg.startswith("@") or w_arg.upper().replace("-", "_") in REG_WEATHERS.by_source_name) else str(w_arg)
+                w_arg = self._format_content_or_arg(
+                    args[0],
+                    allowed_types=(ContentType.WEATHER,),
+                    context="weathersense weather",
+                )
+                weather = self.validate_arg(w_arg, REG_WEATHERS, self.loc(args[0])) if (isinstance(w_arg, str) and (w_arg.startswith("@") or w_arg.upper().replace("-", "_") in REG_WEATHERS.by_source_name)) else str(w_arg)
                 self.instructions.append(
                     IRRaw(opcode="weathersense", args=[dest, weather], loc=loc)
                 )
                 return dest
             elif len(args) == 2:
                 dest = str(self.format_intrinsic_arg(args[0], is_ident=True))
-                w_arg = self.format_intrinsic_arg(args[1], is_ident=True)
-                weather = self.validate_arg(w_arg, REG_WEATHERS, self.loc(args[1])) if (w_arg.startswith("@") or w_arg.upper().replace("-", "_") in REG_WEATHERS.by_source_name) else str(w_arg)
+                w_arg = self._format_content_or_arg(
+                    args[1],
+                    allowed_types=(ContentType.WEATHER,),
+                    context="weathersense weather",
+                )
+                weather = self.validate_arg(w_arg, REG_WEATHERS, self.loc(args[1])) if (isinstance(w_arg, str) and (w_arg.startswith("@") or w_arg.upper().replace("-", "_") in REG_WEATHERS.by_source_name)) else str(w_arg)
                 self.instructions.append(
                     IRRaw(opcode="weathersense", args=[dest, weather], loc=loc)
                 )
                 return dest
             elif target_dest is None and len(args) == 1:
                 dest = self.new_temp()
-                w_arg = self.format_intrinsic_arg(args[0], is_ident=True)
-                weather = self.validate_arg(w_arg, REG_WEATHERS, self.loc(args[0])) if (w_arg.startswith("@") or w_arg.upper().replace("-", "_") in REG_WEATHERS.by_source_name) else str(w_arg)
+                w_arg = self._format_content_or_arg(
+                    args[0],
+                    allowed_types=(ContentType.WEATHER,),
+                    context="weathersense weather",
+                )
+                weather = self.validate_arg(w_arg, REG_WEATHERS, self.loc(args[0])) if (isinstance(w_arg, str) and (w_arg.startswith("@") or w_arg.upper().replace("-", "_") in REG_WEATHERS.by_source_name)) else str(w_arg)
                 self.instructions.append(
                     IRRaw(opcode="weathersense", args=[dest, weather], loc=loc)
                 )
@@ -2725,8 +3023,12 @@ class Compiler:
                     "invalid arguments for weatherset: expected weatherset(weather, [state=1])",
                     call,
                 )
-            w_arg = self.format_intrinsic_arg(args[0], is_ident=True)
-            weather = self.validate_arg(w_arg, REG_WEATHERS, self.loc(args[0])) if (w_arg.startswith("@") or w_arg.upper().replace("-", "_") in REG_WEATHERS.by_source_name) else str(w_arg)
+            w_arg = self._format_content_or_arg(
+                args[0],
+                allowed_types=(ContentType.WEATHER,),
+                context="weatherset weather",
+            )
+            weather = self.validate_arg(w_arg, REG_WEATHERS, self.loc(args[0])) if (isinstance(w_arg, str) and (w_arg.startswith("@") or w_arg.upper().replace("-", "_") in REG_WEATHERS.by_source_name)) else str(w_arg)
             state = str(self.format_intrinsic_arg(args[1], is_ident=False)) if len(args) == 2 else "1"
             if state in ("True", "true"):
                 state = "1"
@@ -3358,7 +3660,21 @@ class Compiler:
                     call,
                 )
             target = self.format_control_target(args[0])
-            value = self.format_control_value(args[1])
+            cdef = self._resolve_content_def(args[1])
+            if cdef is not None:
+                value = self._format_content_token(
+                    cdef,
+                    self.loc(args[1]),
+                    allowed_types=(
+                        ContentType.ITEM,
+                        ContentType.LIQUID,
+                        ContentType.BLOCK,
+                        ContentType.UNIT,
+                    ),
+                    context=f"{ns}.config",
+                )
+            else:
+                value = self.format_control_value(args[1])
             params = ["config", target, value, "0", "0", "0"]
 
         elif method_name == "color":
@@ -3482,7 +3798,13 @@ class Compiler:
             if len(args) != 3 or call.keywords:
                 self.error(f"invalid arguments for {ns}.{method_name}: expected {ns}.{method_name}(from_, item, amount)", call)
             from_ = str(self.format_intrinsic_arg(args[0], is_ident=True))
-            item = str(self.format_intrinsic_arg(args[1], is_ident=True))
+            item = str(
+                self._format_content_or_arg(
+                    args[1],
+                    allowed_types=(ContentType.ITEM,),
+                    context=f"{ns}.{method_name} item",
+                )
+            )
             amount = str(self.format_intrinsic_arg(args[2], is_ident=False))
             self.instructions.append(
                 IRRaw(opcode="ucontrol", args=["itemTake", from_, item, amount, "0", "0"], loc=loc)
@@ -3538,9 +3860,22 @@ class Compiler:
                 self.error(f"invalid arguments for {ns}.build: expected {ns}.build(x, y, block, rotation, config)", call)
             x = str(self.format_intrinsic_arg(args[0], is_ident=False))
             y = str(self.format_intrinsic_arg(args[1], is_ident=False))
-            block = str(self.format_intrinsic_arg(args[2], is_ident=True))
+            block = str(
+                self._format_content_or_arg(
+                    args[2],
+                    allowed_types=(ContentType.BLOCK,),
+                    context=f"{ns}.build block",
+                )
+            )
             rot = str(self.format_intrinsic_arg(args[3], is_ident=False))
-            config = str(self.format_intrinsic_arg(args[4], is_ident=False))
+            config = str(
+                self._format_content_or_arg(
+                    args[4],
+                    allowed_types=(ContentType.ITEM, ContentType.LIQUID, ContentType.BLOCK, ContentType.UNIT),
+                    context=f"{ns}.build config",
+                    is_ident=False,
+                )
+            )
             self.instructions.append(
                 IRRaw(opcode="ucontrol", args=["build", x, y, block, rot, config], loc=loc)
             )
@@ -3628,13 +3963,25 @@ class Compiler:
             if len(args) == 1 and not call.keywords:
                 self.error(f"invalid arguments for {ns}.ore: for statement calls expected {ns}.ore(ore, out_x, out_y, out_found, [out_build]); for tuple unpacking use: out_x, out_y, out_found = {ns}.ore(ore)", call)
             elif len(args) == 4 and not call.keywords:
-                ore = str(self.format_intrinsic_arg(args[0], is_ident=True))
+                ore = str(
+                    self._format_content_or_arg(
+                        args[0],
+                        allowed_types=(ContentType.ITEM,),
+                        context=f"{ns}.ore",
+                    )
+                )
                 out_x = str(self.format_intrinsic_arg(args[1], is_ident=True))
                 out_y = str(self.format_intrinsic_arg(args[2], is_ident=True))
                 out_found = str(self.format_intrinsic_arg(args[3], is_ident=True))
                 out_build = self.new_temp(loc)
             elif len(args) == 5 and not call.keywords:
-                ore = str(self.format_intrinsic_arg(args[0], is_ident=True))
+                ore = str(
+                    self._format_content_or_arg(
+                        args[0],
+                        allowed_types=(ContentType.ITEM,),
+                        context=f"{ns}.ore",
+                    )
+                )
                 out_x = str(self.format_intrinsic_arg(args[1], is_ident=True))
                 out_y = str(self.format_intrinsic_arg(args[2], is_ident=True))
                 out_found = str(self.format_intrinsic_arg(args[3], is_ident=True))
@@ -4168,10 +4515,14 @@ class Compiler:
                 )
 
             unit = str(self.format_intrinsic_arg(unit_node, is_ident=True))
-            effect_arg = self.format_intrinsic_arg(effect_node, is_ident=True)
+            effect_arg = self._format_content_or_arg(
+                effect_node,
+                allowed_types=(ContentType.STATUS_EFFECT,),
+                context=f"{ns}.apply effect",
+            )
             effect = (
                 self.validate_arg(effect_arg, REG_STATUS_EFFECTS, self.loc(effect_node))
-                if (effect_arg.startswith("@") or effect_arg.upper().replace("-", "_") in REG_STATUS_EFFECTS.by_source_name)
+                if (isinstance(effect_arg, str) and (effect_arg.startswith("@") or effect_arg.upper().replace("-", "_") in REG_STATUS_EFFECTS.by_source_name))
                 else str(effect_arg)
             )
             duration = str(self.format_intrinsic_arg(duration_node, is_ident=False)) if duration_node is not None else "0"
@@ -4216,10 +4567,14 @@ class Compiler:
                 )
 
             unit = str(self.format_intrinsic_arg(unit_node, is_ident=True))
-            effect_arg = self.format_intrinsic_arg(effect_node, is_ident=True)
+            effect_arg = self._format_content_or_arg(
+                effect_node,
+                allowed_types=(ContentType.STATUS_EFFECT,),
+                context=f"{ns}.clear effect",
+            )
             effect = (
                 self.validate_arg(effect_arg, REG_STATUS_EFFECTS, self.loc(effect_node))
-                if (effect_arg.startswith("@") or effect_arg.upper().replace("-", "_") in REG_STATUS_EFFECTS.by_source_name)
+                if (isinstance(effect_arg, str) and (effect_arg.startswith("@") or effect_arg.upper().replace("-", "_") in REG_STATUS_EFFECTS.by_source_name))
                 else str(effect_arg)
             )
 
@@ -4258,7 +4613,7 @@ class Compiler:
                 dest = target_dest if target_dest is not None else self.new_temp(loc)
                 team = _format_team(args[0])
                 index = str(self.format_intrinsic_arg(args[1], is_ident=False))
-                extra = str(self.format_intrinsic_arg(args[2], is_ident=True)) if len(args) >= 3 else "0"
+                extra = str(self._format_content_or_arg(args[2], allowed_types=(ContentType.UNIT,), context=f"{ns}.unit type")) if len(args) >= 3 else "0"
             elif len(args) in (3, 4) and is_statement and target_dest is None:
                 team = _format_team(args[0])
                 index = str(self.format_intrinsic_arg(args[1], is_ident=False))
@@ -4266,7 +4621,7 @@ class Compiler:
                     dest = str(self.format_intrinsic_arg(args[2], is_ident=True))
                     extra = "0"
                 else:
-                    extra = str(self.format_intrinsic_arg(args[2], is_ident=True))
+                    extra = str(self._format_content_or_arg(args[2], allowed_types=(ContentType.UNIT,), context=f"{ns}.unit type"))
                     dest = str(self.format_intrinsic_arg(args[3], is_ident=True))
             else:
                 self.error(
@@ -4283,14 +4638,14 @@ class Compiler:
             if len(args) in (1, 2) and (target_dest is not None or not is_statement):
                 dest = target_dest if target_dest is not None else self.new_temp(loc)
                 team = _format_team(args[0])
-                extra = str(self.format_intrinsic_arg(args[1], is_ident=True)) if len(args) >= 2 else "0"
+                extra = str(self._format_content_or_arg(args[1], allowed_types=(ContentType.UNIT,), context=f"{ns}.{method_name} type")) if len(args) >= 2 else "0"
             elif len(args) in (2, 3) and is_statement and target_dest is None:
                 team = _format_team(args[0])
                 if len(args) == 2:
                     dest = str(self.format_intrinsic_arg(args[1], is_ident=True))
                     extra = "0"
                 else:
-                    extra = str(self.format_intrinsic_arg(args[1], is_ident=True))
+                    extra = str(self._format_content_or_arg(args[1], allowed_types=(ContentType.UNIT,), context=f"{ns}.{method_name} type"))
                     dest = str(self.format_intrinsic_arg(args[2], is_ident=True))
             else:
                 self.error(
@@ -4384,11 +4739,11 @@ class Compiler:
                 dest = target_dest if target_dest is not None else self.new_temp(loc)
                 team = _format_team(args[0])
                 index = str(self.format_intrinsic_arg(args[1], is_ident=False))
-                block = str(self.format_intrinsic_arg(args[2], is_ident=True))
+                block = str(self._format_content_or_arg(args[2], allowed_types=(ContentType.BLOCK,), context=f"{ns}.build block"))
             elif len(args) == 4 and is_statement and target_dest is None:
                 team = _format_team(args[0])
                 index = str(self.format_intrinsic_arg(args[1], is_ident=False))
-                block = str(self.format_intrinsic_arg(args[2], is_ident=True))
+                block = str(self._format_content_or_arg(args[2], allowed_types=(ContentType.BLOCK,), context=f"{ns}.build block"))
                 dest = str(self.format_intrinsic_arg(args[3], is_ident=True))
             else:
                 self.error(
@@ -4405,10 +4760,10 @@ class Compiler:
             if len(args) == 2 and (target_dest is not None or not is_statement):
                 dest = target_dest if target_dest is not None else self.new_temp(loc)
                 team = _format_team(args[0])
-                block = str(self.format_intrinsic_arg(args[1], is_ident=True))
+                block = str(self._format_content_or_arg(args[1], allowed_types=(ContentType.BLOCK,), context=f"{ns}.{method_name} block"))
             elif len(args) == 3 and is_statement and target_dest is None:
                 team = _format_team(args[0])
-                block = str(self.format_intrinsic_arg(args[1], is_ident=True))
+                block = str(self._format_content_or_arg(args[1], allowed_types=(ContentType.BLOCK,), context=f"{ns}.{method_name} block"))
                 dest = str(self.format_intrinsic_arg(args[2], is_ident=True))
             else:
                 self.error(
@@ -4763,7 +5118,13 @@ class Compiler:
 
                 if len(target_names) not in (3, 4):
                     self.error(f"ulocate.ore unpacking expects 3 or 4 target variables (out_x, out_y, out_found[, out_building]), got {len(target_names)}", target)
-                ore = str(self.format_intrinsic_arg(ore_node, is_ident=True))
+                ore = str(
+                    self._format_content_or_arg(
+                        ore_node,
+                        allowed_types=(ContentType.ITEM,),
+                        context="ulocate.ore",
+                    )
+                )
                 out_x = target_names[0]
                 out_y = target_names[1]
                 out_found = target_names[2]
@@ -5909,6 +6270,8 @@ class Compiler:
         self.beta_block_array_symbols.clear()
         self.legacy_array_symbols.clear()
         self.beta_module_aliases = {"beta"}
+        self.content_module_aliases = set()
+        self.content_collection_aliases = {}
 
         # Scan module imports to accurately identify Array origins and aliases
         for stmt in tree.body:
@@ -5916,8 +6279,22 @@ class Compiler:
                 for alias in stmt.names:
                     if alias.name in ("mlog.beta", "src.mlog.beta"):
                         self.beta_module_aliases.add(alias.asname or "beta")
+                    elif alias.name in ("mlog.content", "src.mlog.content"):
+                        self.content_module_aliases.add(alias.asname or "content")
             elif isinstance(stmt, ast.ImportFrom):
-                if stmt.module in ("mlog.beta", "src.mlog.beta", "beta"):
+                if stmt.module in ("mlog.content", "src.mlog.content", "content"):
+                    for alias in stmt.names:
+                        imported = alias.name
+                        target = alias.asname or alias.name
+                        if imported == "content":
+                            self.content_module_aliases.add(target)
+                        elif imported in CONTENT_COLLECTION_NAMES:
+                            self.content_collection_aliases[target] = imported
+                        elif imported == "*":
+                            self.content_module_aliases.add("content")
+                            for cname in CONTENT_COLLECTION_NAMES:
+                                self.content_collection_aliases[cname] = cname
+                elif stmt.module in ("mlog.beta", "src.mlog.beta", "beta"):
                     for alias in stmt.names:
                         imported = alias.name
                         target = alias.asname or alias.name
@@ -5943,6 +6320,9 @@ class Compiler:
                         elif imported == "*":
                             self.legacy_array_symbols.add("Array")
                             self.beta_array_symbols.discard("Array")
+                            self.content_module_aliases.add("content")
+                        elif imported == "content":
+                            self.content_module_aliases.add(target)
 
         # Pre-register top-level Array declarations so they are visible to functions and global statements
         for stmt in tree.body:
