@@ -20,6 +20,7 @@ from .content import (
     content as _content_db,
 )
 from .content_analyzer import (
+    AnalysisOptions,
     ContentDependencyReport,
     ContentReferenceLocation,
     ProjectContentReport,
@@ -30,7 +31,21 @@ from .content_analyzer import (
     analyze_content,
     analyze_project,
 )
+from .content_dataflow import (
+    AbstractVal,
+    UNKNOWN_VAL,
+    _ContentVal,
+    _ScalarVal,
+    assign_target,
+    collect_assigned_and_mutated_names,
+    eval_python_expr,
+    join_envs,
+    resolve_at_token_value,
+    resolve_lookup_by_id,
+    scan_python_content_imports,
+)
 from .decompiler.parser import parse_mlog
+from .decompiler.semantics import get_instruction_dest_vars
 from .errors import CompileError
 from .mlog_registry import ENUM_CLASS_TO_REGISTRY, REG_LOOKUP_TYPES
 from .parser import CONTENT_COLLECTION_NAMES, resolve_content_attr_chain
@@ -559,87 +574,203 @@ def _resolve_python_content_or_enum(
     return None
 
 
-def _collect_python_usage_context(source: str, filename: str) -> _UsageContext:
+def _collect_python_usage_context(
+    source: str,
+    filename: str,
+    *,
+    dataflow: bool = False,
+) -> _UsageContext:
     ctx = _UsageContext(applied_statuses=[], built_blocks=[], invalid_lookup_categories=[])
     tree = ast.parse(source, filename=filename)
+    content_aliases, collection_aliases = scan_python_content_imports(tree)
 
-    content_aliases: Set[str] = set()
-    collection_aliases: Dict[str, str] = {}
-    for stmt in tree.body:
-        if isinstance(stmt, ast.Import):
-            for alias in stmt.names:
-                if alias.name in ("mlog.content", "src.mlog.content"):
-                    content_aliases.add(alias.asname or "content")
-        elif isinstance(stmt, ast.ImportFrom):
-            if stmt.module in ("mlog.content", "src.mlog.content", "content"):
-                for alias in stmt.names:
-                    imported = alias.name
-                    target = alias.asname or alias.name
-                    if imported == "content":
-                        content_aliases.add(target)
-                    elif imported in CONTENT_COLLECTION_NAMES:
-                        collection_aliases[target] = imported
-                    elif imported == "*":
-                        content_aliases.add("content")
-                        for cname in CONTENT_COLLECTION_NAMES:
-                            collection_aliases[cname] = cname
-            elif stmt.module in ("mlog", "src.mlog"):
-                for alias in stmt.names:
-                    if alias.name == "*":
-                        content_aliases.add("content")
-                    elif alias.name == "content":
-                        content_aliases.add(alias.asname or "content")
+    if not dataflow:
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func_name: Optional[str] = None
+            if isinstance(node.func, ast.Name):
+                func_name = node.func.id
+            elif isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
+                func_name = f"{node.func.value.id}.{node.func.attr}"
 
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        func_name: Optional[str] = None
-        if isinstance(node.func, ast.Name):
-            func_name = node.func.id
-        elif isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
-            func_name = f"{node.func.value.id}.{node.func.attr}"
-
-        if func_name == "status.apply" and len(node.args) >= 2:
-            cdef = _resolve_python_content_or_enum(
-                node.args[1], content_aliases, collection_aliases, filename
-            )
-            if isinstance(cdef, StatusEffectDef):
-                ctx.applied_statuses.append(
-                    (
-                        cdef,
-                        ContentReferenceLocation(
-                            filename=filename,
-                            line=getattr(node.args[1], "lineno", 1),
-                            column=getattr(node.args[1], "col_offset", 0),
-                            opcode="status.apply",
-                        ),
-                    )
+            if func_name == "status.apply" and len(node.args) >= 2:
+                cdef = _resolve_python_content_or_enum(
+                    node.args[1], content_aliases, collection_aliases, filename
                 )
-        elif func_name == "ucontrol.build" and len(node.args) >= 3:
-            cdef = _resolve_python_content_or_enum(
-                node.args[2], content_aliases, collection_aliases, filename
-            )
-            if isinstance(cdef, BlockDef):
-                ctx.built_blocks.append(
-                    (
-                        cdef,
-                        ContentReferenceLocation(
-                            filename=filename,
-                            line=getattr(node.args[2], "lineno", 1),
-                            column=getattr(node.args[2], "col_offset", 0),
-                            opcode="ucontrol.build",
-                        ),
+                if isinstance(cdef, StatusEffectDef):
+                    ctx.applied_statuses.append(
+                        (
+                            cdef,
+                            ContentReferenceLocation(
+                                filename=filename,
+                                line=getattr(node.args[1], "lineno", 1),
+                                column=getattr(node.args[1], "col_offset", 0),
+                                opcode="status.apply",
+                            ),
+                        )
                     )
+            elif func_name == "ucontrol.build" and len(node.args) >= 3:
+                cdef = _resolve_python_content_or_enum(
+                    node.args[2], content_aliases, collection_aliases, filename
                 )
+                if isinstance(cdef, BlockDef):
+                    ctx.built_blocks.append(
+                        (
+                            cdef,
+                            ContentReferenceLocation(
+                                filename=filename,
+                                line=getattr(node.args[2], "lineno", 1),
+                                column=getattr(node.args[2], "col_offset", 0),
+                                opcode="ucontrol.build",
+                            ),
+                        )
+                    )
+        return ctx
+
+    def _scan_expr(node: ast.AST, env: Dict[str, AbstractVal]) -> None:
+        for sub in ast.walk(node):
+            if not isinstance(sub, ast.Call):
+                continue
+            fname: Optional[str] = None
+            if isinstance(sub.func, ast.Name):
+                fname = sub.func.id
+            elif isinstance(sub.func, ast.Attribute) and isinstance(sub.func.value, ast.Name):
+                fname = f"{sub.func.value.id}.{sub.func.attr}"
+
+            if fname == "status.apply" and len(sub.args) >= 2:
+                val = eval_python_expr(
+                    sub.args[1], env, content_aliases, collection_aliases, filename, _get_token_index
+                )
+                if isinstance(val, _ContentVal) and isinstance(val.cdef, StatusEffectDef):
+                    ctx.applied_statuses.append(
+                        (
+                            val.cdef,
+                            ContentReferenceLocation(
+                                filename=filename,
+                                line=getattr(sub.args[1], "lineno", 1),
+                                column=getattr(sub.args[1], "col_offset", 0),
+                                opcode="status.apply",
+                            ),
+                        )
+                    )
+            elif fname == "ucontrol.build" and len(sub.args) >= 3:
+                val = eval_python_expr(
+                    sub.args[2], env, content_aliases, collection_aliases, filename, _get_token_index
+                )
+                if isinstance(val, _ContentVal) and isinstance(val.cdef, BlockDef):
+                    ctx.built_blocks.append(
+                        (
+                            val.cdef,
+                            ContentReferenceLocation(
+                                filename=filename,
+                                line=getattr(sub.args[2], "lineno", 1),
+                                column=getattr(sub.args[2], "col_offset", 0),
+                                opcode="ucontrol.build",
+                            ),
+                        )
+                    )
+
+    def _walk_stmts(stmts: Sequence[ast.stmt], env: Dict[str, AbstractVal]) -> None:
+        for stmt in stmts:
+            if isinstance(stmt, ast.FunctionDef):
+                _walk_stmts(stmt.body, {})
+            elif isinstance(stmt, ast.Assign):
+                _scan_expr(stmt.value, env)
+                rhs_val = eval_python_expr(
+                    stmt.value, env, content_aliases, collection_aliases, filename, _get_token_index
+                )
+                for target in stmt.targets:
+                    assign_target(target, rhs_val, env)
+            elif isinstance(stmt, ast.AnnAssign):
+                if stmt.value is not None:
+                    _scan_expr(stmt.value, env)
+                    rhs_val = eval_python_expr(
+                        stmt.value, env, content_aliases, collection_aliases, filename, _get_token_index
+                    )
+                    assign_target(stmt.target, rhs_val, env)
+                else:
+                    assign_target(stmt.target, UNKNOWN_VAL, env)
+            elif isinstance(stmt, ast.AugAssign):
+                _scan_expr(stmt.value, env)
+                assign_target(stmt.target, UNKNOWN_VAL, env)
+            elif isinstance(stmt, ast.Delete):
+                for target in stmt.targets:
+                    assign_target(target, UNKNOWN_VAL, env)
+            elif isinstance(stmt, ast.If):
+                _scan_expr(stmt.test, env)
+                then_env = dict(env)
+                else_env = dict(env)
+                _walk_stmts(stmt.body, then_env)
+                _walk_stmts(stmt.orelse, else_env)
+                merged = join_envs(then_env, else_env)
+                env.clear()
+                env.update(merged)
+            elif isinstance(stmt, (ast.While, ast.For)):
+                killed = collect_assigned_and_mutated_names(stmt.body)
+                for name in killed:
+                    env.pop(name, None)
+                if isinstance(stmt, ast.For):
+                    assign_target(stmt.target, UNKNOWN_VAL, env)
+                _walk_stmts(stmt.body, dict(env))
+                for name in killed:
+                    env.pop(name, None)
+                if isinstance(stmt, ast.For):
+                    assign_target(stmt.target, UNKNOWN_VAL, env)
+            elif isinstance(stmt, ast.Expr):
+                _scan_expr(stmt.value, env)
+
+    _walk_stmts(tree.body, {})
     return ctx
 
 
-def _collect_mlog_usage_context(source: str, filename: str) -> _UsageContext:
+def _collect_mlog_usage_context(
+    source: str,
+    filename: str,
+    *,
+    dataflow: bool = False,
+) -> _UsageContext:
     ctx = _UsageContext(applied_statuses=[], built_blocks=[], invalid_lookup_categories=[])
     instructions = parse_mlog(source, filename=filename)
     valid_lookup_types = {e.mlog_token for e in REG_LOOKUP_TYPES.entries}
 
+    loop_kills: Dict[int, Set[str]] = {}
+    if dataflow and instructions:
+        written_at = {instr.address: set(get_instruction_dest_vars(instr)) for instr in instructions}
+        for instr in instructions:
+            if instr.opcode == "jump" and instr.args:
+                try:
+                    target = int(instr.args[0])
+                except ValueError:
+                    target = -1
+                if 0 <= target <= instr.address:
+                    killed = loop_kills.setdefault(target, set())
+                    for addr in range(target, instr.address + 1):
+                        killed.update(written_at.get(addr, ()))
+
+    env: Dict[str, AbstractVal] = {}
+    pending_joins: Dict[int, List[Dict[str, AbstractVal]]] = {}
+    fallthrough_active = True
+
     for instr in instructions:
+        if dataflow:
+            incoming = pending_joins.pop(instr.address, None)
+            if incoming is not None:
+                if not fallthrough_active:
+                    merged_env = dict(incoming[0])
+                    for branch_env in incoming[1:]:
+                        merged_env = join_envs(merged_env, branch_env)
+                    env = merged_env
+                else:
+                    for branch_env in incoming:
+                        env = join_envs(env, branch_env)
+                fallthrough_active = True
+            elif not fallthrough_active:
+                env = {}
+                fallthrough_active = True
+            for var_name in loop_kills.get(instr.address, ()):
+                env.pop(var_name, None)
+
         loc = ContentReferenceLocation(
             filename=filename,
             line=instr.loc.line,
@@ -652,21 +783,77 @@ def _collect_mlog_usage_context(source: str, filename: str) -> _UsageContext:
             cat_arg = instr.args[0]
             if cat_arg not in valid_lookup_types:
                 ctx.invalid_lookup_categories.append((cat_arg, loc))
-        elif instr.opcode == "status" and len(instr.args) >= 3:
+            if dataflow and len(instr.args) >= 3 and cat_arg in valid_lookup_types:
+                dest, idx_arg = instr.args[1], instr.args[2]
+                idx_val: Optional[int] = None
+                try:
+                    idx_val = int(idx_arg)
+                except ValueError:
+                    iv = env.get(idx_arg)
+                    if isinstance(iv, _ScalarVal) and isinstance(iv.value, int) and not isinstance(iv.value, bool):
+                        idx_val = iv.value
+                if idx_val is not None:
+                    found = resolve_lookup_by_id(cat_arg, idx_val)
+                    if found is not None:
+                        env[dest] = _ContentVal(found)
+                    else:
+                        env.pop(dest, None)
+                else:
+                    env.pop(dest, None)
+            continue
+
+        if instr.opcode == "status" and len(instr.args) >= 3:
             # Mindustry 'status false <unit> <effect> <duration>' applies the effect
-            if instr.args[0].lower() == "false" and instr.args[2].startswith("@"):
-                matches = _get_token_index().get(instr.args[2], ())
-                for m in matches:
-                    if isinstance(m, StatusEffectDef):
-                        ctx.applied_statuses.append((m, loc))
-                        break
+            if instr.args[0].lower() == "false":
+                eff_arg = instr.args[2]
+                if eff_arg.startswith("@"):
+                    matches = _get_token_index().get(eff_arg, ())
+                    for m in matches:
+                        if isinstance(m, StatusEffectDef):
+                            ctx.applied_statuses.append((m, loc))
+                            break
+                elif dataflow:
+                    val = env.get(eff_arg)
+                    if isinstance(val, _ContentVal) and isinstance(val.cdef, StatusEffectDef):
+                        ctx.applied_statuses.append((val.cdef, loc))
         elif instr.opcode == "ucontrol" and len(instr.args) >= 4:
-            if instr.args[0] == "build" and instr.args[3].startswith("@"):
-                matches = _get_token_index().get(instr.args[3], ())
-                for m in matches:
-                    if isinstance(m, BlockDef):
-                        ctx.built_blocks.append((m, loc))
-                        break
+            if instr.args[0] == "build":
+                blk_arg = instr.args[3]
+                if blk_arg.startswith("@"):
+                    matches = _get_token_index().get(blk_arg, ())
+                    for m in matches:
+                        if isinstance(m, BlockDef):
+                            ctx.built_blocks.append((m, loc))
+                            break
+                elif dataflow:
+                    val = env.get(blk_arg)
+                    if isinstance(val, _ContentVal) and isinstance(val.cdef, BlockDef):
+                        ctx.built_blocks.append((val.cdef, loc))
+        elif dataflow and instr.opcode == "set" and len(instr.args) >= 2:
+            dest, src_arg = instr.args[0], instr.args[1]
+            if src_arg.startswith("@"):
+                env[dest] = resolve_at_token_value(src_arg, _get_token_index)
+            else:
+                try:
+                    env[dest] = _ScalarVal(int(src_arg))
+                except ValueError:
+                    if src_arg in env:
+                        env[dest] = env[src_arg]
+                    else:
+                        env.pop(dest, None)
+        elif dataflow:
+            for dest_var in get_instruction_dest_vars(instr):
+                env.pop(dest_var, None)
+
+        if dataflow and instr.opcode == "jump" and instr.args:
+            try:
+                target = int(instr.args[0])
+            except ValueError:
+                target = -1
+            if target > instr.address:
+                pending_joins.setdefault(target, []).append(dict(env))
+            if len(instr.args) > 1 and instr.args[1] == "always":
+                fallthrough_active = False
     return ctx
 
 
@@ -928,6 +1115,51 @@ def _relationship_diagnostics_for_report(
                     )
                 )
 
+    # 6e. Ambiguous dataflow references (from branching / iteration merges)
+    for rec in dep_report.ambiguous_references:
+        cand_labels = tuple(c.mlog_token or c.name for c in rec.candidates)
+        incompatible = (
+            [c for c in rec.candidates if c.content_type not in rec.allowed_types]
+            if rec.allowed_types is not None
+            else []
+        )
+        if incompatible:
+            expected = (
+                ", ".join(t.value for t in rec.allowed_types)
+                if rec.allowed_types
+                else "a non-content runtime value"
+            )
+            bad_names = ", ".join(c.mlog_token or c.name for c in incompatible)
+            diags.append(
+                ContentDiagnostic(
+                    code="MLOG-C016",
+                    severity=DiagnosticSeverity.WARNING,
+                    message=(
+                        f"Ambiguous reference '{rec.expression}' may resolve to incompatible content "
+                        f"({bad_names}); expected {expected}."
+                    ),
+                    file=filename,
+                    location=rec.location,
+                    related_contents=cand_labels,
+                    suggestion="Ensure every branch assigns a content type compatible with this operation.",
+                )
+            )
+        else:
+            diags.append(
+                ContentDiagnostic(
+                    code="MLOG-C025",
+                    severity=DiagnosticSeverity.INFO,
+                    message=(
+                        f"Ambiguous reference '{rec.expression}' resolves across control-flow branches to: "
+                        + ", ".join(cand_labels)
+                        + "."
+                    ),
+                    file=filename,
+                    location=rec.location,
+                    related_contents=cand_labels,
+                )
+            )
+
     return diags
 
 
@@ -936,6 +1168,8 @@ def validate_content(
     *,
     mode: str = "auto",
     filename: str = "<stdin>",
+    dataflow: bool = False,
+    options: Optional[AnalysisOptions] = None,
 ) -> ContentValidationReport:
     """Validate a Python DSL or compiled ``.mlog`` program against Mindustry v160.7 rules.
 
@@ -945,17 +1179,24 @@ def validate_content(
     if mode not in ("auto", "python", "mlog"):
         raise ValueError(f"Unsupported validation mode {mode!r}; expected 'auto', 'python', or 'mlog'.")
 
+    effective_dataflow = options.dataflow if options is not None else dataflow
     resolved_mode = _detect_source_kind(source, filename) if mode == "auto" else mode
-    dep_report = analyze_content(source, mode=resolved_mode, filename=filename)
+    dep_report = analyze_content(
+        source,
+        mode=resolved_mode,
+        filename=filename,
+        dataflow=effective_dataflow,
+        options=options,
+    )
 
     diags: List[ContentDiagnostic] = []
     for unk in dep_report.unknown_references:
         diags.extend(_classify_unknown_reference(unk, filename))
 
     if resolved_mode == "python":
-        usage = _collect_python_usage_context(source, filename)
+        usage = _collect_python_usage_context(source, filename, dataflow=effective_dataflow)
     else:
-        usage = _collect_mlog_usage_context(source, filename)
+        usage = _collect_mlog_usage_context(source, filename, dataflow=effective_dataflow)
 
     diags.extend(_relationship_diagnostics_for_report(dep_report, usage, filename))
 
@@ -974,17 +1215,22 @@ def validate_project(
     recursive: bool = True,
     exclude_dirs: Optional[Iterable[str]] = None,
     extensions: Tuple[str, ...] = (".py", ".mlog"),
+    dataflow: bool = False,
+    options: Optional[AnalysisOptions] = None,
 ) -> ProjectValidationReport:
     """Validate all Python DSL and ``.mlog`` files in a project or file collection.
 
     Reuses :func:`analyze_project` and aggregates per-file and cross-file
     content diagnostics.
     """
+    effective_dataflow = options.dataflow if options is not None else dataflow
     project_report = analyze_project(
         target,
         recursive=recursive,
         exclude_dirs=exclude_dirs,
         extensions=extensions,
+        dataflow=effective_dataflow,
+        options=options,
     )
 
     file_reports: Dict[str, ContentValidationReport] = {}
@@ -999,7 +1245,13 @@ def validate_project(
     for rel_path, dep_rep in sorted(project_report.file_reports.items()):
         fpath = (root_path / rel_path) if root_path is not None else Path(rel_path)
         text = fpath.read_text(encoding="utf-8")
-        val_rep = validate_content(text, mode=dep_rep.source_kind, filename=rel_path)
+        val_rep = validate_content(
+            text,
+            mode=dep_rep.source_kind,
+            filename=rel_path,
+            dataflow=effective_dataflow,
+            options=options,
+        )
         file_reports[rel_path] = val_rep
         all_diags.extend(val_rep.diagnostics)
 

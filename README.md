@@ -323,6 +323,8 @@ For multi-file projects, use `analyze_project(...)` -> `ProjectContentReport` (o
 
 For static content validation and relationship-aware diagnostics (category mismatches, invalid categories, modded/unknown tokens, opposite status effects, non-buildable `ucontrol.build` targets, and planet-scope checks), use `validate_content(...)` -> `ContentValidationReport` or `validate_project(...)` -> `ProjectValidationReport` (or `mlog validate <path> [--format json|markdown] [--severity info|warning|error] [--code CODE] [--fail-on none|error|warning|info]`). See [`examples/content_validation.py`](examples/content_validation.py).
 
+For flow-sensitive content inference (direct variable assignments, alias chains, reassignments respecting lexical order and scope, static literal collections, and deterministic integer/string lookups), pass `dataflow=True` or `options=AnalysisOptions(dataflow=True)` to `analyze_content()`, `analyze_project()`, `validate_content()`, or `validate_project()` (or `--dataflow` on `mlog analyze` / `mlog validate`). Default behavior (`dataflow=False`) remains unchanged. See [`examples/dataflow_content_analysis.py`](examples/dataflow_content_analysis.py).
+
 ---
 
 ## Testing & Verification

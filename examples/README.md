@@ -38,6 +38,7 @@ These examples show how to write Python code that compiles directly into Mindust
 | [`content_dependency_analysis.py`](content_dependency_analysis.py) | Content Dependency Analyzer | Discovering, classifying, and reporting Mindustry content dependencies and unknown/modded tokens in Python DSL and `.mlog` programs. |
 | [`project_content_analysis.py`](project_content_analysis.py) | Project-Wide Content Analysis | Scanning directories/collections of `.py` and `.mlog` files with `analyze_project(...)`, shared dependencies, and dependency graph queries. |
 | [`content_validation.py`](content_validation.py) | Content Intelligence & Validation | Static validation (`validate_content`, `validate_project`) for category mismatches, invalid categories, modded tokens, and Mindustry relationship diagnostics. |
+| [`dataflow_content_analysis.py`](dataflow_content_analysis.py) | Dataflow-aware Content Analysis | Flow-sensitive inference (`dataflow=True` / `AnalysisOptions`) for aliases, reassignments, literal lookups, static collections, and branching merges. |
 
 ### How to Compile Any Example
 

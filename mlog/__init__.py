@@ -131,9 +131,12 @@ from .comments import transform_comments_to_print
 from . import beta
 from . import content
 from .content_analyzer import (
+    AnalysisOptions,
     ContentDependency,
     ContentDependencyReport,
+    ContentInferenceRecord,
     ContentReferenceLocation,
+    InferenceStatus,
     ProjectContentDependency,
     ProjectContentReport,
     ProjectDependencyGraph,
@@ -556,6 +559,7 @@ def _cli_analyze(args: argparse.Namespace) -> int:
         report = analyze_project(
             args.target,
             recursive=not args.no_recursive,
+            dataflow=args.dataflow,
         )
     except FileNotFoundError as exc:
         _cli_print(f"Analysis error: {exc}", file=sys.stderr)
@@ -596,6 +600,7 @@ def _cli_validate(args: argparse.Namespace) -> int:
         report = validate_project(
             args.target,
             recursive=not args.no_recursive,
+            dataflow=args.dataflow,
         )
     except (FileNotFoundError, OSError) as exc:
         _cli_print(f"Validation error: {exc}", file=sys.stderr)
@@ -776,6 +781,11 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Exit with code 2 if unknown or incompatible content references are found",
     )
+    analyze_p.add_argument(
+        "--dataflow",
+        action="store_true",
+        help="Enable flow-sensitive dataflow inference for variables, aliases, and literal lookups",
+    )
 
     validate_p = subparsers.add_parser(
         "validate",
@@ -818,6 +828,11 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         choices=("none", "error", "warning", "info"),
         default="error",
         help="Minimum severity level that triggers exit code 2 (default: error)",
+    )
+    validate_p.add_argument(
+        "--dataflow",
+        action="store_true",
+        help="Enable flow-sensitive dataflow inference for variables, aliases, and literal lookups",
     )
 
     return parser

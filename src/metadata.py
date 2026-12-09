@@ -3217,6 +3217,7 @@ MLOG_EXPORTS: Set[str] = (
         "Array",
         "beta",
         "BuiltinVarToken",
+        "AnalysisOptions",
         "analyze_content",
         "analyze_project",
         "compile_py",
@@ -3226,11 +3227,13 @@ MLOG_EXPORTS: Set[str] = (
         "ContentDependency",
         "ContentDependencyReport",
         "ContentDiagnostic",
+        "ContentInferenceRecord",
         "ContentReferenceLocation",
         "ContentValidationReport",
         "decompile",
         "decompile_with_source_map",
         "DiagnosticSeverity",
+        "InferenceStatus",
         "IntEnum",
         "LocateResult",
         "OreLocateResult",
@@ -3293,9 +3296,12 @@ def generate_pyi() -> str:
     lines.append("from . import content as content")
     lines.append(
         "from mlog.content_analyzer import ("
+        "AnalysisOptions as AnalysisOptions, "
         "ContentDependency as ContentDependency, "
         "ContentDependencyReport as ContentDependencyReport, "
+        "ContentInferenceRecord as ContentInferenceRecord, "
         "ContentReferenceLocation as ContentReferenceLocation, "
+        "InferenceStatus as InferenceStatus, "
         "ProjectContentDependency as ProjectContentDependency, "
         "ProjectContentReport as ProjectContentReport, "
         "ProjectDependencyGraph as ProjectDependencyGraph, "

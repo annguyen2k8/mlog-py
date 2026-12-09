@@ -10,6 +10,14 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple, Union
 
 from .content import ContentDef, ContentType, MINDUSTRY_VERSION
+from .content_dataflow import (
+    AnalysisOptions,
+    ContentInferenceRecord,
+    ContentReferenceLocation,
+    InferenceStatus,
+    analyze_mlog_with_dataflow,
+    analyze_python_with_dataflow,
+)
 from .decompiler.content_resolver import (
     _get_token_index,
     allowed_content_types_for_arg,
@@ -56,29 +64,6 @@ def _get_non_content_builtin_tokens() -> Set[str]:
             tokens.add(entry.mlog_token)
         _NON_CONTENT_BUILTIN_TOKENS = tokens
     return _NON_CONTENT_BUILTIN_TOKENS
-
-
-@dataclass(frozen=True)
-class ContentReferenceLocation:
-    """Source location where a content reference occurs."""
-
-    filename: str
-    line: int
-    column: int = 0
-    address: Optional[int] = None
-    opcode: Optional[str] = None
-    context: str = ""
-
-    def to_dict(self) -> Dict[str, Any]:
-        """Return a JSON-serializable dictionary representation."""
-        return {
-            "filename": self.filename,
-            "line": self.line,
-            "column": self.column,
-            "address": self.address,
-            "opcode": self.opcode,
-            "context": self.context,
-        }
 
 
 @dataclass(frozen=True)
@@ -140,6 +125,8 @@ class ContentDependencyReport:
     mindustry_version: str
     dependencies: Tuple[ContentDependency, ...]
     unknown_references: Tuple[UnknownContentReference, ...]
+    inference_records: Tuple[ContentInferenceRecord, ...] = ()
+    dataflow_enabled: bool = False
 
     def by_category(self, category: Union[ContentType, str]) -> Tuple[ContentDependency, ...]:
         """Return dependencies belonging to *category*."""
@@ -197,6 +184,31 @@ class ContentDependencyReport:
         return len(self.unknown_references)
 
     @property
+    def resolved_inferences(self) -> Tuple[ContentInferenceRecord, ...]:
+        """Dataflow inference records that resolved to a single ContentDef."""
+        return tuple(r for r in self.inference_records if r.status == InferenceStatus.RESOLVED)
+
+    @property
+    def unresolved_references(self) -> Tuple[ContentInferenceRecord, ...]:
+        """Dataflow inference records that could not be statically resolved."""
+        return tuple(r for r in self.inference_records if r.status == InferenceStatus.UNRESOLVED)
+
+    @property
+    def ambiguous_references(self) -> Tuple[ContentInferenceRecord, ...]:
+        """Dataflow inference records with multiple statically known candidates."""
+        return tuple(r for r in self.inference_records if r.status == InferenceStatus.AMBIGUOUS)
+
+    @property
+    def total_unresolved(self) -> int:
+        """Number of unresolved dataflow reference occurrences."""
+        return len(self.unresolved_references)
+
+    @property
+    def total_ambiguous(self) -> int:
+        """Number of ambiguous dataflow reference occurrences."""
+        return len(self.ambiguous_references)
+
+    @property
     def summary(self) -> Dict[str, Any]:
         """Summary counts across categories and diagnostics."""
         by_cat: Dict[str, int] = {}
@@ -206,19 +218,27 @@ class ContentDependencyReport:
         return {
             "source_kind": self.source_kind,
             "mindustry_version": self.mindustry_version,
+            "dataflow_enabled": self.dataflow_enabled,
             "total_dependencies": self.total_dependencies,
             "total_references": self.total_references,
             "total_unknown": self.total_unknown,
+            "total_unresolved": self.total_unresolved,
+            "total_ambiguous": self.total_ambiguous,
             "by_category": by_cat,
         }
 
     def to_dict(self) -> Dict[str, Any]:
         """Return a JSON-serializable dictionary representation of the full report."""
-        return {
+        payload: Dict[str, Any] = {
             "summary": self.summary,
             "dependencies": [dep.to_dict() for dep in self.dependencies],
             "unknown_references": [unk.to_dict() for unk in self.unknown_references],
         }
+        if self.dataflow_enabled or self.inference_records:
+            payload["inference_records"] = [rec.to_dict() for rec in self.inference_records]
+            payload["unresolved_references"] = [rec.to_dict() for rec in self.unresolved_references]
+            payload["ambiguous_references"] = [rec.to_dict() for rec in self.ambiguous_references]
+        return payload
 
     def to_json(self, indent: Optional[int] = 2) -> str:
         """Serialize the report to a JSON string."""
@@ -268,6 +288,37 @@ class ContentDependencyReport:
                 )
             lines.append("")
 
+        if self.ambiguous_references:
+            lines.extend(
+                [
+                    "## Ambiguous Content References",
+                    "",
+                    "| Expression | Line | Candidates | Reason |",
+                    "| --- | --- | --- | --- |",
+                ]
+            )
+            for rec in self.ambiguous_references:
+                cands = ", ".join(c.mlog_token or c.name for c in rec.candidates)
+                lines.append(
+                    f"| `{rec.expression}` | {rec.location.line} | {cands} | `{rec.reason}` |"
+                )
+            lines.append("")
+
+        if self.unresolved_references:
+            lines.extend(
+                [
+                    "## Unresolved Dynamic References",
+                    "",
+                    "| Expression | Line | Reason |",
+                    "| --- | --- | --- |",
+                ]
+            )
+            for rec in self.unresolved_references:
+                lines.append(
+                    f"| `{rec.expression}` | {rec.location.line} | `{rec.reason}` |"
+                )
+            lines.append("")
+
         return "\n".join(lines)
 
 
@@ -280,6 +331,7 @@ class _ReportAccumulator:
             Tuple[str, str],
             Tuple[str, str, Tuple[ContentDef, ...], List[ContentReferenceLocation]],
         ] = {}
+        self._inferences: List[ContentInferenceRecord] = []
 
     def add_content(self, cdef: ContentDef, loc: ContentReferenceLocation) -> None:
         key = (cdef.content_type, cdef.name)
@@ -300,7 +352,15 @@ class _ReportAccumulator:
             self._unknowns[key] = (token, message, candidates, [])
         self._unknowns[key][3].append(loc)
 
-    def build(self, source_kind: str) -> ContentDependencyReport:
+    def add_inference(self, record: ContentInferenceRecord) -> None:
+        self._inferences.append(record)
+
+    def build(
+        self,
+        source_kind: str,
+        *,
+        dataflow_enabled: bool = False,
+    ) -> ContentDependencyReport:
         deps = tuple(
             ContentDependency(
                 content=cdef,
@@ -335,6 +395,8 @@ class _ReportAccumulator:
             mindustry_version=MINDUSTRY_VERSION,
             dependencies=deps,
             unknown_references=unks,
+            inference_records=tuple(self._inferences),
+            dataflow_enabled=dataflow_enabled,
         )
 
 
@@ -613,6 +675,8 @@ def analyze_content(
     *,
     mode: str = "auto",
     filename: str = "<stdin>",
+    dataflow: bool = False,
+    options: Optional[AnalysisOptions] = None,
 ) -> ContentDependencyReport:
     """Analyze a Python DSL or compiled ``.mlog`` program for Mindustry content dependencies.
 
@@ -620,6 +684,9 @@ def analyze_content(
         source: Python DSL source string or compiled ``.mlog`` text.
         mode: ``"auto"`` (default), ``"python"``, or ``"mlog"``.
         filename: Optional source filename used in locations and auto-detection.
+        dataflow: When True, enable flow-sensitive content inference (direct
+            assignments, alias chains, static collections, and literal lookups).
+        options: Optional :class:`AnalysisOptions` overriding *dataflow*.
 
     Returns:
         A typed :class:`ContentDependencyReport` with resolved dependencies,
@@ -627,10 +694,32 @@ def analyze_content(
     """
     if mode not in ("auto", "python", "mlog"):
         raise ValueError(f"Unsupported analysis mode {mode!r}; expected 'auto', 'python', or 'mlog'.")
+    effective_dataflow = options.dataflow if options is not None else dataflow
     resolved_mode = _detect_source_kind(source, filename) if mode == "auto" else mode
+    if not effective_dataflow:
+        if resolved_mode == "python":
+            return _analyze_python(source, filename=filename)
+        return _analyze_mlog(source, filename=filename)
+
+    acc = _ReportAccumulator()
     if resolved_mode == "python":
-        return _analyze_python(source, filename=filename)
-    return _analyze_mlog(source, filename=filename)
+        tree = ast.parse(source, filename=filename)
+        analyze_python_with_dataflow(
+            tree,
+            filename,
+            acc,
+            token_index_fn=_get_token_index,
+            non_content_tokens=_get_non_content_builtin_tokens(),
+        )
+    else:
+        analyze_mlog_with_dataflow(
+            source,
+            filename,
+            acc,
+            token_index_fn=_get_token_index,
+            non_content_tokens=_get_non_content_builtin_tokens(),
+        )
+    return acc.build(source_kind=resolved_mode, dataflow_enabled=True)
 
 
 DEFAULT_EXCLUDE_DIRS: Tuple[str, ...] = (
@@ -1072,6 +1161,8 @@ def analyze_project(
     recursive: bool = True,
     exclude_dirs: Optional[Iterable[str]] = None,
     extensions: Tuple[str, ...] = (".py", ".mlog"),
+    dataflow: bool = False,
+    options: Optional[AnalysisOptions] = None,
 ) -> ProjectContentReport:
     """Analyze a project directory or collection of Python DSL / ``.mlog`` files.
 
@@ -1080,11 +1171,14 @@ def analyze_project(
         recursive: When True (default), scan subdirectories recursively.
         exclude_dirs: Optional directory names to skip (defaults to ``DEFAULT_EXCLUDE_DIRS``).
         extensions: File extensions to analyze (default ``(".py", ".mlog")``).
+        dataflow: When True, enable flow-sensitive content inference per file.
+        options: Optional :class:`AnalysisOptions` overriding *dataflow*.
 
     Returns:
         A typed :class:`ProjectContentReport` with aggregated dependencies,
         per-file reports, dependency graph, unknown diagnostics, and skipped files.
     """
+    effective_dataflow = options.dataflow if options is not None else dataflow
     exclude_set = set(DEFAULT_EXCLUDE_DIRS) if exclude_dirs is None else set(exclude_dirs)
     root_label, candidate_files, skipped = _discover_project_files(
         target,
@@ -1125,7 +1219,13 @@ def analyze_project(
 
         mode = "mlog" if fpath.suffix.lower() == ".mlog" else "python"
         try:
-            rep = analyze_content(text, mode=mode, filename=display_path)
+            rep = analyze_content(
+                text,
+                mode=mode,
+                filename=display_path,
+                dataflow=effective_dataflow,
+                options=options,
+            )
         except Exception as exc:
             skipped.append(
                 SkippedFile(
@@ -1196,10 +1296,13 @@ def analyze_project(
 
 
 __all__ = [
+    "AnalysisOptions",
     "ContentDependency",
     "ContentDependencyReport",
+    "ContentInferenceRecord",
     "ContentReferenceLocation",
     "DEFAULT_EXCLUDE_DIRS",
+    "InferenceStatus",
     "ProjectContentDependency",
     "ProjectContentReport",
     "ProjectDependencyGraph",

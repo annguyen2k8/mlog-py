@@ -8,7 +8,7 @@ from enum import Enum, IntEnum as IntEnum
 from typing import Any, Dict, List, Literal, NamedTuple, Optional, Tuple, Union, overload
 from . import beta as beta
 from . import content as content
-from mlog.content_analyzer import (ContentDependency as ContentDependency, ContentDependencyReport as ContentDependencyReport, ContentReferenceLocation as ContentReferenceLocation, ProjectContentDependency as ProjectContentDependency, ProjectContentReport as ProjectContentReport, ProjectDependencyGraph as ProjectDependencyGraph, SkippedFile as SkippedFile, UnknownContentReference as UnknownContentReference, analyze_content as analyze_content, analyze_project as analyze_project)
+from mlog.content_analyzer import (AnalysisOptions as AnalysisOptions, ContentDependency as ContentDependency, ContentDependencyReport as ContentDependencyReport, ContentInferenceRecord as ContentInferenceRecord, ContentReferenceLocation as ContentReferenceLocation, InferenceStatus as InferenceStatus, ProjectContentDependency as ProjectContentDependency, ProjectContentReport as ProjectContentReport, ProjectDependencyGraph as ProjectDependencyGraph, SkippedFile as SkippedFile, UnknownContentReference as UnknownContentReference, analyze_content as analyze_content, analyze_project as analyze_project)
 from mlog.content_validator import (ContentDiagnostic as ContentDiagnostic, ContentValidationReport as ContentValidationReport, DiagnosticSeverity as DiagnosticSeverity, ProjectValidationReport as ProjectValidationReport, validate_content as validate_content, validate_project as validate_project)
 from mlog.content import BlockDef, ItemDef, LiquidDef, StatusEffectDef, TeamDef, UnitDef, WeatherDef
 from .decompiler.sourcemap import SourceMap as SourceMap
@@ -2006,6 +2006,7 @@ class Array:
 
 __all__ = [
     "Align",
+    "AnalysisOptions",
     "Array",
     "BuiltinVarToken",
     "ColorChannels",
@@ -2014,6 +2015,7 @@ __all__ = [
     "ContentDependency",
     "ContentDependencyReport",
     "ContentDiagnostic",
+    "ContentInferenceRecord",
     "ContentReferenceLocation",
     "ContentValidationReport",
     "ControlProperty",
@@ -2022,6 +2024,7 @@ __all__ = [
     "DrawType",
     "FetchType",
     "Fx",
+    "InferenceStatus",
     "IntEnum",
     "Items",
     "Liquids",
