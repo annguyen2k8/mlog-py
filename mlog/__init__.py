@@ -147,6 +147,11 @@ from .content_analyzer import (
     analyze_content,
     analyze_project,
 )
+from .content_cache import (
+    AnalysisCache,
+    CacheOptions,
+    CacheStats,
+)
 from .content_explain import (
     AnalysisTrace,
     DiagnosticExplanation,
@@ -563,15 +568,50 @@ def _cli_decompile(args: argparse.Namespace) -> int:
 
 
 
+def _prepare_cli_cache(args: argparse.Namespace) -> Optional[AnalysisCache]:
+    from pathlib import Path as _Path
+
+    target_p = _Path(args.target)
+    default_root = target_p if target_p.is_dir() else (target_p.parent if target_p.exists() else _Path.cwd())
+    if getattr(args, "clear_cache", False):
+        tmp_cache = AnalysisCache(
+            CacheOptions(enabled=True, persist=True, cache_dir=getattr(args, "cache_dir", None))
+        )
+        tmp_cache.clear(default_root=default_root)
+    if getattr(args, "no_cache", False):
+        return None
+    if getattr(args, "cache", False) or getattr(args, "cache_dir", None) is not None:
+        return AnalysisCache(
+            CacheOptions(enabled=True, persist=True, cache_dir=getattr(args, "cache_dir", None))
+        )
+    return None
+
+
+def _print_cli_cache_stats(stats: Optional[CacheStats]) -> None:
+    if stats is None:
+        return
+    _cli_print(
+        (
+            f"Cache stats: hits={stats.hits} misses={stats.misses} "
+            f"val_hits={stats.validation_hits} val_misses={stats.validation_misses} "
+            f"added={len(stats.added_files)} modified={len(stats.modified_files)} "
+            f"removed={len(stats.removed_files)} unchanged={len(stats.unchanged_files)}"
+        ),
+        file=sys.stderr,
+    )
+
+
 def _cli_analyze(args: argparse.Namespace) -> int:
     """Handle analyze subcommand: project/file content dependency analysis."""
     use_explain = bool(args.explain)
     use_dataflow = bool(args.dataflow or use_explain)
+    cache_obj = _prepare_cli_cache(args)
     try:
         report = analyze_project(
             args.target,
             recursive=not args.no_recursive,
             dataflow=use_dataflow,
+            cache=cache_obj,
         )
     except FileNotFoundError as exc:
         _cli_print(f"Analysis error: {exc}", file=sys.stderr)
@@ -603,6 +643,9 @@ def _cli_analyze(args: argparse.Namespace) -> int:
             sys.stdout.write("\n")
         sys.stdout.flush()
 
+    if getattr(args, "cache_stats", False):
+        _print_cli_cache_stats(report.cache_stats)
+
     if args.fail_on_unknown and report.total_unknown > 0:
         return 2
     return 0
@@ -612,11 +655,13 @@ def _cli_validate(args: argparse.Namespace) -> int:
     """Handle validate subcommand: static Mindustry content intelligence & validation."""
     use_explain = bool(args.explain)
     use_dataflow = bool(args.dataflow or use_explain)
+    cache_obj = _prepare_cli_cache(args)
     try:
         report = validate_project(
             args.target,
             recursive=not args.no_recursive,
             dataflow=use_dataflow,
+            cache=cache_obj,
         )
     except (FileNotFoundError, OSError) as exc:
         _cli_print(f"Validation error: {exc}", file=sys.stderr)
@@ -654,6 +699,9 @@ def _cli_validate(args: argparse.Namespace) -> int:
         if not output_text.endswith("\n"):
             sys.stdout.write("\n")
         sys.stdout.flush()
+
+    if getattr(args, "cache_stats", False):
+        _print_cli_cache_stats(report.cache_stats)
 
     fail_on = args.fail_on
     if fail_on == "error" and report.errors:
@@ -815,6 +863,31 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Include provenance explanation chains for resolved, ambiguous, and unresolved inferences",
     )
+    analyze_p.add_argument(
+        "--cache",
+        action="store_true",
+        help="Enable incremental persistent cache for unchanged files",
+    )
+    analyze_p.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Disable caching even if --cache or --cache-dir is set",
+    )
+    analyze_p.add_argument(
+        "--clear-cache",
+        action="store_true",
+        help="Clear existing persistent cache before running",
+    )
+    analyze_p.add_argument(
+        "--cache-dir",
+        default=None,
+        help="Directory path for persistent analysis cache (default: <target>/.mlog_cache)",
+    )
+    analyze_p.add_argument(
+        "--cache-stats",
+        action="store_true",
+        help="Print cache hit/miss and file-change statistics to stderr",
+    )
 
     validate_p = subparsers.add_parser(
         "validate",
@@ -867,6 +940,31 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         "--explain",
         action="store_true",
         help="Include provenance explanations linking diagnostics to inference chains",
+    )
+    validate_p.add_argument(
+        "--cache",
+        action="store_true",
+        help="Enable incremental persistent cache for unchanged files",
+    )
+    validate_p.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Disable caching even if --cache or --cache-dir is set",
+    )
+    validate_p.add_argument(
+        "--clear-cache",
+        action="store_true",
+        help="Clear existing persistent cache before running",
+    )
+    validate_p.add_argument(
+        "--cache-dir",
+        default=None,
+        help="Directory path for persistent analysis cache (default: <target>/.mlog_cache)",
+    )
+    validate_p.add_argument(
+        "--cache-stats",
+        action="store_true",
+        help="Print cache hit/miss and file-change statistics to stderr",
     )
 
     return parser

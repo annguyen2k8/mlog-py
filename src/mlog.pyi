@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Literal, NamedTuple, Optional, Tuple, Union,
 from . import beta as beta
 from . import content as content
 from mlog.content_analyzer import (AnalysisOptions as AnalysisOptions, ContentDependency as ContentDependency, ContentDependencyReport as ContentDependencyReport, ContentInferenceRecord as ContentInferenceRecord, ContentReferenceLocation as ContentReferenceLocation, ExplanationStep as ExplanationStep, InferenceStatus as InferenceStatus, ProjectContentDependency as ProjectContentDependency, ProjectContentReport as ProjectContentReport, ProjectDependencyGraph as ProjectDependencyGraph, ProvenanceKind as ProvenanceKind, SkippedFile as SkippedFile, UnknownContentReference as UnknownContentReference, analyze_content as analyze_content, analyze_project as analyze_project)
+from mlog.content_cache import (AnalysisCache as AnalysisCache, CacheOptions as CacheOptions, CacheStats as CacheStats)
 from mlog.content_explain import (AnalysisTrace as AnalysisTrace, DiagnosticExplanation as DiagnosticExplanation, InferenceExplanation as InferenceExplanation, build_analysis_trace as build_analysis_trace, explain_diagnostic as explain_diagnostic, explain_inference as explain_inference)
 from mlog.content_validator import (ContentDiagnostic as ContentDiagnostic, ContentValidationReport as ContentValidationReport, DiagnosticSeverity as DiagnosticSeverity, ProjectValidationReport as ProjectValidationReport, validate_content as validate_content, validate_project as validate_project)
 from mlog.content import BlockDef, ItemDef, LiquidDef, StatusEffectDef, TeamDef, UnitDef, WeatherDef
@@ -2007,10 +2008,13 @@ class Array:
 
 __all__ = [
     "Align",
+    "AnalysisCache",
     "AnalysisOptions",
     "AnalysisTrace",
     "Array",
     "BuiltinVarToken",
+    "CacheOptions",
+    "CacheStats",
     "ColorChannels",
     "CompileResult",
     "Condition",

@@ -10,6 +10,14 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple, Union
 
 from .content import ContentDef, ContentType, MINDUSTRY_VERSION
+from .content_cache import (
+    AnalysisCache,
+    CacheOptions,
+    CacheStats,
+    classify_snapshot_changes,
+    hash_source_content,
+    resolve_cache_arg,
+)
 from .content_dataflow import (
     AnalysisOptions,
     ContentInferenceRecord,
@@ -753,6 +761,7 @@ DEFAULT_EXCLUDE_DIRS: Tuple[str, ...] = (
     ".mypy_cache",
     ".pytest_cache",
     ".ruff_cache",
+    ".mlog_cache",
     ".venv",
     "venv",
     "env",
@@ -910,6 +919,7 @@ class ProjectContentReport:
     unknown_by_file: Dict[str, Tuple[UnknownContentReference, ...]]
     skipped_files: Tuple[SkippedFile, ...]
     graph: ProjectDependencyGraph
+    cache_stats: Optional[CacheStats] = None
 
     def by_category(self, category: Union[ContentType, str]) -> Tuple[ProjectContentDependency, ...]:
         """Return project dependencies belonging to *category*."""
@@ -1017,7 +1027,12 @@ class ProjectContentReport:
         """Build an :class:`AnalysisTrace` across all analyzed project files."""
         return build_analysis_trace(self)
 
-    def to_dict(self, *, include_explanations: bool = False) -> Dict[str, Any]:
+    def to_dict(
+        self,
+        *,
+        include_explanations: bool = False,
+        include_cache_stats: bool = False,
+    ) -> Dict[str, Any]:
         """Return a JSON-serializable dictionary representation of the project report."""
         payload: Dict[str, Any] = {
             "summary": self.summary,
@@ -1033,11 +1048,25 @@ class ProjectContentReport:
         }
         if include_explanations:
             payload["explanations"] = self.trace().to_dict()["inference_explanations"]
+        if include_cache_stats and self.cache_stats is not None:
+            payload["cache_stats"] = self.cache_stats.to_dict()
         return payload
 
-    def to_json(self, indent: Optional[int] = 2, *, include_explanations: bool = False) -> str:
+    def to_json(
+        self,
+        indent: Optional[int] = 2,
+        *,
+        include_explanations: bool = False,
+        include_cache_stats: bool = False,
+    ) -> str:
         """Serialize the project report to a JSON string."""
-        return json.dumps(self.to_dict(include_explanations=include_explanations), indent=indent)
+        return json.dumps(
+            self.to_dict(
+                include_explanations=include_explanations,
+                include_cache_stats=include_cache_stats,
+            ),
+            indent=indent,
+        )
 
     def to_markdown(self, *, include_explanations: bool = False) -> str:
         """Format the project report as a human-readable Markdown document."""
@@ -1188,7 +1217,7 @@ def _discover_project_files(
     return "<collection>", sorted(set(discovered), key=lambda p: str(p)), skipped
 
 
-def analyze_project(
+def _analyze_project_internal(
     target: Union[str, Path, Iterable[Union[str, Path]]],
     *,
     recursive: bool = True,
@@ -1196,24 +1225,13 @@ def analyze_project(
     extensions: Tuple[str, ...] = (".py", ".mlog"),
     dataflow: bool = False,
     options: Optional[AnalysisOptions] = None,
-) -> ProjectContentReport:
-    """Analyze a project directory or collection of Python DSL / ``.mlog`` files.
-
-    Args:
-        target: Directory path, single file path, or iterable of file paths.
-        recursive: When True (default), scan subdirectories recursively.
-        exclude_dirs: Optional directory names to skip (defaults to ``DEFAULT_EXCLUDE_DIRS``).
-        extensions: File extensions to analyze (default ``(".py", ".mlog")``).
-        dataflow: When True, enable flow-sensitive content inference per file.
-        options: Optional :class:`AnalysisOptions` overriding *dataflow*.
-
-    Returns:
-        A typed :class:`ProjectContentReport` with aggregated dependencies,
-        per-file reports, dependency graph, unknown diagnostics, and skipped files.
-    """
+    cache: Optional[Union[bool, AnalysisCache, CacheOptions]] = None,
+) -> Tuple[ProjectContentReport, Dict[str, Tuple[str, str, str]], Optional[Path], Optional[AnalysisCache]]:
     effective_dataflow = (
         (options.dataflow or options.explain) if options is not None else dataflow
     )
+    effective_explain = options.explain if options is not None else False
+    cache_obj = resolve_cache_arg(cache)
     exclude_set = set(DEFAULT_EXCLUDE_DIRS) if exclude_dirs is None else set(exclude_dirs)
     root_label, candidate_files, skipped = _discover_project_files(
         target,
@@ -1223,8 +1241,21 @@ def analyze_project(
     )
 
     root_path = Path(root_label) if root_label != "<collection>" and Path(root_label).is_dir() else None
+    default_cache_root: Optional[Path] = root_path
+    if default_cache_root is None and isinstance(target, (str, Path)) and Path(target).is_file():
+        default_cache_root = Path(target).parent
+    if default_cache_root is None:
+        default_cache_root = Path.cwd()
+
+    reg_fp = cache_obj.current_registry_fingerprint() if cache_obj is not None else ""
+    scope_key = (
+        f"{root_label}|{int(recursive)}|{','.join(sorted(exclude_set))}|"
+        f"{','.join(extensions)}|{int(effective_dataflow)}|{int(effective_explain)}"
+    )
 
     file_reports: Dict[str, ContentDependencyReport] = {}
+    file_meta: Dict[str, Tuple[str, str, str]] = {}
+    curr_hashes: Dict[str, str] = {}
     analyzed_files: List[str] = []
     unknown_by_file: Dict[str, Tuple[UnknownContentReference, ...]] = {}
 
@@ -1233,6 +1264,9 @@ def analyze_project(
     file_to_unknown: Dict[str, Tuple[UnknownContentReference, ...]] = {}
     cat_buckets: Dict[ContentType, Dict[str, ContentDef]] = {}
     content_to_files: Dict[Tuple[ContentType, str], List[str]] = {}
+
+    cache_hits = 0
+    cache_misses = 0
 
     for fpath in candidate_files:
         display_path = (
@@ -1253,24 +1287,65 @@ def analyze_project(
             continue
 
         mode = "mlog" if fpath.suffix.lower() == ".mlog" else "python"
-        try:
-            rep = analyze_content(
-                text,
-                mode=mode,
-                filename=display_path,
-                dataflow=effective_dataflow,
-                options=options,
-            )
-        except Exception as exc:
-            skipped.append(
-                SkippedFile(
-                    path=display_path,
-                    reason="parse_error",
-                    message=str(exc),
-                )
-            )
-            continue
+        content_hash = hash_source_content(text) if cache_obj is not None else ""
 
+        rep: Optional[ContentDependencyReport] = None
+        if cache_obj is not None:
+            ckey = cache_obj.build_key(
+                kind="analysis",
+                file_key=display_path,
+                content_hash=content_hash,
+                extension=fpath.suffix,
+                mode=mode,
+                dataflow=effective_dataflow,
+                explain=effective_explain,
+                registry_fingerprint=reg_fp,
+            )
+            rep = cache_obj.get_analysis(ckey, default_root=default_cache_root)
+            if rep is not None:
+                cache_hits += 1
+            else:
+                try:
+                    rep = analyze_content(
+                        text,
+                        mode=mode,
+                        filename=display_path,
+                        dataflow=effective_dataflow,
+                        options=options,
+                    )
+                except Exception as exc:
+                    skipped.append(
+                        SkippedFile(
+                            path=display_path,
+                            reason="parse_error",
+                            message=str(exc),
+                        )
+                    )
+                    continue
+                cache_misses += 1
+                cache_obj.put_analysis(ckey, display_path, rep, default_root=default_cache_root)
+        else:
+            try:
+                rep = analyze_content(
+                    text,
+                    mode=mode,
+                    filename=display_path,
+                    dataflow=effective_dataflow,
+                    options=options,
+                )
+            except Exception as exc:
+                skipped.append(
+                    SkippedFile(
+                        path=display_path,
+                        reason="parse_error",
+                        message=str(exc),
+                    )
+                )
+                continue
+
+        if cache_obj is not None:
+            curr_hashes[display_path] = content_hash
+        file_meta[display_path] = (text, content_hash, fpath.suffix)
         analyzed_files.append(display_path)
         file_reports[display_path] = rep
         file_to_content[display_path] = tuple(dep.content for dep in rep.dependencies)
@@ -1318,7 +1393,25 @@ def analyze_project(
         },
     )
 
-    return ProjectContentReport(
+    stats: Optional[CacheStats] = None
+    if cache_obj is not None:
+        prev_snapshot = cache_obj.get_snapshot(scope_key, default_root=default_cache_root)
+        added, modified, removed, unchanged = classify_snapshot_changes(prev_snapshot, curr_hashes)
+        cache_obj.save_snapshot(scope_key, curr_hashes, default_root=default_cache_root)
+        stats = CacheStats(
+            enabled=True,
+            hits=cache_hits,
+            misses=cache_misses,
+            added_files=added,
+            modified_files=modified,
+            removed_files=removed,
+            unchanged_files=unchanged,
+            total_cached_entries=cache_obj.total_mem_entries,
+            persisted=cache_obj.options.persist,
+        )
+        cache_obj.last_stats = stats
+
+    report = ProjectContentReport(
         root=root_label,
         mindustry_version=MINDUSTRY_VERSION,
         files=tuple(analyzed_files),
@@ -1327,7 +1420,32 @@ def analyze_project(
         unknown_by_file=unknown_by_file,
         skipped_files=tuple(skipped),
         graph=graph,
+        cache_stats=stats,
     )
+    return report, file_meta, default_cache_root, cache_obj
+
+
+def analyze_project(
+    target: Union[str, Path, Iterable[Union[str, Path]]],
+    *,
+    recursive: bool = True,
+    exclude_dirs: Optional[Iterable[str]] = None,
+    extensions: Tuple[str, ...] = (".py", ".mlog"),
+    dataflow: bool = False,
+    options: Optional[AnalysisOptions] = None,
+    cache: Optional[Union[bool, AnalysisCache, CacheOptions]] = None,
+) -> ProjectContentReport:
+    """Analyze a project directory or collection of Python DSL / ``.mlog`` files."""
+    report, _meta, _croot, _cobj = _analyze_project_internal(
+        target,
+        recursive=recursive,
+        exclude_dirs=exclude_dirs,
+        extensions=extensions,
+        dataflow=dataflow,
+        options=options,
+        cache=cache,
+    )
+    return report
 
 
 __all__ = [

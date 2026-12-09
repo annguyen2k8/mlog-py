@@ -327,6 +327,8 @@ For flow-sensitive content inference (direct variable assignments, alias chains,
 
 For provenance chains and human-readable explanations of why a reference was resolved, unresolved, or ambiguous (or why a diagnostic was emitted), use `explain_inference(...)`, `explain_diagnostic(...)`, `build_analysis_trace(...)` (or `.trace()` / `include_explanations=True` / `--explain` in CLI). See [`examples/explainable_analysis.py`](examples/explainable_analysis.py).
 
+For incremental project analysis and validation across runs, pass `cache=AnalysisCache(...)` or `CacheOptions(persist=True)` to `analyze_project()` / `validate_project()` (or `--cache` / `--no-cache` / `--clear-cache` / `--cache-stats` in CLI). Unchanged files are reused securely by content SHA-256, mode, `AnalysisOptions`, and Mindustry registry fingerprint without relying on mtime/size alone. See [`examples/incremental_analysis.py`](examples/incremental_analysis.py).
+
 ---
 
 ## Testing & Verification

@@ -3217,11 +3217,14 @@ MLOG_EXPORTS: Set[str] = (
         "Array",
         "beta",
         "BuiltinVarToken",
+        "AnalysisCache",
         "AnalysisOptions",
         "AnalysisTrace",
         "analyze_content",
         "analyze_project",
         "build_analysis_trace",
+        "CacheOptions",
+        "CacheStats",
         "compile_py",
         "CompileResult",
         "ColorChannels",
@@ -3319,6 +3322,12 @@ def generate_pyi() -> str:
         "UnknownContentReference as UnknownContentReference, "
         "analyze_content as analyze_content, "
         "analyze_project as analyze_project)"
+    )
+    lines.append(
+        "from mlog.content_cache import ("
+        "AnalysisCache as AnalysisCache, "
+        "CacheOptions as CacheOptions, "
+        "CacheStats as CacheStats)"
     )
     lines.append(
         "from mlog.content_explain import ("

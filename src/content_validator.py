@@ -25,11 +25,17 @@ from .content_analyzer import (
     ContentReferenceLocation,
     ProjectContentReport,
     UnknownContentReference,
+    _analyze_project_internal,
     _detect_source_kind,
     _get_non_content_builtin_tokens,
     _get_token_index,
     analyze_content,
     analyze_project,
+)
+from .content_cache import (
+    AnalysisCache,
+    CacheOptions,
+    CacheStats,
 )
 from .content_dataflow import (
     AbstractVal,
@@ -332,6 +338,7 @@ class ProjectValidationReport:
     project_report: ProjectContentReport
     file_reports: Dict[str, ContentValidationReport]
     diagnostics: Tuple[ContentDiagnostic, ...]
+    cache_stats: Optional[CacheStats] = None
 
     def filter(
         self,
@@ -420,6 +427,7 @@ class ProjectValidationReport:
         min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
         code: Optional[str] = None,
         include_explanations: bool = False,
+        include_cache_stats: bool = False,
     ) -> Dict[str, Any]:
         """Return a JSON-serializable dictionary representation."""
         filtered = self.filter(min_severity=min_severity, code=code)
@@ -432,6 +440,8 @@ class ProjectValidationReport:
             payload["explanations"] = [
                 explain_diagnostic(d, self).to_dict() for d in filtered
             ]
+        if include_cache_stats and self.cache_stats is not None:
+            payload["cache_stats"] = self.cache_stats.to_dict()
         return payload
 
     def to_json(
@@ -441,6 +451,7 @@ class ProjectValidationReport:
         min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
         code: Optional[str] = None,
         include_explanations: bool = False,
+        include_cache_stats: bool = False,
     ) -> str:
         """Serialize the project validation report to a JSON string."""
         return json.dumps(
@@ -448,6 +459,7 @@ class ProjectValidationReport:
                 min_severity=min_severity,
                 code=code,
                 include_explanations=include_explanations,
+                include_cache_stats=include_cache_stats,
             ),
             indent=indent,
         )
@@ -1272,6 +1284,35 @@ def _attach_inference_records(
     return attached
 
 
+def _validate_from_dependency_report(
+    source: str,
+    dep_report: ContentDependencyReport,
+    *,
+    resolved_mode: str,
+    filename: str,
+    dataflow: bool,
+) -> ContentValidationReport:
+    diags: List[ContentDiagnostic] = []
+    for unk in dep_report.unknown_references:
+        diags.extend(_classify_unknown_reference(unk, filename))
+
+    if resolved_mode == "python":
+        usage = _collect_python_usage_context(source, filename, dataflow=dataflow)
+    else:
+        usage = _collect_mlog_usage_context(source, filename, dataflow=dataflow)
+
+    diags.extend(_relationship_diagnostics_for_report(dep_report, usage, filename))
+    linked_diags = _attach_inference_records(diags, dep_report.inference_records)
+
+    return ContentValidationReport(
+        source_kind=dep_report.source_kind,
+        mindustry_version=dep_report.mindustry_version,
+        filename=filename,
+        dependency_report=dep_report,
+        diagnostics=_sort_diagnostics(linked_diags),
+    )
+
+
 def validate_content(
     source: str,
     *,
@@ -1299,25 +1340,12 @@ def validate_content(
         dataflow=effective_dataflow,
         options=options,
     )
-
-    diags: List[ContentDiagnostic] = []
-    for unk in dep_report.unknown_references:
-        diags.extend(_classify_unknown_reference(unk, filename))
-
-    if resolved_mode == "python":
-        usage = _collect_python_usage_context(source, filename, dataflow=effective_dataflow)
-    else:
-        usage = _collect_mlog_usage_context(source, filename, dataflow=effective_dataflow)
-
-    diags.extend(_relationship_diagnostics_for_report(dep_report, usage, filename))
-    linked_diags = _attach_inference_records(diags, dep_report.inference_records)
-
-    return ContentValidationReport(
-        source_kind=dep_report.source_kind,
-        mindustry_version=dep_report.mindustry_version,
+    return _validate_from_dependency_report(
+        source,
+        dep_report,
+        resolved_mode=resolved_mode,
         filename=filename,
-        dependency_report=dep_report,
-        diagnostics=_sort_diagnostics(linked_diags),
+        dataflow=effective_dataflow,
     )
 
 
@@ -1329,43 +1357,68 @@ def validate_project(
     extensions: Tuple[str, ...] = (".py", ".mlog"),
     dataflow: bool = False,
     options: Optional[AnalysisOptions] = None,
+    cache: Optional[Union[bool, AnalysisCache, CacheOptions]] = None,
 ) -> ProjectValidationReport:
     """Validate all Python DSL and ``.mlog`` files in a project or file collection.
 
     Reuses :func:`analyze_project` and aggregates per-file and cross-file
-    content diagnostics.
+    content diagnostics, optionally utilizing incremental :class:`AnalysisCache`.
     """
     effective_dataflow = (
         (options.dataflow or options.explain) if options is not None else dataflow
     )
-    project_report = analyze_project(
+    effective_explain = options.explain if options is not None else False
+    project_report, file_meta, default_cache_root, cache_obj = _analyze_project_internal(
         target,
         recursive=recursive,
         exclude_dirs=exclude_dirs,
         extensions=extensions,
         dataflow=effective_dataflow,
         options=options,
+        cache=cache,
     )
 
     file_reports: Dict[str, ContentValidationReport] = {}
     all_diags: List[ContentDiagnostic] = []
-
-    root_path = (
-        Path(project_report.root)
-        if project_report.root != "<collection>" and Path(project_report.root).is_dir()
-        else None
-    )
+    val_hits = 0
+    val_misses = 0
+    reg_fp = cache_obj.current_registry_fingerprint() if cache_obj is not None else ""
 
     for rel_path, dep_rep in sorted(project_report.file_reports.items()):
-        fpath = (root_path / rel_path) if root_path is not None else Path(rel_path)
-        text = fpath.read_text(encoding="utf-8")
-        val_rep = validate_content(
-            text,
-            mode=dep_rep.source_kind,
-            filename=rel_path,
-            dataflow=effective_dataflow,
-            options=options,
-        )
+        text, content_hash, suffix = file_meta[rel_path]
+        val_rep: Optional[ContentValidationReport] = None
+        if cache_obj is not None:
+            vkey = cache_obj.build_key(
+                kind="validation",
+                file_key=rel_path,
+                content_hash=content_hash,
+                extension=suffix,
+                mode=dep_rep.source_kind,
+                dataflow=effective_dataflow,
+                explain=effective_explain,
+                registry_fingerprint=reg_fp,
+            )
+            val_rep = cache_obj.get_validation(vkey, default_root=default_cache_root)
+            if val_rep is not None:
+                val_hits += 1
+            else:
+                val_rep = _validate_from_dependency_report(
+                    text,
+                    dep_rep,
+                    resolved_mode=dep_rep.source_kind,
+                    filename=rel_path,
+                    dataflow=effective_dataflow,
+                )
+                val_misses += 1
+                cache_obj.put_validation(vkey, rel_path, val_rep, default_root=default_cache_root)
+        else:
+            val_rep = _validate_from_dependency_report(
+                text,
+                dep_rep,
+                resolved_mode=dep_rep.source_kind,
+                filename=rel_path,
+                dataflow=effective_dataflow,
+            )
         file_reports[rel_path] = val_rep
         all_diags.extend(val_rep.diagnostics)
 
@@ -1411,12 +1464,31 @@ def validate_project(
                     )
                 )
 
+    combined_stats: Optional[CacheStats] = None
+    if cache_obj is not None and project_report.cache_stats is not None:
+        a_stats = project_report.cache_stats
+        combined_stats = CacheStats(
+            enabled=True,
+            hits=a_stats.hits,
+            misses=a_stats.misses,
+            validation_hits=val_hits,
+            validation_misses=val_misses,
+            added_files=a_stats.added_files,
+            modified_files=a_stats.modified_files,
+            removed_files=a_stats.removed_files,
+            unchanged_files=a_stats.unchanged_files,
+            total_cached_entries=cache_obj.total_mem_entries,
+            persisted=cache_obj.options.persist,
+        )
+        cache_obj.last_stats = combined_stats
+
     return ProjectValidationReport(
         root=project_report.root,
         mindustry_version=project_report.mindustry_version,
         project_report=project_report,
         file_reports=file_reports,
         diagnostics=_sort_diagnostics(all_diags),
+        cache_stats=combined_stats,
     )
 
 
