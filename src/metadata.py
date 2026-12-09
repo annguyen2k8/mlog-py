@@ -3220,6 +3220,7 @@ MLOG_EXPORTS: Set[str] = (
         "compile_py",
         "CompileResult",
         "ColorChannels",
+        "content",
         "decompile",
         "decompile_with_source_map",
         "IntEnum",
@@ -3273,6 +3274,7 @@ def generate_pyi() -> str:
     lines.append("from enum import Enum, IntEnum as IntEnum")
     lines.append("from typing import Any, Dict, List, Literal, NamedTuple, Optional, Tuple, Union, overload")
     lines.append("from . import beta as beta")
+    lines.append("from . import content as content")
     lines.append("from .decompiler.sourcemap import SourceMap as SourceMap")
     lines.append("from .ir import IRNode as IRNode")
     lines.append("")
@@ -4161,6 +4163,416 @@ def generate_registry_pyi() -> str:
     return "\n".join(lines)
 
 
+def generate_content_pyi() -> str:
+    """Generate mlog/content/__init__.pyi type stub from mlog.content."""
+    from .content import (
+        BlockCategory,
+        UnitCategory,
+        content as db,
+        normalize_content_attr,
+    )
+
+    lines: List[str] = [
+        "# Auto-generated stub for mlog.content - do not edit manually.",
+        "# Regenerate via: python -m mlog.metadata",
+        "",
+        "from dataclasses import dataclass",
+        "from enum import Enum",
+        "from typing import Callable, Dict, Generic, Iterator, List, Optional, Sequence, Tuple, TypeVar, Union, overload",
+        "",
+        "T = TypeVar('T', bound='ContentDef')",
+        "K = TypeVar('K')",
+        "",
+        "MINDUSTRY_VERSION: str",
+        "version: str",
+        "",
+        "class ContentType(str, Enum):",
+        "    ITEM = ...",
+        "    BLOCK = ...",
+        "    LIQUID = ...",
+        "    STATUS_EFFECT = ...",
+        "    UNIT = ...",
+        "    WEATHER = ...",
+        "    SECTOR = ...",
+        "    PLANET = ...",
+        "    TEAM = ...",
+        "    UNIT_COMMAND = ...",
+        "    UNIT_STANCE = ...",
+        "",
+        "class BlockCategory(str, Enum):",
+        "    TURRET = ...",
+        "    PRODUCTION = ...",
+        "    DISTRIBUTION = ...",
+        "    LIQUID = ...",
+        "    POWER = ...",
+        "    DEFENSE = ...",
+        "    CRAFTING = ...",
+        "    UNITS = ...",
+        "    EFFECT = ...",
+        "    UTILITY = ...",
+        "    LOGIC = ...",
+        "    ENVIRONMENT = ...",
+        "",
+        "class UnitCategory(str, Enum):",
+        "    GROUND = ...",
+        "    AIR = ...",
+        "    NAVAL = ...",
+        "",
+        "@dataclass(frozen=True)",
+        "class ItemStack:",
+        "    item: str",
+        "    amount: int",
+        "",
+        "@dataclass(frozen=True)",
+        "class ContentDef:",
+        "    name: str",
+        "    content_type: ContentType",
+        "    localized_name: str",
+        "    description: Optional[str] = ...",
+        "    mlog_token: Optional[str] = ...",
+        "    logic_id: Optional[int] = ...",
+        "    hidden: bool = ...",
+        "    planets: Tuple[str, ...] = ...",
+        "    @property",
+        "    def in_database(self) -> bool: ...",
+        "",
+        "@dataclass(frozen=True)",
+        "class ItemDef(ContentDef):",
+        "    color: str = ...",
+        "    explosiveness: float = ...",
+        "    flammability: float = ...",
+        "    radioactivity: float = ...",
+        "    charge: float = ...",
+        "    hardness: int = ...",
+        "    cost: float = ...",
+        "    health_scaling: float = ...",
+        "    low_priority: bool = ...",
+        "    buildable: bool = ...",
+        "    always_unlocked: bool = ...",
+        "",
+        "@dataclass(frozen=True)",
+        "class LiquidDef(ContentDef):",
+        "    color: str = ...",
+        "    flammability: float = ...",
+        "    temperature: float = ...",
+        "    heat_capacity: float = ...",
+        "    viscosity: float = ...",
+        "    explosiveness: float = ...",
+        "    boil_point: float = ...",
+        "    is_gas: bool = ...",
+        "    coolant: bool = ...",
+        "    effect: Optional[str] = ...",
+        "    always_unlocked: bool = ...",
+        "",
+        "@dataclass(frozen=True)",
+        "class BlockDef(ContentDef):",
+        "    block_class: str = ...",
+        "    category: BlockCategory = ...",
+        "    size: int = ...",
+        "    health: int = ...",
+        "    solid: bool = ...",
+        "    destructible: bool = ...",
+        "    build_visibility: str = ...",
+        "    requirements: Tuple[ItemStack, ...] = ...",
+        "    has_items: bool = ...",
+        "    item_capacity: int = ...",
+        "    has_liquids: bool = ...",
+        "    liquid_capacity: float = ...",
+        "    has_power: bool = ...",
+        "    consumes_power: bool = ...",
+        "    outputs_power: bool = ...",
+        "    privileged: bool = ...",
+        "    @property",
+        "    def is_turret(self) -> bool: ...",
+        "    @property",
+        "    def is_logic(self) -> bool: ...",
+        "    @property",
+        "    def is_environment(self) -> bool: ...",
+        "    @property",
+        "    def is_buildable(self) -> bool: ...",
+        "",
+        "@dataclass(frozen=True)",
+        "class UnitDef(ContentDef):",
+        "    unit_class: str = ...",
+        "    category: UnitCategory = ...",
+        "    flying: bool = ...",
+        "    naval: bool = ...",
+        "    hovering: bool = ...",
+        "    health: float = ...",
+        "    armor: float = ...",
+        "    speed: float = ...",
+        "    hit_size: float = ...",
+        "    item_capacity: int = ...",
+        "    mine_tier: int = ...",
+        "    mine_speed: float = ...",
+        "    build_speed: float = ...",
+        "    payload_capacity: float = ...",
+        "    can_boost: bool = ...",
+        "    is_internal: bool = ...",
+        "    weapons: Tuple[str, ...] = ...",
+        "    @property",
+        "    def is_air(self) -> bool: ...",
+        "    @property",
+        "    def is_ground(self) -> bool: ...",
+        "    @property",
+        "    def is_naval(self) -> bool: ...",
+        "",
+        "@dataclass(frozen=True)",
+        "class StatusEffectDef(ContentDef):",
+        "    color: str = ...",
+        "    damage: float = ...",
+        "    damage_multiplier: float = ...",
+        "    health_multiplier: float = ...",
+        "    speed_multiplier: float = ...",
+        "    reload_multiplier: float = ...",
+        "    build_speed_multiplier: float = ...",
+        "    drag_multiplier: float = ...",
+        "    permanent: bool = ...",
+        "    reactive: bool = ...",
+        "    disarm: bool = ...",
+        "    show: bool = ...",
+        "    opposites: Tuple[str, ...] = ...",
+        "    affinities: Tuple[str, ...] = ...",
+        "",
+        "@dataclass(frozen=True)",
+        "class SectorDef(ContentDef):",
+        "    planet: str = ...",
+        "    sector_id: int = ...",
+        "    difficulty: float = ...",
+        "    capture_wave: int = ...",
+        "    always_unlocked: bool = ...",
+        "    is_last_sector: bool = ...",
+        "    show_in_campaign: bool = ...",
+        "",
+        "@dataclass(frozen=True)",
+        "class PlanetDef(ContentDef):",
+        "    parent: Optional[str] = ...",
+        "    radius: float = ...",
+        "    accessible: bool = ...",
+        "    visible: bool = ...",
+        "    default_core: Optional[str] = ...",
+        "    start_sector: int = ...",
+        "    always_unlocked: bool = ...",
+        "",
+        "@dataclass(frozen=True)",
+        "class WeatherDef(ContentDef):",
+        "    weather_class: str = ...",
+        "    duration: float = ...",
+        "    status: Optional[str] = ...",
+        "",
+        "@dataclass(frozen=True)",
+        "class TeamDef(ContentDef):",
+        "    team_id: int = ...",
+        "    color: str = ...",
+        "    is_base_team: bool = ...",
+        "",
+        "@dataclass(frozen=True)",
+        "class UnitCommandDef(ContentDef): ...",
+        "",
+        "@dataclass(frozen=True)",
+        "class UnitStanceDef(ContentDef): ...",
+        "",
+        "class UnknownContentError(KeyError): ...",
+        "",
+        "def normalize_content_attr(name: str) -> str: ...",
+        "",
+        "class ContentCollection(Generic[T]):",
+        "    def __init__(self, items: Sequence[T], content_type: Optional[ContentType] = ..., default_exclude_hidden: bool = ...) -> None: ...",
+        "    def all(self, include_hidden: bool = ...) -> Tuple[T, ...]: ...",
+        "    def names(self, include_hidden: bool = ...) -> Tuple[str, ...]: ...",
+        "    def __iter__(self) -> Iterator[T]: ...",
+        "    def __len__(self) -> int: ...",
+        "    def __bool__(self) -> bool: ...",
+        "    def get(self, key: str, default: Optional[T] = ...) -> Optional[T]: ...",
+        "    def require(self, key: str) -> T: ...",
+        "    def __getitem__(self, key: str) -> T: ...",
+        "    def __contains__(self, item: object) -> bool: ...",
+        "    def by_token(self, token: str) -> Optional[T]: ...",
+        "    def by_logic_id(self, logic_id: int) -> Optional[T]: ...",
+        "    def filter(self, predicate: Callable[[T], bool], *, include_hidden: bool = ...) -> ContentCollection[T]: ...",
+        "    def search(self, query: str, *, include_hidden: bool = ...) -> ContentCollection[T]: ...",
+        "    def by_planet(self, planet: str, *, include_hidden: bool = ...) -> ContentCollection[T]: ...",
+        "    def group_by(self, key_fn: Callable[[T], K], *, include_hidden: bool = ...) -> Dict[K, Tuple[T, ...]]: ...",
+        "",
+    ]
+
+    def _emit_typed_collection(cls_name: str, elem_type: str, entries: Tuple[object, ...]) -> None:
+        lines.append(f"class {cls_name}(ContentCollection[{elem_type}]):")
+        seen: set[str] = set()
+        for entry in entries:
+            attr = normalize_content_attr(getattr(entry, "name"))
+            if attr not in seen:
+                seen.add(attr)
+                lines.append(f"    {attr}: {elem_type}")
+        if not seen:
+            lines.append("    ...")
+        lines.append("")
+
+    _emit_typed_collection("_ItemCollection", "ItemDef", db.items.all(include_hidden=True))
+    _emit_typed_collection("_LiquidCollection", "LiquidDef", db.liquids.all(include_hidden=True))
+    _emit_typed_collection("_StatusEffectCollection", "StatusEffectDef", db.status_effects.all(include_hidden=True))
+    _emit_typed_collection("_SectorCollection", "SectorDef", db.sectors.all(include_hidden=True))
+    _emit_typed_collection("_PlanetCollection", "PlanetDef", db.planets.all(include_hidden=True))
+    _emit_typed_collection("_WeatherCollection", "WeatherDef", db.weathers.all(include_hidden=True))
+    _emit_typed_collection("_TeamCollection", "TeamDef", db.teams.all(include_hidden=True))
+    _emit_typed_collection("_UnitCommandCollection", "UnitCommandDef", db.unit_commands.all(include_hidden=True))
+    _emit_typed_collection("_UnitStanceCollection", "UnitStanceDef", db.unit_stances.all(include_hidden=True))
+
+    # Block category sub-collections
+    block_cats = [
+        ("Turret", db.blocks.turret.all()),
+        ("Production", db.blocks.production.all()),
+        ("Distribution", db.blocks.distribution.all()),
+        ("Liquid", db.blocks.liquid.all()),
+        ("Power", db.blocks.power.all()),
+        ("Defense", db.blocks.defense.all()),
+        ("Crafting", db.blocks.crafting.all()),
+        ("Units", db.blocks.units.all()),
+        ("Effect", db.blocks.effect.all()),
+        ("Logic", db.blocks.logic.all()),
+        ("Environment", db.blocks.environment.all()),
+    ]
+    for cat_title, cat_entries in block_cats:
+        _emit_typed_collection(f"_Block{cat_title}Collection", "BlockDef", cat_entries)
+
+    lines.append("class BlockCollection(ContentCollection[BlockDef]):")
+    lines.append("    def __init__(self, items: Sequence[BlockDef]) -> None: ...")
+    lines.append("    def by_category(self, category: Union[BlockCategory, str]) -> ContentCollection[BlockDef]: ...")
+    lines.append("    @property")
+    lines.append("    def turret(self) -> _BlockTurretCollection: ...")
+    lines.append("    @property")
+    lines.append("    def production(self) -> _BlockProductionCollection: ...")
+    lines.append("    @property")
+    lines.append("    def distribution(self) -> _BlockDistributionCollection: ...")
+    lines.append("    @property")
+    lines.append("    def liquid(self) -> _BlockLiquidCollection: ...")
+    lines.append("    @property")
+    lines.append("    def power(self) -> _BlockPowerCollection: ...")
+    lines.append("    @property")
+    lines.append("    def defense(self) -> _BlockDefenseCollection: ...")
+    lines.append("    @property")
+    lines.append("    def crafting(self) -> _BlockCraftingCollection: ...")
+    lines.append("    @property")
+    lines.append("    def units(self) -> _BlockUnitsCollection: ...")
+    lines.append("    @property")
+    lines.append("    def effect(self) -> _BlockEffectCollection: ...")
+    lines.append("    @property")
+    lines.append("    def utility(self) -> _BlockEffectCollection: ...")
+    lines.append("    @property")
+    lines.append("    def logic(self) -> _BlockLogicCollection: ...")
+    lines.append("    @property")
+    lines.append("    def environment(self) -> _BlockEnvironmentCollection: ...")
+    lines.append("    def buildable(self) -> ContentCollection[BlockDef]: ...")
+    lines.append("    def privileged(self) -> ContentCollection[BlockDef]: ...")
+    seen_blk: set[str] = set()
+    for blk in db.blocks.all(include_hidden=True):
+        attr = normalize_content_attr(blk.name)
+        if attr not in seen_blk:
+            seen_blk.add(attr)
+            lines.append(f"    {attr}: BlockDef")
+    lines.append("")
+
+    # Unit category sub-collections
+    unit_cats: List[Tuple[str, Tuple[object, ...]]] = [
+        ("Ground", db.units.ground.all()),
+        ("Air", db.units.air.all()),
+        ("Naval", db.units.naval.all()),
+        ("Internal", db.units.internal.all()),
+    ]
+    for u_cat_title, u_cat_entries in unit_cats:
+        _emit_typed_collection(f"_Unit{u_cat_title}Collection", "UnitDef", u_cat_entries)
+
+    lines.append("class UnitCollection(ContentCollection[UnitDef]):")
+    lines.append("    def __init__(self, items: Sequence[UnitDef]) -> None: ...")
+    lines.append("    def by_category(self, category: Union[UnitCategory, str]) -> ContentCollection[UnitDef]: ...")
+    lines.append("    @property")
+    lines.append("    def ground(self) -> _UnitGroundCollection: ...")
+    lines.append("    @property")
+    lines.append("    def air(self) -> _UnitAirCollection: ...")
+    lines.append("    @property")
+    lines.append("    def naval(self) -> _UnitNavalCollection: ...")
+    lines.append("    @property")
+    lines.append("    def internal(self) -> _UnitInternalCollection: ...")
+    seen_unit: set[str] = set()
+    for unit in db.units.all(include_hidden=True):
+        attr = normalize_content_attr(unit.name)
+        if attr not in seen_unit:
+            seen_unit.add(attr)
+            lines.append(f"    {attr}: UnitDef")
+    lines.append("")
+
+    lines.extend([
+        "class ContentDatabase:",
+        "    version: str",
+        "    items: _ItemCollection",
+        "    liquids: _LiquidCollection",
+        "    blocks: BlockCollection",
+        "    units: UnitCollection",
+        "    status_effects: _StatusEffectCollection",
+        "    sectors: _SectorCollection",
+        "    planets: _PlanetCollection",
+        "    weathers: _WeatherCollection",
+        "    teams: _TeamCollection",
+        "    unit_commands: _UnitCommandCollection",
+        "    unit_stances: _UnitStanceCollection",
+        "    def __init__(self) -> None: ...",
+        "    def collection(self, content_type: Union[ContentType, str]) -> ContentCollection[ContentDef]: ...",
+        "    def get(self, name: str, content_type: Optional[Union[ContentType, str]] = ...) -> Optional[ContentDef]: ...",
+        "    def require(self, name: str, content_type: Optional[Union[ContentType, str]] = ...) -> ContentDef: ...",
+        "    def by_token(self, token: str) -> Optional[ContentDef]: ...",
+        "    def by_logic_id(self, content_type: Union[ContentType, str], logic_id: int) -> Optional[ContentDef]: ...",
+        "    def search(self, query: str, content_type: Optional[Union[ContentType, str]] = ..., *, include_hidden: bool = ...) -> Tuple[ContentDef, ...]: ...",
+        "    def all(self, *, include_hidden: bool = ...) -> Tuple[ContentDef, ...]: ...",
+        "    def blocks_using_item(self, item: Union[str, ItemDef]) -> Tuple[BlockDef, ...]: ...",
+        "    def requirements_for(self, block: Union[str, BlockDef]) -> Tuple[Tuple[ItemDef, int], ...]: ...",
+        "    def status_for_liquid(self, liquid: Union[str, LiquidDef]) -> Optional[StatusEffectDef]: ...",
+        "    def liquids_causing_status(self, status: Union[str, StatusEffectDef]) -> Tuple[LiquidDef, ...]: ...",
+        "    def status_for_weather(self, weather: Union[str, WeatherDef]) -> Optional[StatusEffectDef]: ...",
+        "    def status_opposites(self, status: Union[str, StatusEffectDef]) -> Tuple[StatusEffectDef, ...]: ...",
+        "    def status_affinities(self, status: Union[str, StatusEffectDef]) -> Tuple[StatusEffectDef, ...]: ...",
+        "    def sectors_on_planet(self, planet: Union[str, PlanetDef]) -> Tuple[SectorDef, ...]: ...",
+        "    def planet_of_sector(self, sector: Union[str, SectorDef]) -> Optional[PlanetDef]: ...",
+        "    def tech_parent(self, item: Union[str, ContentDef]) -> Optional[ContentDef]: ...",
+        "    def tech_children(self, item: Union[str, ContentDef]) -> Tuple[ContentDef, ...]: ...",
+        "",
+        "content: ContentDatabase",
+        "items: _ItemCollection",
+        "liquids: _LiquidCollection",
+        "blocks: BlockCollection",
+        "units: UnitCollection",
+        "status_effects: _StatusEffectCollection",
+        "sectors: _SectorCollection",
+        "planets: _PlanetCollection",
+        "weathers: _WeatherCollection",
+        "teams: _TeamCollection",
+        "unit_commands: _UnitCommandCollection",
+        "unit_stances: _UnitStanceCollection",
+        "",
+        "def collection(content_type: Union[ContentType, str]) -> ContentCollection[ContentDef]: ...",
+        "def all(*, include_hidden: bool = ...) -> Tuple[ContentDef, ...]: ...",
+        "def get(name: str, content_type: Optional[Union[ContentType, str]] = ...) -> Optional[ContentDef]: ...",
+        "def require(name: str, content_type: Optional[Union[ContentType, str]] = ...) -> ContentDef: ...",
+        "def by_token(token: str) -> Optional[ContentDef]: ...",
+        "def by_logic_id(content_type: Union[ContentType, str], logic_id: int) -> Optional[ContentDef]: ...",
+        "def search(query: str, content_type: Optional[Union[ContentType, str]] = ..., *, include_hidden: bool = ...) -> Tuple[ContentDef, ...]: ...",
+        "def blocks_using_item(item: Union[str, ItemDef]) -> Tuple[BlockDef, ...]: ...",
+        "def requirements_for(block: Union[str, BlockDef]) -> Tuple[Tuple[ItemDef, int], ...]: ...",
+        "def status_for_liquid(liquid: Union[str, LiquidDef]) -> Optional[StatusEffectDef]: ...",
+        "def liquids_causing_status(status: Union[str, StatusEffectDef]) -> Tuple[LiquidDef, ...]: ...",
+        "def status_for_weather(weather: Union[str, WeatherDef]) -> Optional[StatusEffectDef]: ...",
+        "def status_opposites(status: Union[str, StatusEffectDef]) -> Tuple[StatusEffectDef, ...]: ...",
+        "def status_affinities(status: Union[str, StatusEffectDef]) -> Tuple[StatusEffectDef, ...]: ...",
+        "def sectors_on_planet(planet: Union[str, PlanetDef]) -> Tuple[SectorDef, ...]: ...",
+        "def planet_of_sector(sector: Union[str, SectorDef]) -> Optional[PlanetDef]: ...",
+        "def tech_parent(item: Union[str, ContentDef]) -> Optional[ContentDef]: ...",
+        "def tech_children(item: Union[str, ContentDef]) -> Tuple[ContentDef, ...]: ...",
+        "",
+        "__all__: List[str]",
+        "",
+    ])
+    return "\n".join(lines)
+
+
 if __name__ == "__main__":
     content = generate_pyi()
     target_paths = ["mlog.pyi", "mlog/__init__.pyi"]
@@ -4179,6 +4591,14 @@ if __name__ == "__main__":
     for p in reg_paths:
         with open(p, "w", encoding="utf-8", newline="") as f:
             f.write(reg_content)
+
+    content_stub = generate_content_pyi()
+    content_paths = ["mlog/content/__init__.pyi"]
+    if os.path.exists("src/content"):
+        content_paths.append("src/content/__init__.pyi")
+    for p in content_paths:
+        with open(p, "w", encoding="utf-8", newline="") as f:
+            f.write(content_stub)
 
     print("Updated mlog stubs successfully.")
 

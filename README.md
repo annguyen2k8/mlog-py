@@ -261,6 +261,7 @@ mlog-py/
 │   ├── compiler.py      # AST -> IR lowering
 │   ├── emitter.py       # Two-pass address resolution
 │   ├── metadata.py      # Single Source of Truth (SSOT)
+│   ├── content/         # Mindustry v160.7 static Content API
 │   └── decompiler/      # Decompiler pipeline (CFG, structurer, dataflow)
 ├── src/                 # Backward-compatibility import shim
 ├── pyproject.toml       # Package metadata and build configuration
@@ -268,6 +269,34 @@ mlog-py/
 ├── examples/            # Paired compiler and decompiler examples
 └── tests/               # Automated test suite and corpus
 ```
+
+---
+
+## Mindustry Content API (`mlog.content`)
+
+`mlog.content` provides a typed, static Content API extracted from Mindustry v160.7's source and assets (`logicids.dat`, `bundle.properties`, and `mindustry.content.*`), separate from mlog instructions and runtime game objects:
+
+```python
+from mlog import content
+
+# Namespace lookup & metadata inspection
+duo = content.blocks.turret.duo
+print(duo.localized_name, duo.mlog_token, duo.logic_id, duo.requirements)
+
+# Category exploration (Blocks & Units)
+print(content.blocks.distribution.names())
+print(content.blocks.utility.names())   # alias for Mindustry Category.effect
+print(content.blocks.logic.names())
+print(content.units.ground.names(), content.units.air.names(), content.units.naval.names())
+
+# Relationship discovery
+print(content.requirements_for("duo"))
+print(content.status_for_liquid("cryofluid"))
+print(content.tech_children("duo"))
+print(content.sectors_on_planet("serpulo"))
+```
+
+See [`examples/content_discovery.py`](examples/content_discovery.py) for a complete runnable walkthrough.
 
 ---
 

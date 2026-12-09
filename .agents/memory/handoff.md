@@ -3,28 +3,23 @@
 - **Updated**: 2026-12-09
 - **Agent**: Antigravity / Gemini 4 Hydrogen (Medium)
 - **Status**: done
-- **Goal**: Audit and complete all `.pyi` type stubs across `mlog-py`, synchronize `metadata.py` stub generation, add `mlog/decompiler/__init__.pyi` and `mlog/mlog_registry.pyi`, verify with `mypy`, `stubtest`, Pyright, and full test suite, and commit/push changes.
+- **Goal**: Design and implement a typed, authoritative Mindustry v160.7 static Content API (`mlog.content`) for discovering, inspecting, filtering, and relating Items, Blocks, Units, Liquids, Status Effects, Sectors, Planets, Weathers, Teams, Unit Commands, and Unit Stances, with `.pyi` stubs, tests, and examples.
 
 ## Done
 
-- Audited all `.pyi` stubs (`mlog.pyi`, `mlog/__init__.pyi`, `src/mlog.pyi`, `mlog/beta/__init__.pyi`, `src/beta/__init__.pyi`) and public module exports (`mlog`, `mlog.beta`, `mlog.decompiler`, `mlog.mlog_registry`) using `mypy --no-native-parser`, `stubtest`, and AST inspection.
-- Fixed `mlog/metadata.py` (`src/metadata.py` synced) `generate_pyi()`:
-  - Changed enum member declarations from `MEMBER: 'EnumName'` to PEP 484 `MEMBER = ...` across all 26 enums (fixing `mypy` zero-member enum errors).
-  - Removed trailing non-`@overload` implementation signatures in `decompile`, `_CutsceneCallable` (`active`, `get_hud`, `getHud`), and `_OpCallable` (`__call__`, unary ops, binary ops).
-  - Fixed `uradar` default enum casing (`RadarTarget.ENEMY`, `RadarTarget.ANY`, `RadarSort.DISTANCE`).
-  - Fixed `BuiltinVarToken` (`@dataclass(frozen=True)` with dunder methods) and `CompileResult` (`@dataclass`, `ir: List[IRNode]`).
-  - Added `NamedTuple` default values to `LocateResult`, `OreLocateResult`, and `ColorChannels`.
-  - Replaced `Any` with `SourceMap` in `decompile` and `decompile_with_source_map` return types.
-  - Fixed `_ControlCallable`, `_DrawCallable`, `_FetchCallable`, `_LookupCallable`, `_QueryCallable` parameter name `type` -> `type_`; fixed `_MessageCallable` `outSuccess` positional-or-keyword; fixed `_OpCallable.log_10` overloads; fixed `_UnitLocateCallable.spawn` keyword-only `enemy`.
-  - Added `generate_registry_pyi()` to `mlog/metadata.py` and updated `python -m mlog.metadata` to generate `mlog/mlog_registry.pyi` and `src/mlog_registry.pyi`.
-- Fixed `mlog/beta/__init__.pyi` (`src/beta/__init__.pyi` synced):
-  - Added missing `CELL_CAPACITY`, `BANK_CAPACITY` on `BlockArray` and `__repr__` on `LocalArray` / `BlockArray`.
-  - Added `__class_getitem__` on `Array`, removed invalid non-`@overload` `__new__` implementation, and annotated `__new__` overloads cleanly for `mypy` and `pyright`.
-- Created `mlog/decompiler/__init__.pyi` covering all 63 `__all__` exports plus `decompile_program`, `decompile` overloads, and `decompile_with_source_map`.
-- Removed duplicate `"beta"` entry in `mlog/__init__.py` `__all__`.
-- Updated `pyproject.toml` `[tool.setuptools.package-data]` to `["py.typed", "*.pyi", "*/*.pyi"]` so submodule `.pyi` stubs are packaged in wheels.
-- Fixed minor `mypy` errors in `mlog/mlog_registry.py` (`src/mlog_registry.py`) and `mlog/extract_registry.py` (`src/extract_registry.py`).
-- Added stub regression tests in `tests/test_imports_and_stub.py` and wheel asset checks in `tests/test_packaging_and_wheel.py`.
+- Built authoritative Mindustry v160.7 content extractor (`mlog/extract_content.py`, synced to `src/extract_content.py`) parsing `../Mindustry` (`v160.7` tag `17012d61d`):
+  - `core/assets/logicids.dat` (exact `logic_id` mapping: 262 blocks, 56 units, 20 items, 11 liquids).
+  - `core/assets/bundles/bundle.properties` (localized names and descriptions).
+  - `content/*.java` (`Items.java`, `Liquids.java`, `Blocks.java`, `UnitTypes.java`, `StatusEffects.java`, `SectorPresets.java`, `Planets.java`, `Weathers.java`, `SerpuloTechTree.java`, `ErekirTechTree.java`), `game/Team.java`, `ai/UnitCommand.java`, `ai/UnitStance.java`, and generated `EntityMapping.java` (for naval unit classification).
+  - Generated `mlog/content/data.py` (synced to `src/content/data.py`).
+- Implemented `mlog/content/` package (synced to `src/content/`):
+  - `models.py`: `ContentType`, `BlockCategory` (including `UTILITY = "effect"` alias), `UnitCategory` (`GROUND`, `AIR`, `NAVAL`), `ItemStack`, `ContentDef`, `ItemDef`, `LiquidDef`, `BlockDef`, `UnitDef`, `StatusEffectDef`, `SectorDef`, `PlanetDef`, `WeatherDef`, `TeamDef`, `UnitCommandDef`, `UnitStanceDef`.
+  - `registry.py`: `UnknownContentError`, `ContentCollection[T]`, `BlockCollection`, `UnitCollection`, `ContentDatabase`, singleton `content`, lookup (`get`, `require`, `by_token`, `by_logic_id`), filtering/grouping (`filter`, `search`, `by_planet`, `group_by`), and relationship discovery (`blocks_using_item`, `requirements_for`, `status_for_liquid`, `liquids_causing_status`, `status_for_weather`, `status_opposites`, `status_affinities`, `sectors_on_planet`, `planet_of_sector`, `tech_parent`, `tech_children`).
+  - `__init__.py`: Re-exports `content`, models, enums, collections, and helper functions.
+- Integrated with `mlog/__init__.py` (`from . import content`), `src/__init__.py` (`"content"`, `"extract_content"`), and `mlog/metadata.py` (synced to `src/metadata.py`):
+  - Added `"content"` to `MLOG_EXPORTS` and `generate_pyi()`.
+  - Added `generate_content_pyi()` to `mlog/metadata.py` and updated `python -m mlog.metadata` to generate `mlog/content/__init__.pyi` and `src/content/__init__.pyi`.
+- Added `tests/test_content_api.py` (11 tests), updated `tests/test_imports_and_stub.py` to check `mlog/content/__init__.pyi` sync, added runnable example `examples/content_discovery.py`, and updated `README.md` and `examples/README.md`.
 
 ## Next
 
@@ -36,9 +31,9 @@
 
 ## Verification
 
-- `python -m mlog.metadata`: regenerated `mlog.pyi`, `mlog/__init__.pyi`, `src/mlog.pyi`, `mlog/mlog_registry.pyi`, `src/mlog_registry.pyi`.
-- `PYTHONPATH=. python -m unittest tests.test_imports_and_stub -v`: 21 tests, OK (including `mypy` type-checking of public stubs).
-- `python -m unittest tests.test_packaging_and_wheel -v`: 7 tests, OK (including wheel `.pyi` packaging and Pyright clean-wheel verification).
-- `stubtest` on `mlog`, `mlog.beta`, `mlog.decompiler`, `mlog.mlog_registry`: 0 errors for `mlog.beta` and `mlog.decompiler`; `mlog` and `mlog.mlog_registry` match runtime (with DSL `Vars` / callable-instance / compiler-required-arg allowlist).
-- Runnable examples (`roundtrip_demo.py`, `roundtrip_verify.py`, `sourcemap_debug.py`, `beta_local_array.py`, `beta_block_array.py`) executed and type-checked with `mypy`: 0 issues.
-- `python run_tests.py --all`: Ran 1689 | Passed 1444 | Skipped 243 | Failures 1 | Errors 1 (both pre-existing: `test_p5_remediation.test_crit03_loop_instruction_preservation_base_manager` hardcoded Windows path `D:\Anzuno\...` and `test_decompiler_control_flow_realworld.test_real_files_roundtrip_coverage`; 0 regressions).
+- `python -m mlog.extract_content`: generated `mlog/content/data.py` and `src/content/data.py` (22 items, 11 liquids, 423 blocks [262 non-hidden], 62 units [56 playable: 26 ground, 20 air, 10 naval], 23 status effects, 46 sectors, 7 planets, 6 weathers, 7 teams, 10 unit commands, 8 unit stances).
+- `python -m mlog.metadata`: regenerated `mlog.pyi`, `mlog/__init__.pyi`, `src/mlog.pyi`, `mlog/mlog_registry.pyi`, `src/mlog_registry.pyi`, `mlog/content/__init__.pyi`, `src/content/__init__.pyi`.
+- `python -m mypy --no-native-parser --follow-imports=silent mlog/content/`: 0 issues in 4 source files.
+- `PYTHONPATH=. python examples/content_discovery.py` and `mypy --no-native-parser --follow-imports=silent examples/content_discovery.py`: exited 0, 0 issues.
+- `python -m unittest tests.test_content_api tests.test_imports_and_stub tests.test_packaging_and_wheel -v`: 39 tests, OK (including `mypy` type checks, wheel `.pyi` packaging, and Pyright clean-wheel verification).
+- `python run_tests.py --all`: Ran 1700 | Passed 1455 | Skipped 243 (JVM/Arc jars unavailable on Termux) | Failures 1 | Errors 1 (both pre-existing: `test_p5_remediation.test_crit03_loop_instruction_preservation_base_manager` hardcoded Windows path and `test_decompiler_control_flow_realworld.test_real_files_roundtrip_coverage`; 0 regressions).

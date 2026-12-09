@@ -267,6 +267,16 @@ class TestImportsAndIdeStub(unittest.TestCase):
         with open(decomp_pyi, "r", encoding="utf-8") as f:
             decomp_src = f.read()
         tree = ast.parse(decomp_src, filename="mlog/decompiler/__init__.pyi")
+
+        # 4. mlog/content/__init__.pyi and src/content/__init__.pyi match generate_content_pyi()
+        from mlog.metadata import generate_content_pyi
+        expected_content_stub = generate_content_pyi()
+        for rel in ("mlog/content/__init__.pyi", "src/content/__init__.pyi"):
+            p = os.path.join(root_dir, rel)
+            self.assertTrue(os.path.exists(p), f"{rel} must exist")
+            with open(p, "r", encoding="utf-8") as f:
+                self.assertEqual(expected_content_stub, f.read(), f"{rel} is out of sync with generate_content_pyi()")
+        compile(expected_content_stub, "<mlog/content/__init__.pyi>", "exec")
         decomp_symbols = set()
         for node in tree.body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):

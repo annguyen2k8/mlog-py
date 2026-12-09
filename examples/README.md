@@ -33,6 +33,7 @@ These examples show how to write Python code that compiles directly into Mindust
 | [`unit_operations.py`](compiler/unit_operations.py) | Unit Control Operations | Canonical Mindustry unit logic APIs (`ubind`, `ulocate`, `uradar`, `ucontrol`) and combat tactics. |
 | [`functions.py`](compiler/functions.py) | Custom Procedures | Defining reusable functions with arguments and return values. |
 | [`roundtrip_demo.py`](compiler/roundtrip_demo.py) | Interactive Demo | Standalone script demonstrating live compilation of multiple beginner patterns. |
+| [`content_discovery.py`](content_discovery.py) | Mindustry Content API | Discovering and inspecting Items, Blocks, Units, Liquids, Status Effects, Sectors, and relationships via `mlog.content`. |
 
 ### How to Compile Any Example
 

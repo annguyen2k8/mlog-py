@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from enum import Enum, IntEnum as IntEnum
 from typing import Any, Dict, List, Literal, NamedTuple, Optional, Tuple, Union, overload
 from . import beta as beta
+from . import content as content
 from .decompiler.sourcemap import SourceMap as SourceMap
 from .ir import IRNode as IRNode
 
@@ -2054,6 +2055,7 @@ __all__ = [
     "bullet",
     "clientdata",
     "compile_py",
+    "content",
     "control",
     "cutscene",
     "decompile",
