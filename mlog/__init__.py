@@ -142,6 +142,14 @@ from .content_analyzer import (
     analyze_content,
     analyze_project,
 )
+from .content_validator import (
+    ContentDiagnostic,
+    ContentValidationReport,
+    DiagnosticSeverity,
+    ProjectValidationReport,
+    validate_content,
+    validate_project,
+)
 from .decompiler import decompile, decompile_with_source_map
 
 # Null constant representing null in Mindustry Logic
@@ -582,6 +590,52 @@ def _cli_analyze(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cli_validate(args: argparse.Namespace) -> int:
+    """Handle validate subcommand: static Mindustry content intelligence & validation."""
+    try:
+        report = validate_project(
+            args.target,
+            recursive=not args.no_recursive,
+        )
+    except (FileNotFoundError, OSError) as exc:
+        _cli_print(f"Validation error: {exc}", file=sys.stderr)
+        return 1
+
+    min_sev = args.severity
+    code_filter = args.code
+    output_text = (
+        report.to_json(min_severity=min_sev, code=code_filter)
+        if args.format == "json"
+        else report.to_markdown(min_severity=min_sev, code=code_filter)
+    )
+    if args.output_file:
+        try:
+            parent_dir = os.path.dirname(args.output_file)
+            if parent_dir and not os.path.exists(parent_dir):
+                os.makedirs(parent_dir, exist_ok=True)
+            with open(args.output_file, "w", encoding="utf-8") as f:
+                f.write(output_text)
+                if not output_text.endswith("\n"):
+                    f.write("\n")
+        except OSError as exc:
+            _cli_print(f"Error writing output file '{args.output_file}': {exc}", file=sys.stderr)
+            return 1
+    else:
+        sys.stdout.write(output_text)
+        if not output_text.endswith("\n"):
+            sys.stdout.write("\n")
+        sys.stdout.flush()
+
+    fail_on = args.fail_on
+    if fail_on == "error" and report.errors:
+        return 2
+    if fail_on == "warning" and (report.errors or report.warnings):
+        return 2
+    if fail_on == "info" and report.diagnostics:
+        return 2
+    return 0
+
+
 def _build_cli_parser() -> argparse.ArgumentParser:
     """Build the argument parser supporting 'compile' and 'decompile' subcommands."""
     prog = "mlog"
@@ -723,6 +777,49 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         help="Exit with code 2 if unknown or incompatible content references are found",
     )
 
+    validate_p = subparsers.add_parser(
+        "validate",
+        help="Validate Mindustry content usage and relationships across a project or file",
+        description="Run static Content Intelligence and Validation on Python DSL and .mlog files.",
+    )
+    validate_p.add_argument(
+        "target",
+        nargs="?",
+        default=".",
+        help="Project directory or file path to validate (default: '.')",
+    )
+    validate_p.add_argument(
+        "--no-recursive",
+        action="store_true",
+        help="Do not scan subdirectories recursively",
+    )
+    validate_p.add_argument(
+        "--format",
+        choices=("markdown", "json"),
+        default="markdown",
+        help="Output format: markdown (default) or json",
+    )
+    validate_p.add_argument(
+        "-o", "--output", dest="output_file", help="Write report to output file path"
+    )
+    validate_p.add_argument(
+        "--severity",
+        choices=("info", "warning", "error"),
+        default="info",
+        help="Minimum diagnostic severity to include in output (default: info)",
+    )
+    validate_p.add_argument(
+        "--code",
+        default=None,
+        help="Filter diagnostics to a specific diagnostic code (e.g. MLOG-C001)",
+    )
+    validate_p.add_argument(
+        "--fail-on",
+        choices=("none", "error", "warning", "info"),
+        default="error",
+        help="Minimum severity level that triggers exit code 2 (default: error)",
+    )
+
     return parser
 
 
@@ -742,7 +839,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     # Backward compatibility:
     # If first argument is not a known subcommand ('compile', 'decompile', '-h', '--help', empty),
     # default to the 'compile' command (e.g. `mlog-py script.py -o script.mlog` or `mlog -`).
-    if raw_args and raw_args[0] not in ("compile", "decompile", "analyze", "-h", "--help", "-V", "--version"):
+    if raw_args and raw_args[0] not in ("compile", "decompile", "analyze", "validate", "-h", "--help", "-V", "--version"):
         raw_args = ["compile"] + raw_args
 
     args = parser.parse_args(raw_args)
@@ -753,6 +850,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return _cli_decompile(args)
     elif args.command == "analyze":
         return _cli_analyze(args)
+    elif args.command == "validate":
+        return _cli_validate(args)
     else:
         parser.print_help(sys.stderr)
         return 1

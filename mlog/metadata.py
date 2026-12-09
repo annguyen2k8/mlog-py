@@ -3225,9 +3225,12 @@ MLOG_EXPORTS: Set[str] = (
         "content",
         "ContentDependency",
         "ContentDependencyReport",
+        "ContentDiagnostic",
         "ContentReferenceLocation",
+        "ContentValidationReport",
         "decompile",
         "decompile_with_source_map",
+        "DiagnosticSeverity",
         "IntEnum",
         "LocateResult",
         "OreLocateResult",
@@ -3236,9 +3239,12 @@ MLOG_EXPORTS: Set[str] = (
         "ProjectContentDependency",
         "ProjectContentReport",
         "ProjectDependencyGraph",
+        "ProjectValidationReport",
         "raw",
         "SkippedFile",
         "UnknownContentReference",
+        "validate_content",
+        "validate_project",
         "Vars",
         "__version__",
         "_ControlCallable",
@@ -3297,6 +3303,15 @@ def generate_pyi() -> str:
         "UnknownContentReference as UnknownContentReference, "
         "analyze_content as analyze_content, "
         "analyze_project as analyze_project)"
+    )
+    lines.append(
+        "from mlog.content_validator import ("
+        "ContentDiagnostic as ContentDiagnostic, "
+        "ContentValidationReport as ContentValidationReport, "
+        "DiagnosticSeverity as DiagnosticSeverity, "
+        "ProjectValidationReport as ProjectValidationReport, "
+        "validate_content as validate_content, "
+        "validate_project as validate_project)"
     )
     lines.append("from mlog.content import BlockDef, ItemDef, LiquidDef, StatusEffectDef, TeamDef, UnitDef, WeatherDef")
     lines.append("from .decompiler.sourcemap import SourceMap as SourceMap")

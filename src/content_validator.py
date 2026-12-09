@@ -1,0 +1,1064 @@
+"""Static Content Intelligence and Validation layer for Mindustry Logic (Python DSL and .mlog)."""
+
+from __future__ import annotations
+
+import ast
+import difflib
+import json
+from dataclasses import dataclass
+from enum import Enum
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple, Union
+
+from .content import (
+    BlockDef,
+    ContentDef,
+    ContentType,
+    MINDUSTRY_VERSION,
+    SectorDef,
+    StatusEffectDef,
+    content as _content_db,
+)
+from .content_analyzer import (
+    ContentDependencyReport,
+    ContentReferenceLocation,
+    ProjectContentReport,
+    UnknownContentReference,
+    _detect_source_kind,
+    _get_non_content_builtin_tokens,
+    _get_token_index,
+    analyze_content,
+    analyze_project,
+)
+from .decompiler.parser import parse_mlog
+from .errors import CompileError
+from .mlog_registry import ENUM_CLASS_TO_REGISTRY, REG_LOOKUP_TYPES
+from .parser import CONTENT_COLLECTION_NAMES, resolve_content_attr_chain
+
+
+class DiagnosticSeverity(str, Enum):
+    """Severity levels for static content validation diagnostics."""
+
+    ERROR = "error"
+    WARNING = "warning"
+    INFO = "info"
+
+
+_SEVERITY_ORDER: Dict[DiagnosticSeverity, int] = {
+    DiagnosticSeverity.ERROR: 0,
+    DiagnosticSeverity.WARNING: 1,
+    DiagnosticSeverity.INFO: 2,
+}
+
+_CONTENT_ENUM_CLASSES: Set[str] = {
+    "Items",
+    "Liquids",
+    "Units",
+    "Teams",
+    "StatusEffects",
+    "Weathers",
+}
+
+
+def _coerce_severity(value: Union[DiagnosticSeverity, str]) -> DiagnosticSeverity:
+    if isinstance(value, DiagnosticSeverity):
+        return value
+    return DiagnosticSeverity(value.lower())
+
+
+@dataclass(frozen=True)
+class ContentDiagnostic:
+    """Structured diagnostic emitted by static content validation."""
+
+    code: str
+    severity: DiagnosticSeverity
+    message: str
+    file: str = "<stdin>"
+    location: Optional[ContentReferenceLocation] = None
+    related_contents: Tuple[str, ...] = ()
+    suggestion: Optional[str] = None
+
+    @property
+    def line(self) -> Optional[int]:
+        """1-based source line number if a location is attached."""
+        return self.location.line if self.location is not None else None
+
+    @property
+    def column(self) -> Optional[int]:
+        """0-based source column offset if a location is attached."""
+        return self.location.column if self.location is not None else None
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Return a JSON-serializable dictionary representation."""
+        return {
+            "code": self.code,
+            "severity": self.severity.value,
+            "message": self.message,
+            "file": self.file,
+            "location": self.location.to_dict() if self.location is not None else None,
+            "related_contents": list(self.related_contents),
+            "suggestion": self.suggestion,
+        }
+
+
+def _sort_diagnostics(diags: Iterable[ContentDiagnostic]) -> Tuple[ContentDiagnostic, ...]:
+    return tuple(
+        sorted(
+            diags,
+            key=lambda d: (
+                _SEVERITY_ORDER[d.severity],
+                d.file,
+                d.location.line if d.location is not None else 0,
+                d.location.column if d.location is not None else 0,
+                d.code,
+                d.message,
+            ),
+        )
+    )
+
+
+def _filter_diagnostics(
+    diagnostics: Sequence[ContentDiagnostic],
+    *,
+    severity: Optional[Union[DiagnosticSeverity, str]] = None,
+    min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
+    code: Optional[str] = None,
+    file: Optional[str] = None,
+) -> Tuple[ContentDiagnostic, ...]:
+    sev_exact = _coerce_severity(severity) if severity is not None else None
+    sev_min = _coerce_severity(min_severity) if min_severity is not None else None
+    result: List[ContentDiagnostic] = []
+    for d in diagnostics:
+        if sev_exact is not None and d.severity != sev_exact:
+            continue
+        if sev_min is not None and _SEVERITY_ORDER[d.severity] > _SEVERITY_ORDER[sev_min]:
+            continue
+        if code is not None and d.code != code:
+            continue
+        if file is not None and d.file != file:
+            continue
+        result.append(d)
+    return tuple(result)
+
+
+@dataclass(frozen=True)
+class ContentValidationReport:
+    """Single-file static content validation report."""
+
+    source_kind: str
+    mindustry_version: str
+    filename: str
+    dependency_report: ContentDependencyReport
+    diagnostics: Tuple[ContentDiagnostic, ...]
+
+    def filter(
+        self,
+        *,
+        severity: Optional[Union[DiagnosticSeverity, str]] = None,
+        min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
+        code: Optional[str] = None,
+    ) -> Tuple[ContentDiagnostic, ...]:
+        """Return diagnostics matching the given severity and/or code filters."""
+        return _filter_diagnostics(
+            self.diagnostics,
+            severity=severity,
+            min_severity=min_severity,
+            code=code,
+        )
+
+    def by_severity(self, severity: Union[DiagnosticSeverity, str]) -> Tuple[ContentDiagnostic, ...]:
+        """Return diagnostics with the specified exact *severity*."""
+        return self.filter(severity=severity)
+
+    def by_code(self, code: str) -> Tuple[ContentDiagnostic, ...]:
+        """Return diagnostics with the specified diagnostic *code*."""
+        return self.filter(code=code)
+
+    @property
+    def errors(self) -> Tuple[ContentDiagnostic, ...]:
+        """Diagnostics with ``error`` severity."""
+        return self.by_severity(DiagnosticSeverity.ERROR)
+
+    @property
+    def warnings(self) -> Tuple[ContentDiagnostic, ...]:
+        """Diagnostics with ``warning`` severity."""
+        return self.by_severity(DiagnosticSeverity.WARNING)
+
+    @property
+    def infos(self) -> Tuple[ContentDiagnostic, ...]:
+        """Diagnostics with ``info`` severity."""
+        return self.by_severity(DiagnosticSeverity.INFO)
+
+    @property
+    def has_errors(self) -> bool:
+        """True if at least one ``error`` diagnostic was reported."""
+        return len(self.errors) > 0
+
+    @property
+    def is_valid(self) -> bool:
+        """True if no ``error`` diagnostics were reported."""
+        return not self.has_errors
+
+    @property
+    def summary(self) -> Dict[str, Any]:
+        """Summary counts by severity and diagnostic code."""
+        by_code: Dict[str, int] = {}
+        for d in self.diagnostics:
+            by_code[d.code] = by_code.get(d.code, 0) + 1
+        return {
+            "filename": self.filename,
+            "source_kind": self.source_kind,
+            "mindustry_version": self.mindustry_version,
+            "is_valid": self.is_valid,
+            "total_diagnostics": len(self.diagnostics),
+            "errors": len(self.errors),
+            "warnings": len(self.warnings),
+            "info": len(self.infos),
+            "by_code": by_code,
+        }
+
+    def to_dict(
+        self,
+        *,
+        min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
+        code: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Return a JSON-serializable dictionary representation."""
+        filtered = self.filter(min_severity=min_severity, code=code)
+        return {
+            "summary": self.summary,
+            "diagnostics": [d.to_dict() for d in filtered],
+            "dependency_summary": self.dependency_report.summary,
+        }
+
+    def to_json(
+        self,
+        indent: Optional[int] = 2,
+        *,
+        min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
+        code: Optional[str] = None,
+    ) -> str:
+        """Serialize the validation report to a JSON string."""
+        return json.dumps(self.to_dict(min_severity=min_severity, code=code), indent=indent)
+
+    def to_markdown(
+        self,
+        *,
+        min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
+        code: Optional[str] = None,
+    ) -> str:
+        """Format the validation report as a human-readable Markdown document."""
+        filtered = self.filter(min_severity=min_severity, code=code)
+        lines: List[str] = [
+            f"# Content Validation Report ({self.mindustry_version})",
+            "",
+            f"- **File**: `{self.filename}` (`{self.source_kind}`)",
+            f"- **Valid (no errors)**: {'yes' if self.is_valid else 'no'}",
+            f"- **Errors**: {len(self.errors)} | **Warnings**: {len(self.warnings)} | **Info**: {len(self.infos)}",
+            "",
+        ]
+        if not filtered:
+            lines.append("No diagnostics matched the active filter.")
+            lines.append("")
+            return "\n".join(lines)
+
+        _append_markdown_diagnostic_sections(lines, filtered)
+        return "\n".join(lines)
+
+
+@dataclass(frozen=True)
+class ProjectValidationReport:
+    """Project-wide static content validation report."""
+
+    root: str
+    mindustry_version: str
+    project_report: ProjectContentReport
+    file_reports: Dict[str, ContentValidationReport]
+    diagnostics: Tuple[ContentDiagnostic, ...]
+
+    def filter(
+        self,
+        *,
+        severity: Optional[Union[DiagnosticSeverity, str]] = None,
+        min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
+        code: Optional[str] = None,
+        file: Optional[str] = None,
+    ) -> Tuple[ContentDiagnostic, ...]:
+        """Return diagnostics matching the given severity, code, and/or file filters."""
+        return _filter_diagnostics(
+            self.diagnostics,
+            severity=severity,
+            min_severity=min_severity,
+            code=code,
+            file=file,
+        )
+
+    def by_severity(self, severity: Union[DiagnosticSeverity, str]) -> Tuple[ContentDiagnostic, ...]:
+        """Return diagnostics with the specified exact *severity*."""
+        return self.filter(severity=severity)
+
+    def by_code(self, code: str) -> Tuple[ContentDiagnostic, ...]:
+        """Return diagnostics with the specified diagnostic *code*."""
+        return self.filter(code=code)
+
+    def for_file(self, path: Union[str, Path]) -> Tuple[ContentDiagnostic, ...]:
+        """Return diagnostics belonging to *path*."""
+        return self.filter(file=str(path))
+
+    @property
+    def errors(self) -> Tuple[ContentDiagnostic, ...]:
+        """Diagnostics with ``error`` severity."""
+        return self.by_severity(DiagnosticSeverity.ERROR)
+
+    @property
+    def warnings(self) -> Tuple[ContentDiagnostic, ...]:
+        """Diagnostics with ``warning`` severity."""
+        return self.by_severity(DiagnosticSeverity.WARNING)
+
+    @property
+    def infos(self) -> Tuple[ContentDiagnostic, ...]:
+        """Diagnostics with ``info`` severity."""
+        return self.by_severity(DiagnosticSeverity.INFO)
+
+    @property
+    def has_errors(self) -> bool:
+        """True if at least one ``error`` diagnostic was reported."""
+        return len(self.errors) > 0
+
+    @property
+    def is_valid(self) -> bool:
+        """True if no ``error`` diagnostics were reported."""
+        return not self.has_errors
+
+    @property
+    def summary(self) -> Dict[str, Any]:
+        """Summary counts across files, severities, and diagnostic codes."""
+        by_code: Dict[str, int] = {}
+        for d in self.diagnostics:
+            by_code[d.code] = by_code.get(d.code, 0) + 1
+        return {
+            "root": self.root,
+            "mindustry_version": self.mindustry_version,
+            "total_files": self.project_report.total_files,
+            "total_skipped": self.project_report.total_skipped,
+            "is_valid": self.is_valid,
+            "total_diagnostics": len(self.diagnostics),
+            "errors": len(self.errors),
+            "warnings": len(self.warnings),
+            "info": len(self.infos),
+            "by_code": by_code,
+        }
+
+    def to_dict(
+        self,
+        *,
+        min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
+        code: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Return a JSON-serializable dictionary representation."""
+        filtered = self.filter(min_severity=min_severity, code=code)
+        return {
+            "summary": self.summary,
+            "diagnostics": [d.to_dict() for d in filtered],
+            "project_summary": self.project_report.summary,
+        }
+
+    def to_json(
+        self,
+        indent: Optional[int] = 2,
+        *,
+        min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
+        code: Optional[str] = None,
+    ) -> str:
+        """Serialize the project validation report to a JSON string."""
+        return json.dumps(self.to_dict(min_severity=min_severity, code=code), indent=indent)
+
+    def to_markdown(
+        self,
+        *,
+        min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
+        code: Optional[str] = None,
+    ) -> str:
+        """Format the project validation report as a human-readable Markdown document."""
+        filtered = self.filter(min_severity=min_severity, code=code)
+        lines: List[str] = [
+            f"# Project Content Validation Report ({self.mindustry_version})",
+            "",
+            f"- **Root**: `{self.root}`",
+            f"- **Files analyzed**: {self.project_report.total_files}",
+            f"- **Skipped files**: {self.project_report.total_skipped}",
+            f"- **Valid (no errors)**: {'yes' if self.is_valid else 'no'}",
+            f"- **Errors**: {len(self.errors)} | **Warnings**: {len(self.warnings)} | **Info**: {len(self.infos)}",
+            "",
+        ]
+        if not filtered:
+            lines.append("No diagnostics matched the active filter.")
+            lines.append("")
+            return "\n".join(lines)
+
+        _append_markdown_diagnostic_sections(lines, filtered)
+        return "\n".join(lines)
+
+
+def _append_markdown_diagnostic_sections(
+    lines: List[str],
+    diagnostics: Sequence[ContentDiagnostic],
+) -> None:
+    sections = (
+        ("Errors", DiagnosticSeverity.ERROR),
+        ("Warnings", DiagnosticSeverity.WARNING),
+        ("Informational", DiagnosticSeverity.INFO),
+    )
+    for title, sev in sections:
+        group = [d for d in diagnostics if d.severity == sev]
+        if not group:
+            continue
+        lines.extend(
+            [
+                f"## {title} ({len(group)})",
+                "",
+                "| Code | File | Line | Message | Related | Suggestion |",
+                "| --- | --- | --- | --- | --- | --- |",
+            ]
+        )
+        for d in group:
+            line_str = str(d.line) if d.line is not None else "-"
+            related = ", ".join(f"`{r}`" for r in d.related_contents) if d.related_contents else "-"
+            sugg = d.suggestion or "-"
+            lines.append(
+                f"| `{d.code}` | `{d.file}` | {line_str} | {d.message} | {related} | {sugg} |"
+            )
+        lines.append("")
+
+
+def _suggest_token(token: str) -> Optional[str]:
+    if not token.startswith("@"):
+        return None
+    all_tokens = set(_get_token_index().keys()) | _get_non_content_builtin_tokens()
+    matches = difflib.get_close_matches(token, sorted(all_tokens), n=1, cutoff=0.6)
+    if matches:
+        return f"Did you mean '{matches[0]}'? Otherwise, verify this modded token is loaded at runtime."
+    return f"Token '{token}' is not in vanilla Mindustry {MINDUSTRY_VERSION}; verify it is provided by a mod."
+
+
+def _classify_unknown_reference(unk: UnknownContentReference, filename: str) -> List[ContentDiagnostic]:
+    """Convert an analyzer UnknownContentReference into typed ContentDiagnostic(s)."""
+    results: List[ContentDiagnostic] = []
+    locs: Tuple[Optional[ContentReferenceLocation], ...] = (
+        unk.locations if unk.locations else (None,)
+    )
+    for loc in locs:
+        file_name = loc.filename if loc is not None else filename
+        if unk.reason == "category_mismatch":
+            candidate_labels = tuple(
+                c.mlog_token or c.name for c in unk.candidates
+            ) or (unk.token,)
+            results.append(
+                ContentDiagnostic(
+                    code="MLOG-C001",
+                    severity=DiagnosticSeverity.ERROR,
+                    message=unk.message,
+                    file=file_name,
+                    location=loc,
+                    related_contents=candidate_labels,
+                    suggestion="Use a content reference matching the required category for this operation.",
+                )
+            )
+        elif unk.reason == "ambiguous_token":
+            candidate_labels = tuple(
+                f"{c.content_type.value}:{c.name}" for c in unk.candidates
+            )
+            results.append(
+                ContentDiagnostic(
+                    code="MLOG-C004",
+                    severity=DiagnosticSeverity.ERROR,
+                    message=unk.message,
+                    file=file_name,
+                    location=loc,
+                    related_contents=candidate_labels or (unk.token,),
+                    suggestion="Disambiguate the token using an explicit mlog.content.<category>.<name> reference.",
+                )
+            )
+        elif unk.reason == "unknown_token":
+            msg = unk.message
+            if "unknown content collection" in msg:
+                results.append(
+                    ContentDiagnostic(
+                        code="MLOG-C002",
+                        severity=DiagnosticSeverity.ERROR,
+                        message=msg,
+                        file=file_name,
+                        location=loc,
+                        related_contents=(unk.token,),
+                        suggestion=f"Use a valid content collection: {', '.join(CONTENT_COLLECTION_NAMES)}.",
+                    )
+                )
+            elif not unk.token.startswith("@"):
+                results.append(
+                    ContentDiagnostic(
+                        code="MLOG-C003",
+                        severity=DiagnosticSeverity.ERROR,
+                        message=msg,
+                        file=file_name,
+                        location=loc,
+                        related_contents=(unk.token,),
+                        suggestion=f"Use a content definition available in Mindustry {MINDUSTRY_VERSION}.",
+                    )
+                )
+            else:
+                results.append(
+                    ContentDiagnostic(
+                        code="MLOG-C010",
+                        severity=DiagnosticSeverity.WARNING,
+                        message=msg,
+                        file=file_name,
+                        location=loc,
+                        related_contents=(unk.token,),
+                        suggestion=_suggest_token(unk.token),
+                    )
+                )
+    return results
+
+
+@dataclass
+class _UsageContext:
+    """Operation-specific usages extracted without executing user code."""
+
+    applied_statuses: List[Tuple[StatusEffectDef, ContentReferenceLocation]]
+    built_blocks: List[Tuple[BlockDef, ContentReferenceLocation]]
+    invalid_lookup_categories: List[Tuple[str, ContentReferenceLocation]]
+
+
+def _resolve_python_content_or_enum(
+    node: ast.AST,
+    content_aliases: Set[str],
+    collection_aliases: Dict[str, str],
+    filename: str,
+) -> Optional[ContentDef]:
+    if isinstance(node, ast.Attribute):
+        try:
+            resolved = resolve_content_attr_chain(
+                node, content_aliases, collection_aliases, filename
+            )
+        except CompileError:
+            resolved = None
+        if resolved is not None and resolved[0] in ("def", "prop"):
+            return resolved[2]
+        if isinstance(node.value, ast.Name) and node.value.id in _CONTENT_ENUM_CLASSES:
+            reg = ENUM_CLASS_TO_REGISTRY.get(node.value.id)
+            if reg is not None:
+                entry = reg.by_source_name.get(node.attr.upper())
+                if entry is not None:
+                    matches = _get_token_index().get(entry.mlog_token, ())
+                    if len(matches) == 1:
+                        return matches[0]
+    elif isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith("@"):
+        matches = _get_token_index().get(node.value, ())
+        if len(matches) == 1:
+            return matches[0]
+    return None
+
+
+def _collect_python_usage_context(source: str, filename: str) -> _UsageContext:
+    ctx = _UsageContext(applied_statuses=[], built_blocks=[], invalid_lookup_categories=[])
+    tree = ast.parse(source, filename=filename)
+
+    content_aliases: Set[str] = set()
+    collection_aliases: Dict[str, str] = {}
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Import):
+            for alias in stmt.names:
+                if alias.name in ("mlog.content", "src.mlog.content"):
+                    content_aliases.add(alias.asname or "content")
+        elif isinstance(stmt, ast.ImportFrom):
+            if stmt.module in ("mlog.content", "src.mlog.content", "content"):
+                for alias in stmt.names:
+                    imported = alias.name
+                    target = alias.asname or alias.name
+                    if imported == "content":
+                        content_aliases.add(target)
+                    elif imported in CONTENT_COLLECTION_NAMES:
+                        collection_aliases[target] = imported
+                    elif imported == "*":
+                        content_aliases.add("content")
+                        for cname in CONTENT_COLLECTION_NAMES:
+                            collection_aliases[cname] = cname
+            elif stmt.module in ("mlog", "src.mlog"):
+                for alias in stmt.names:
+                    if alias.name == "*":
+                        content_aliases.add("content")
+                    elif alias.name == "content":
+                        content_aliases.add(alias.asname or "content")
+
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func_name: Optional[str] = None
+        if isinstance(node.func, ast.Name):
+            func_name = node.func.id
+        elif isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
+            func_name = f"{node.func.value.id}.{node.func.attr}"
+
+        if func_name == "status.apply" and len(node.args) >= 2:
+            cdef = _resolve_python_content_or_enum(
+                node.args[1], content_aliases, collection_aliases, filename
+            )
+            if isinstance(cdef, StatusEffectDef):
+                ctx.applied_statuses.append(
+                    (
+                        cdef,
+                        ContentReferenceLocation(
+                            filename=filename,
+                            line=getattr(node.args[1], "lineno", 1),
+                            column=getattr(node.args[1], "col_offset", 0),
+                            opcode="status.apply",
+                        ),
+                    )
+                )
+        elif func_name == "ucontrol.build" and len(node.args) >= 3:
+            cdef = _resolve_python_content_or_enum(
+                node.args[2], content_aliases, collection_aliases, filename
+            )
+            if isinstance(cdef, BlockDef):
+                ctx.built_blocks.append(
+                    (
+                        cdef,
+                        ContentReferenceLocation(
+                            filename=filename,
+                            line=getattr(node.args[2], "lineno", 1),
+                            column=getattr(node.args[2], "col_offset", 0),
+                            opcode="ucontrol.build",
+                        ),
+                    )
+                )
+    return ctx
+
+
+def _collect_mlog_usage_context(source: str, filename: str) -> _UsageContext:
+    ctx = _UsageContext(applied_statuses=[], built_blocks=[], invalid_lookup_categories=[])
+    instructions = parse_mlog(source, filename=filename)
+    valid_lookup_types = {e.mlog_token for e in REG_LOOKUP_TYPES.entries}
+
+    for instr in instructions:
+        loc = ContentReferenceLocation(
+            filename=filename,
+            line=instr.loc.line,
+            column=0,
+            address=instr.address,
+            opcode=instr.opcode,
+            context=instr.raw_text,
+        )
+        if instr.opcode == "lookup" and len(instr.args) >= 1:
+            cat_arg = instr.args[0]
+            if cat_arg not in valid_lookup_types:
+                ctx.invalid_lookup_categories.append((cat_arg, loc))
+        elif instr.opcode == "status" and len(instr.args) >= 3:
+            # Mindustry 'status false <unit> <effect> <duration>' applies the effect
+            if instr.args[0].lower() == "false" and instr.args[2].startswith("@"):
+                matches = _get_token_index().get(instr.args[2], ())
+                for m in matches:
+                    if isinstance(m, StatusEffectDef):
+                        ctx.applied_statuses.append((m, loc))
+                        break
+        elif instr.opcode == "ucontrol" and len(instr.args) >= 4:
+            if instr.args[0] == "build" and instr.args[3].startswith("@"):
+                matches = _get_token_index().get(instr.args[3], ())
+                for m in matches:
+                    if isinstance(m, BlockDef):
+                        ctx.built_blocks.append((m, loc))
+                        break
+    return ctx
+
+
+def _planet_exclusivity_check(
+    defs: Sequence[ContentDef],
+    first_loc_by_key: Dict[Tuple[ContentType, str], ContentReferenceLocation],
+    filename: str,
+) -> Optional[ContentDiagnostic]:
+    """Warn if resolved definitions require mutually exclusive Mindustry planets."""
+    planet_sets: List[Tuple[ContentDef, Set[str]]] = []
+    for cdef in defs:
+        if isinstance(cdef, SectorDef):
+            planet = _content_db.planet_of_sector(cdef)
+            if planet is not None:
+                planet_sets.append((cdef, {planet.name}))
+        elif cdef.planets:
+            planet_sets.append((cdef, set(cdef.planets)))
+
+    if len(planet_sets) < 2:
+        return None
+
+    common = set(planet_sets[0][1])
+    for _, pset in planet_sets[1:]:
+        common &= pset
+    if common:
+        return None
+
+    by_planet: Dict[str, List[str]] = {}
+    for cdef, pset in planet_sets:
+        if len(pset) == 1:
+            pname = next(iter(pset))
+            by_planet.setdefault(pname, []).append(cdef.mlog_token or cdef.name)
+
+    if len(by_planet) < 2:
+        return None
+
+    summary_parts = [
+        f"{pname} ({', '.join(sorted(set(names))[:3])})"
+        for pname, names in sorted(by_planet.items())
+    ]
+    related = tuple(
+        sorted({name for names in by_planet.values() for name in names})[:6]
+    )
+    first_def = planet_sets[0][0]
+    loc = first_loc_by_key.get((first_def.content_type, first_def.name))
+    return ContentDiagnostic(
+        code="MLOG-C013",
+        severity=DiagnosticSeverity.WARNING,
+        message=(
+            "References mix content exclusive to different planets: "
+            + " vs ".join(summary_parts)
+            + "."
+        ),
+        file=filename,
+        location=loc,
+        related_contents=related,
+        suggestion="Verify this script targets a mixed-tech or sandbox map; otherwise align content to a single planet.",
+    )
+
+
+def _relationship_diagnostics_for_report(
+    dep_report: ContentDependencyReport,
+    usage: _UsageContext,
+    filename: str,
+) -> List[ContentDiagnostic]:
+    """Emit operation-aware and relationship-aware diagnostics from Content API metadata."""
+    diags: List[ContentDiagnostic] = []
+    deps_by_key: Dict[Tuple[ContentType, str], ContentDef] = {
+        (d.category, d.name): d.content for d in dep_report.dependencies
+    }
+    first_loc_by_key: Dict[Tuple[ContentType, str], ContentReferenceLocation] = {
+        (d.category, d.name): d.locations[0]
+        for d in dep_report.dependencies
+        if d.locations
+    }
+
+    # 1. Invalid lookup category in .mlog
+    valid_lookup = sorted(e.mlog_token for e in REG_LOOKUP_TYPES.entries)
+    for bad_cat, loc in usage.invalid_lookup_categories:
+        matches = difflib.get_close_matches(bad_cat, valid_lookup, n=1)
+        hint = f" Did you mean '{matches[0]}'?" if matches else ""
+        diags.append(
+            ContentDiagnostic(
+                code="MLOG-C002",
+                severity=DiagnosticSeverity.ERROR,
+                message=f"Invalid lookup content category '{bad_cat}'.{hint}",
+                file=filename,
+                location=loc,
+                related_contents=(bad_cat,),
+                suggestion=f"Use one of: {', '.join(valid_lookup)}.",
+            )
+        )
+
+    # 2. ucontrol.build targeting non-buildable / environment / privileged blocks
+    for blk, loc in usage.built_blocks:
+        if blk.privileged or not blk.is_buildable:
+            reason = "privileged (world-processor only)" if blk.privileged else "non-buildable/environment"
+            diags.append(
+                ContentDiagnostic(
+                    code="MLOG-C011",
+                    severity=DiagnosticSeverity.WARNING,
+                    message=f"ucontrol.build targets {reason} block '{blk.name}'.",
+                    file=filename,
+                    location=loc,
+                    related_contents=(blk.mlog_token or blk.name,),
+                    suggestion="Use a standard buildable block or 'setblock' in a World Processor.",
+                )
+            )
+
+    # 3. Opposite status effects both applied in the same file
+    applied_by_name: Dict[str, Tuple[StatusEffectDef, ContentReferenceLocation]] = {}
+    for st, loc in usage.applied_statuses:
+        applied_by_name.setdefault(st.name, (st, loc))
+
+    seen_opp_pairs: Set[Tuple[str, str]] = set()
+    for st_name, (st_def, loc) in applied_by_name.items():
+        for opp in _content_db.status_opposites(st_def):
+            if opp.name in applied_by_name:
+                pair = (min(st_name, opp.name), max(st_name, opp.name))
+                if pair in seen_opp_pairs:
+                    continue
+                seen_opp_pairs.add(pair)
+                diags.append(
+                    ContentDiagnostic(
+                        code="MLOG-C012",
+                        severity=DiagnosticSeverity.WARNING,
+                        message=(
+                            f"Opposite status effects '{pair[0]}' and '{pair[1]}' are both applied; "
+                            "they cancel each other in Mindustry."
+                        ),
+                        file=filename,
+                        location=loc,
+                        related_contents=(f"@{pair[0]}", f"@{pair[1]}"),
+                        suggestion="Ensure these opposite effects are applied under mutually exclusive conditions or remove one.",
+                    )
+                )
+
+    # 4. Planet exclusivity check (Serpulo vs Erekir)
+    planet_diag = _planet_exclusivity_check(
+        tuple(deps_by_key.values()), first_loc_by_key, filename
+    )
+    if planet_diag is not None:
+        diags.append(planet_diag)
+
+    # 5. Privileged block reference info (when not already flagged by ucontrol.build)
+    built_block_names = {b.name for b, _ in usage.built_blocks}
+    for dep in dep_report.blocks:
+        blk_def = dep.content
+        if isinstance(blk_def, BlockDef) and blk_def.privileged and blk_def.name not in built_block_names:
+            diags.append(
+                ContentDiagnostic(
+                    code="MLOG-C024",
+                    severity=DiagnosticSeverity.INFO,
+                    message=f"Block '{blk_def.name}' is privileged and only available in World Processor / map-editor contexts.",
+                    file=filename,
+                    location=dep.locations[0] if dep.locations else None,
+                    related_contents=(blk_def.mlog_token or blk_def.name,),
+                )
+            )
+
+    # 6. Relationship-aware informational observations
+    # 6a. Status affinities
+    status_deps = {d.name: d for d in dep_report.status_effects}
+    seen_aff_pairs: Set[Tuple[str, str]] = set()
+    for st_name, st_dep in status_deps.items():
+        st_content = st_dep.content
+        if isinstance(st_content, StatusEffectDef):
+            for aff in _content_db.status_affinities(st_content):
+                if aff.name in status_deps:
+                    pair = (min(st_name, aff.name), max(st_name, aff.name))
+                    if pair not in seen_aff_pairs:
+                        seen_aff_pairs.add(pair)
+                        diags.append(
+                            ContentDiagnostic(
+                                code="MLOG-C020",
+                                severity=DiagnosticSeverity.INFO,
+                                message=f"Status effects '{pair[0]}' and '{pair[1]}' have a reactive affinity in Mindustry.",
+                                file=filename,
+                                location=st_dep.locations[0] if st_dep.locations else None,
+                                related_contents=(f"@{pair[0]}", f"@{pair[1]}"),
+                            )
+                        )
+
+    # 6b. Liquid/Weather -> Status links
+    for liq_dep in dep_report.liquids:
+        liq_status = _content_db.status_for_liquid(liq_dep.name)
+        if liq_status is not None and liq_status.name in status_deps:
+            diags.append(
+                ContentDiagnostic(
+                    code="MLOG-C021",
+                    severity=DiagnosticSeverity.INFO,
+                    message=f"Liquid '{liq_dep.name}' applies status effect '{liq_status.name}', both referenced in this file.",
+                    file=filename,
+                    location=liq_dep.locations[0] if liq_dep.locations else None,
+                    related_contents=(liq_dep.token or liq_dep.name, liq_status.mlog_token or liq_status.name),
+                )
+            )
+
+    for w_dep in dep_report.weathers:
+        weather_status = _content_db.status_for_weather(w_dep.name)
+        if weather_status is not None and weather_status.name in status_deps:
+            diags.append(
+                ContentDiagnostic(
+                    code="MLOG-C021",
+                    severity=DiagnosticSeverity.INFO,
+                    message=f"Weather '{w_dep.name}' applies status effect '{weather_status.name}', both referenced in this file.",
+                    file=filename,
+                    location=w_dep.locations[0] if w_dep.locations else None,
+                    related_contents=(w_dep.token or w_dep.name, weather_status.mlog_token or weather_status.name),
+                )
+            )
+
+    # 6c. Block construction requirements satisfied by referenced items
+    item_names = {d.name for d in dep_report.items}
+    for blk_dep in dep_report.blocks:
+        req_blk = blk_dep.content
+        if isinstance(req_blk, BlockDef) and req_blk.requirements:
+            matched_items = [
+                req_item.mlog_token or req_item.name
+                for req_item, _amt in _content_db.requirements_for(req_blk)
+                if req_item.name in item_names
+            ]
+            if matched_items:
+                diags.append(
+                    ContentDiagnostic(
+                        code="MLOG-C022",
+                        severity=DiagnosticSeverity.INFO,
+                        message=(
+                            f"Block '{req_blk.name}' shares referenced construction requirement items: "
+                            + ", ".join(matched_items)
+                            + "."
+                        ),
+                        file=filename,
+                        location=blk_dep.locations[0] if blk_dep.locations else None,
+                        related_contents=(req_blk.mlog_token or req_blk.name, *matched_items),
+                    )
+                )
+
+    # 6d. Tech-tree parent/child links among referenced content
+    referenced_names = {d.name for d in dep_report.dependencies}
+    seen_tech_edges: Set[Tuple[str, str]] = set()
+    for dep in dep_report.dependencies:
+        parent = _content_db.tech_parent(dep.content)
+        if parent is not None and parent.name in referenced_names:
+            edge = (parent.name, dep.name)
+            if edge not in seen_tech_edges:
+                seen_tech_edges.add(edge)
+                diags.append(
+                    ContentDiagnostic(
+                        code="MLOG-C023",
+                        severity=DiagnosticSeverity.INFO,
+                        message=f"Tech tree relationship: '{parent.name}' unlocks '{dep.name}'.",
+                        file=filename,
+                        location=dep.locations[0] if dep.locations else None,
+                        related_contents=(
+                            parent.mlog_token or parent.name,
+                            dep.token or dep.name,
+                        ),
+                    )
+                )
+
+    return diags
+
+
+def validate_content(
+    source: str,
+    *,
+    mode: str = "auto",
+    filename: str = "<stdin>",
+) -> ContentValidationReport:
+    """Validate a Python DSL or compiled ``.mlog`` program against Mindustry v160.7 rules.
+
+    Reuses :func:`analyze_content` and the Mindustry Content API without
+    executing user Python source.
+    """
+    if mode not in ("auto", "python", "mlog"):
+        raise ValueError(f"Unsupported validation mode {mode!r}; expected 'auto', 'python', or 'mlog'.")
+
+    resolved_mode = _detect_source_kind(source, filename) if mode == "auto" else mode
+    dep_report = analyze_content(source, mode=resolved_mode, filename=filename)
+
+    diags: List[ContentDiagnostic] = []
+    for unk in dep_report.unknown_references:
+        diags.extend(_classify_unknown_reference(unk, filename))
+
+    if resolved_mode == "python":
+        usage = _collect_python_usage_context(source, filename)
+    else:
+        usage = _collect_mlog_usage_context(source, filename)
+
+    diags.extend(_relationship_diagnostics_for_report(dep_report, usage, filename))
+
+    return ContentValidationReport(
+        source_kind=dep_report.source_kind,
+        mindustry_version=dep_report.mindustry_version,
+        filename=filename,
+        dependency_report=dep_report,
+        diagnostics=_sort_diagnostics(diags),
+    )
+
+
+def validate_project(
+    target: Union[str, Path, Iterable[Union[str, Path]]],
+    *,
+    recursive: bool = True,
+    exclude_dirs: Optional[Iterable[str]] = None,
+    extensions: Tuple[str, ...] = (".py", ".mlog"),
+) -> ProjectValidationReport:
+    """Validate all Python DSL and ``.mlog`` files in a project or file collection.
+
+    Reuses :func:`analyze_project` and aggregates per-file and cross-file
+    content diagnostics.
+    """
+    project_report = analyze_project(
+        target,
+        recursive=recursive,
+        exclude_dirs=exclude_dirs,
+        extensions=extensions,
+    )
+
+    file_reports: Dict[str, ContentValidationReport] = {}
+    all_diags: List[ContentDiagnostic] = []
+
+    root_path = (
+        Path(project_report.root)
+        if project_report.root != "<collection>" and Path(project_report.root).is_dir()
+        else None
+    )
+
+    for rel_path, dep_rep in sorted(project_report.file_reports.items()):
+        fpath = (root_path / rel_path) if root_path is not None else Path(rel_path)
+        text = fpath.read_text(encoding="utf-8")
+        val_rep = validate_content(text, mode=dep_rep.source_kind, filename=rel_path)
+        file_reports[rel_path] = val_rep
+        all_diags.extend(val_rep.diagnostics)
+
+    for sf in project_report.skipped_files:
+        sev = (
+            DiagnosticSeverity.INFO
+            if sf.reason == "unsupported_extension"
+            else DiagnosticSeverity.ERROR
+        )
+        all_diags.append(
+            ContentDiagnostic(
+                code="MLOG-C005",
+                severity=sev,
+                message=f"Skipped file ({sf.reason}): {sf.message}",
+                file=sf.path,
+                location=None,
+            )
+        )
+
+    # Project-level planet exclusivity check when multiple files exist
+    if len(project_report.files) > 1:
+        proj_defs = [d.content for d in project_report.dependencies]
+        first_locs = {
+            (d.category, d.name): d.locations[0]
+            for d in project_report.dependencies
+            if d.locations
+        }
+        proj_planet_diag = _planet_exclusivity_check(
+            proj_defs, first_locs, project_report.root
+        )
+        if proj_planet_diag is not None:
+            # Avoid duplicate warning if already reported on a single file
+            if not any(d.code == "MLOG-C013" for d in all_diags):
+                all_diags.append(
+                    ContentDiagnostic(
+                        code="MLOG-C015",
+                        severity=DiagnosticSeverity.WARNING,
+                        message=proj_planet_diag.message,
+                        file=project_report.root,
+                        location=proj_planet_diag.location,
+                        related_contents=proj_planet_diag.related_contents,
+                        suggestion=proj_planet_diag.suggestion,
+                    )
+                )
+
+    return ProjectValidationReport(
+        root=project_report.root,
+        mindustry_version=project_report.mindustry_version,
+        project_report=project_report,
+        file_reports=file_reports,
+        diagnostics=_sort_diagnostics(all_diags),
+    )
+
+
+__all__ = [
+    "ContentDiagnostic",
+    "ContentValidationReport",
+    "DiagnosticSeverity",
+    "ProjectValidationReport",
+    "validate_content",
+    "validate_project",
+]

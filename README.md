@@ -321,6 +321,8 @@ To inspect which Mindustry content a Python DSL script or `.mlog` file depends o
 
 For multi-file projects, use `analyze_project(...)` -> `ProjectContentReport` (or `mlog analyze <path> [--format json|markdown] [--no-recursive] [--fail-on-unknown]`) for aggregated dependencies, shared content, per-file reports, and dependency graph queries (`report.files_using(...)`, `report.graph`). See [`examples/project_content_analysis.py`](examples/project_content_analysis.py).
 
+For static content validation and relationship-aware diagnostics (category mismatches, invalid categories, modded/unknown tokens, opposite status effects, non-buildable `ucontrol.build` targets, and planet-scope checks), use `validate_content(...)` -> `ContentValidationReport` or `validate_project(...)` -> `ProjectValidationReport` (or `mlog validate <path> [--format json|markdown] [--severity info|warning|error] [--code CODE] [--fail-on none|error|warning|info]`). See [`examples/content_validation.py`](examples/content_validation.py).
+
 ---
 
 ## Testing & Verification
