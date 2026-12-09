@@ -791,11 +791,18 @@ class StructuredProgram:
     instruction_by_address: Dict[int, MlogInstruction] = field(default_factory=dict)
     defined_variables: Optional[Set[str]] = None
 
-    def to_python(self, debug: bool = False) -> str:
+    def to_python(self, debug: bool = False, *, content_aware: bool = False) -> str:
         """Render the structured program into valid Python DSL code."""
+        from .content_resolver import content_aware_render_context, is_content_shadowed
+
+        effective_content_aware = content_aware and not is_content_shadowed(self)
         if debug:
             from .sourcemap import SourceMapEmitter
-            code, _ = SourceMapEmitter(self.instruction_by_address, debug=True).emit_program(self)
+            code, _ = SourceMapEmitter(
+                self.instruction_by_address,
+                debug=True,
+                content_aware=effective_content_aware,
+            ).emit_program(self)
             return code
 
         if not self.body:
@@ -803,14 +810,24 @@ class StructuredProgram:
 
         from .dsl_symbols import format_import_header, get_required_dsl_imports
 
-        body = "\n".join(node.to_python(indent=0) for node in self.body)
+        with content_aware_render_context(effective_content_aware):
+            body = "\n".join(node.to_python(indent=0) for node in self.body)
         symbols = get_required_dsl_imports(self, rendered_body=body)
         header = format_import_header(symbols)
         if header:
             return f"{header}\n\n{body}\n"
         return f"{body}\n"
 
-    def generate_source_map(self, debug: bool = False) -> Tuple[str, Any]:
+    def generate_source_map(
+        self,
+        debug: bool = False,
+        *,
+        content_aware: bool = False,
+    ) -> Tuple[str, Any]:
         """Render Python DSL code and return associated SourceMap."""
         from .sourcemap import SourceMapEmitter
-        return SourceMapEmitter(self.instruction_by_address, debug=debug).emit_program(self)
+        return SourceMapEmitter(
+            self.instruction_by_address,
+            debug=debug,
+            content_aware=content_aware,
+        ).emit_program(self)

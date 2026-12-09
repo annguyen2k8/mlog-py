@@ -269,9 +269,11 @@ class SourceMapEmitter:
         self,
         instruction_by_address: Optional[Dict[int, MlogInstruction]] = None,
         debug: bool = False,
+        content_aware: bool = False,
     ):
         self.instruction_by_address = instruction_by_address or {}
         self.debug = debug
+        self.content_aware = content_aware
         self.lines: List[str] = []
         self.mappings: List[SourceMapping] = []
 
@@ -496,14 +498,28 @@ class SourceMapEmitter:
 
     def emit_program(self, program: Any) -> Tuple[str, SourceMap]:
         """Emit complete program with source mappings."""
-        from .dsl_symbols import format_import_header, get_required_dsl_imports
+        from .content_resolver import content_aware_render_context, is_content_shadowed
+        from .dsl_symbols import (
+            extract_dsl_symbols_from_ast,
+            format_import_header,
+            get_required_dsl_imports,
+        )
         from .function_ir import FunctionProgram
 
+        effective_content_aware = self.content_aware and not is_content_shadowed(program)
         symbols = get_required_dsl_imports(program)
+        if effective_content_aware:
+            rendered_preview = program.to_python(debug=False, content_aware=True)
+            symbols.update(extract_dsl_symbols_from_ast(rendered_preview))
         header = format_import_header(symbols)
         if header:
             self.emit_line(header)
             self.emit_line("")
+
+        with content_aware_render_context(effective_content_aware):
+            return self._emit_program_body(program, FunctionProgram)
+
+    def _emit_program_body(self, program: Any, FunctionProgram: Any) -> Tuple[str, SourceMap]:
 
         if isinstance(program, FunctionProgram) and program.functions:
             # The function-table preamble jump at address 0 has no emitted

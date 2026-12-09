@@ -104,6 +104,7 @@ def decompile(
     *,
     debug: bool = False,
     return_source_map: Literal[False] = False,
+    content_aware: bool = False,
 ) -> str: ...
 @overload
 def decompile(
@@ -112,6 +113,7 @@ def decompile(
     *,
     debug: bool = False,
     return_source_map: Literal[True],
+    content_aware: bool = False,
 ) -> Tuple[str, SourceMap]: ...
 @overload
 def decompile(
@@ -120,6 +122,7 @@ def decompile(
     *,
     debug: bool = False,
     return_source_map: bool = False,
+    content_aware: bool = False,
 ) -> Union[str, Tuple[str, SourceMap]]: ...
 
 def decompile_with_source_map(
@@ -127,6 +130,7 @@ def decompile_with_source_map(
     filename: str = "<stdin>",
     *,
     debug: bool = False,
+    content_aware: bool = False,
 ) -> Tuple[str, SourceMap]: ...
 
 __all__ = [

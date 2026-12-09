@@ -80,19 +80,38 @@ def resolve_content_attr_chain(
         return ("collection", collection_name, None, None)
 
     coll = getattr(_mlog_content, collection_name)
-    member_name = rest[1]
-    cdef = coll._by_attr.get(member_name) or coll._by_name.get(member_name)
-    if cdef is None:
-        candidates = list(coll._by_attr.keys())
-        matches = difflib.get_close_matches(member_name, candidates, n=1)
-        hint = f". Did you mean '{collection_name}.{matches[0]}'?" if matches else ""
-        raise CompileError(f"unknown {collection_name} content '{member_name}'{hint}", loc)
+    _BLOCK_SUBCATS = {
+        "turret", "production", "distribution", "liquid", "power",
+        "defense", "crafting", "units", "effect", "utility", "logic", "environment",
+    }
+    _UNIT_SUBCATS = {"ground", "air", "naval", "internal"}
 
-    if len(rest) == 2:
+    idx = 1
+    subcoll = coll
+    sub_label = collection_name
+    if (
+        (collection_name == "blocks" and rest[1] in _BLOCK_SUBCATS)
+        or (collection_name == "units" and rest[1] in _UNIT_SUBCATS)
+    ):
+        subcoll = getattr(coll, rest[1])
+        sub_label = f"{collection_name}.{rest[1]}"
+        if len(rest) == 2:
+            return ("collection", sub_label, None, None)
+        idx = 2
+
+    member_name = rest[idx]
+    cdef = subcoll._by_attr.get(member_name) or subcoll._by_name.get(member_name)
+    if cdef is None:
+        candidates = list(subcoll._by_attr.keys())
+        matches = difflib.get_close_matches(member_name, candidates, n=1)
+        hint = f". Did you mean '{sub_label}.{matches[0]}'?" if matches else ""
+        raise CompileError(f"unknown {sub_label} content '{member_name}'{hint}", loc)
+
+    if len(rest) == idx + 1:
         return ("def", collection_name, cdef, None)
 
-    if len(rest) == 3:
-        prop_name = rest[2]
+    if len(rest) == idx + 2:
+        prop_name = rest[idx + 1]
         if prop_name.startswith("_") or not hasattr(cdef, prop_name):
             raise CompileError(
                 f"unknown property '{prop_name}' on {cdef.content_type.value} '{cdef.name}'",

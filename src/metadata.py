@@ -3360,21 +3360,21 @@ def generate_pyi() -> str:
     lines.append("")
     lines.append("@overload")
     lines.append(
-        "def decompile(mlog_text: str, filename: str = '<stdin>', *, debug: bool = False, return_source_map: Literal[False] = False) -> str: ..."
+        "def decompile(mlog_text: str, filename: str = '<stdin>', *, debug: bool = False, return_source_map: Literal[False] = False, content_aware: bool = False) -> str: ..."
     )
     lines.append("@overload")
     lines.append(
-        "def decompile(mlog_text: str, filename: str = '<stdin>', *, debug: bool = False, return_source_map: Literal[True]) -> Tuple[str, SourceMap]: ..."
+        "def decompile(mlog_text: str, filename: str = '<stdin>', *, debug: bool = False, return_source_map: Literal[True], content_aware: bool = False) -> Tuple[str, SourceMap]: ..."
     )
     lines.append("@overload")
     lines.append(
-        "def decompile(mlog_text: str, filename: str = '<stdin>', *, debug: bool = False, return_source_map: bool = False) -> Union[str, Tuple[str, SourceMap]]:"
+        "def decompile(mlog_text: str, filename: str = '<stdin>', *, debug: bool = False, return_source_map: bool = False, content_aware: bool = False) -> Union[str, Tuple[str, SourceMap]]:"
     )
     lines.append('    """Decompile vanilla Mindustry Logic (mlog) instructions into structured Python DSL."""')
     lines.append("    ...")
     lines.append("")
     lines.append(
-        "def decompile_with_source_map(mlog_text: str, filename: str = '<stdin>', *, debug: bool = False) -> Tuple[str, SourceMap]:"
+        "def decompile_with_source_map(mlog_text: str, filename: str = '<stdin>', *, debug: bool = False, content_aware: bool = False) -> Tuple[str, SourceMap]:"
     )
     lines.append('    """Decompile mlog text and return both Python DSL source code and bidirectional SourceMap."""')
     lines.append("    ...")

@@ -107,33 +107,41 @@ class FunctionProgram(StructuredProgram):
     def body(self, value: List[StructuredNode]):
         self.global_statements = list(value)
 
-    def to_python(self, debug: bool = False) -> str:
+    def to_python(self, debug: bool = False, *, content_aware: bool = False) -> str:
         """Render the complete program with functions followed by top-level statements."""
+        from .content_resolver import content_aware_render_context, is_content_shadowed
+
+        effective_content_aware = content_aware and not is_content_shadowed(self)
         if debug:
             from .sourcemap import SourceMapEmitter
-            code, _ = SourceMapEmitter(self.instruction_by_address, debug=True).emit_program(self)
+            code, _ = SourceMapEmitter(
+                self.instruction_by_address,
+                debug=True,
+                content_aware=effective_content_aware,
+            ).emit_program(self)
             return code
 
         from .dsl_symbols import format_import_header, get_required_dsl_imports
 
-        chunks: List[str] = []
+        with content_aware_render_context(effective_content_aware):
+            chunks: List[str] = []
 
-        # Render functions separated by double newlines
-        for func in self.functions:
-            chunks.append(func.to_python(0))
+            # Render functions separated by double newlines
+            for func in self.functions:
+                chunks.append(func.to_python(0))
 
-        # Render top-level global statements
-        global_lines: List[str] = []
-        for stmt in self.global_statements:
-            global_lines.append(stmt.to_python(0))
+            # Render top-level global statements
+            global_lines: List[str] = []
+            for stmt in self.global_statements:
+                global_lines.append(stmt.to_python(0))
 
-        if global_lines:
-            chunks.append("\n".join(global_lines))
+            if global_lines:
+                chunks.append("\n".join(global_lines))
 
-        if not chunks:
-            return "pass\n"
+            if not chunks:
+                return "pass\n"
 
-        body = "\n\n".join(chunks)
+            body = "\n\n".join(chunks)
 
         symbols = get_required_dsl_imports(self, rendered_body=body)
         header = format_import_header(symbols)
@@ -141,7 +149,16 @@ class FunctionProgram(StructuredProgram):
             return f"{header}\n\n{body}\n"
         return f"{body}\n"
 
-    def generate_source_map(self, debug: bool = False) -> Tuple[str, Any]:
+    def generate_source_map(
+        self,
+        debug: bool = False,
+        *,
+        content_aware: bool = False,
+    ) -> Tuple[str, Any]:
         """Render Python DSL code and return associated SourceMap."""
         from .sourcemap import SourceMapEmitter
-        return SourceMapEmitter(self.instruction_by_address, debug=debug).emit_program(self)
+        return SourceMapEmitter(
+            self.instruction_by_address,
+            debug=debug,
+            content_aware=content_aware,
+        ).emit_program(self)

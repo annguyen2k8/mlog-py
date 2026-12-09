@@ -315,6 +315,8 @@ control.config("sorter1", items.silicon)
 
 See [`examples/compiler/content_aware_dsl.py`](examples/compiler/content_aware_dsl.py) for a compilable example.
 
+For reverse translation, pass `content_aware=True` to `decompile(...)` / `decompile_with_source_map(...)` (or `--content-aware` in CLI) to resolve unambiguous Mindustry content tokens to `mlog.content` paths (`content.items.copper`, `content.units.ground.dagger`, `content.blocks.turret.duo`, etc.) instead of raw strings. Default mode (`content_aware=False`) remains unchanged; unknown, ambiguous, quoted string literals, or `content`-shadowed programs are left untouched for safety. See [`examples/decompiler/content_aware_decompile.py`](examples/decompiler/content_aware_decompile.py).
+
 ---
 
 ## Testing & Verification

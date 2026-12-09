@@ -8,7 +8,7 @@ SSOT: src.metadata.MLOG_EXPORTS and src.metadata.ALL_REGISTRY_ENUMS.
 import ast
 from typing import Any, Iterable, Optional, Set
 
-from src.metadata import ALL_REGISTRY_ENUMS, MLOG_EXPORTS
+from ..metadata import ALL_REGISTRY_ENUMS, MLOG_EXPORTS
 
 # Standard Python built-in functions that do not require importing from mlog
 PYTHON_BUILTIN_FUNCTIONS: Set[str] = {"min", "max"}

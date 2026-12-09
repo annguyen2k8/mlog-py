@@ -485,6 +485,7 @@ def _cli_decompile(args: argparse.Namespace) -> int:
             mlog_source,
             filename=filename,
             debug=args.debug,
+            content_aware=getattr(args, "content_aware", False),
         )
     except DecompileError as e:
         _cli_print(f"Decompilation error: {e}", file=sys.stderr)
@@ -632,6 +633,11 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         "--debug",
         action="store_true",
         help="Include mlog instruction provenance comments (# mlog[<addr>])",
+    )
+    decompile_p.add_argument(
+        "--content-aware",
+        action="store_true",
+        help="Resolve recognized content tokens to mlog.content references",
     )
 
     return parser

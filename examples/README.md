@@ -73,6 +73,7 @@ These examples show how raw Mindustry Logic (`.mlog`) decompiles back into clean
 | [`functions.py`](decompiler/functions.py) | Procedure Detection | Recovers function declarations (`def ...`) from call-site jumps. |
 | [`roundtrip_verify.py`](decompiler/roundtrip_verify.py) | Verification Harness | Automated verification script confirming 100% round-trip bytecode equivalence. |
 | [`sourcemap_debug.py`](decompiler/sourcemap_debug.py) | Source Mapping | Shows exact line-by-line provenance linking Python lines to MLog addresses. |
+| [`content_aware_decompile.py`](decompiler/content_aware_decompile.py) | Content-Aware Decompilation | Compares default decompilation against `decompile(..., content_aware=True)` resolving `@` tokens to `mlog.content` paths. |
 
 ### How to Decompile Any Example
 

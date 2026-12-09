@@ -142,6 +142,12 @@ class ConstantExpr(Expr):
             # property and must be emitted through raw() so it stays a bare operand.
             is_quoted_literal = self.raw_str.startswith('"') and self.raw_str.endswith('"')
             if self.value.startswith("@") and not is_quoted_literal:
+                from .content_resolver import is_content_aware_render, resolve_content_token_expr
+
+                if is_content_aware_render():
+                    resolved = resolve_content_token_expr(self.value)
+                    if resolved is not None:
+                        return resolved
                 return f'raw("{self.value}")'
             if self.value.startswith("@"):
                 return repr(self.value)
@@ -171,6 +177,12 @@ class VariableExpr(Expr):
         return {self.name}
 
     def to_python(self) -> str:
+        from .content_resolver import is_content_aware_render, resolve_registry_var_to_content_expr
+
+        if is_content_aware_render():
+            resolved = resolve_registry_var_to_content_expr(self.name)
+            if resolved is not None:
+                return resolved
         return self.name
 
 
@@ -277,8 +289,29 @@ class CallExpr(Expr):
         return True
 
     def to_python(self) -> str:
-        args_str = ", ".join(a.to_python() for a in self.args)
-        return f"{self.func}({args_str})"
+        from .content_resolver import (
+            allowed_content_types_for_call_arg,
+            is_content_aware_render,
+            resolve_content_token_expr,
+        )
+
+        if not is_content_aware_render():
+            args_str = ", ".join(a.to_python() for a in self.args)
+            return f"{self.func}({args_str})"
+
+        rendered_args = []
+        total = len(self.args)
+        for idx, arg in enumerate(self.args):
+            if isinstance(arg, ConstantExpr) and isinstance(arg.value, str):
+                is_quoted = arg.raw_str.startswith('"') and arg.raw_str.endswith('"')
+                if arg.value.startswith("@") and not is_quoted:
+                    allowed = allowed_content_types_for_call_arg(self.func, idx, total)
+                    resolved = resolve_content_token_expr(arg.value, allowed_types=allowed)
+                    if resolved is not None:
+                        rendered_args.append(resolved)
+                        continue
+            rendered_args.append(arg.to_python())
+        return f"{self.func}({', '.join(rendered_args)})"
 
 
 @dataclass(frozen=True)

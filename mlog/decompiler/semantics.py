@@ -373,6 +373,12 @@ def format_semantic_argument(
 
     # Special handling for printchar and format content symbols (Items, Liquids, Units)
     if opcode in ("printchar", "format") and arg_idx == 0:
+        from .content_resolver import is_content_aware_render, resolve_content_token_expr
+
+        if is_content_aware_render():
+            resolved = resolve_content_token_expr(arg)
+            if resolved is not None:
+                return resolved
         if arg in REG_ITEMS.by_token:
             entry = REG_ITEMS.by_token[arg]
             return f"Items.{to_snake(entry.source_name)}"
@@ -385,6 +391,17 @@ def format_semantic_argument(
 
     # 2. Special constants (@unit, @counter, @health, @copper, @this, etc.)
     if is_special_constant(arg):
+        from .content_resolver import (
+            allowed_content_types_for_arg,
+            is_content_aware_render,
+            resolve_content_token_expr,
+        )
+
+        if is_content_aware_render():
+            allowed = allowed_content_types_for_arg(opcode, arg_idx, args)
+            resolved = resolve_content_token_expr(arg, allowed_types=allowed)
+            if resolved is not None:
+                return resolved
         return quote_string_literal(arg)
 
     # 3. Numeric literal (int or float)

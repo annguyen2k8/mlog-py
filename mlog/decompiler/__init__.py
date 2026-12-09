@@ -132,6 +132,7 @@ def decompile(
     *,
     debug: bool = False,
     return_source_map: bool = False,
+    content_aware: bool = False,
 ) -> Union[str, Tuple[str, SourceMap]]:
     """Decompile mlog text directly to Python DSL source code (full Phase 1-4.5 pipeline).
 
@@ -140,11 +141,12 @@ def decompile(
         filename: Source filename for error reporting.
         debug: When True, includes '# mlog[...]' address comments above statements.
         return_source_map: When True, returns a (python_code, source_map) tuple.
+        content_aware: When True, resolves recognized content tokens to ``mlog.content`` paths.
     """
     program = decompile_program(mlog_text, filename=filename)
     if return_source_map:
-        return program.generate_source_map(debug=debug)
-    return program.to_python(debug=debug)
+        return program.generate_source_map(debug=debug, content_aware=content_aware)
+    return program.to_python(debug=debug, content_aware=content_aware)
 
 
 def decompile_with_source_map(
@@ -152,10 +154,11 @@ def decompile_with_source_map(
     filename: str = "<stdin>",
     *,
     debug: bool = False,
+    content_aware: bool = False,
 ) -> Tuple[str, SourceMap]:
     """Decompile mlog text and return both Python DSL source code and bidirectional SourceMap."""
     program = decompile_program(mlog_text, filename=filename)
-    return program.generate_source_map(debug=debug)
+    return program.generate_source_map(debug=debug, content_aware=content_aware)
 
 
 __all__ = [
