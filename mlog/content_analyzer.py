@@ -14,9 +14,17 @@ from .content_dataflow import (
     AnalysisOptions,
     ContentInferenceRecord,
     ContentReferenceLocation,
+    ExplanationStep,
     InferenceStatus,
+    ProvenanceKind,
     analyze_mlog_with_dataflow,
     analyze_python_with_dataflow,
+)
+from .content_explain import (
+    AnalysisTrace,
+    InferenceExplanation,
+    build_analysis_trace,
+    explain_inference,
 )
 from .decompiler.content_resolver import (
     _get_token_index,
@@ -227,7 +235,15 @@ class ContentDependencyReport:
             "by_category": by_cat,
         }
 
-    def to_dict(self) -> Dict[str, Any]:
+    def trace(self) -> AnalysisTrace:
+        """Build an :class:`AnalysisTrace` from existing inference records without re-parsing."""
+        return build_analysis_trace(self)
+
+    def explain(self, record: ContentInferenceRecord) -> InferenceExplanation:
+        """Explain a single :class:`ContentInferenceRecord`."""
+        return explain_inference(record)
+
+    def to_dict(self, *, include_explanations: bool = False) -> Dict[str, Any]:
         """Return a JSON-serializable dictionary representation of the full report."""
         payload: Dict[str, Any] = {
             "summary": self.summary,
@@ -238,13 +254,15 @@ class ContentDependencyReport:
             payload["inference_records"] = [rec.to_dict() for rec in self.inference_records]
             payload["unresolved_references"] = [rec.to_dict() for rec in self.unresolved_references]
             payload["ambiguous_references"] = [rec.to_dict() for rec in self.ambiguous_references]
+        if include_explanations:
+            payload["explanations"] = self.trace().to_dict()["inference_explanations"]
         return payload
 
-    def to_json(self, indent: Optional[int] = 2) -> str:
+    def to_json(self, indent: Optional[int] = 2, *, include_explanations: bool = False) -> str:
         """Serialize the report to a JSON string."""
-        return json.dumps(self.to_dict(), indent=indent)
+        return json.dumps(self.to_dict(include_explanations=include_explanations), indent=indent)
 
-    def to_markdown(self) -> str:
+    def to_markdown(self, *, include_explanations: bool = False) -> str:
         """Format the report as a human-readable Markdown document."""
         lines: List[str] = [
             f"# Content Dependency Report ({self.mindustry_version})",
@@ -318,6 +336,9 @@ class ContentDependencyReport:
                     f"| `{rec.expression}` | {rec.location.line} | `{rec.reason}` |"
                 )
             lines.append("")
+
+        if include_explanations:
+            lines.append(self.trace().to_markdown())
 
         return "\n".join(lines)
 
@@ -694,7 +715,9 @@ def analyze_content(
     """
     if mode not in ("auto", "python", "mlog"):
         raise ValueError(f"Unsupported analysis mode {mode!r}; expected 'auto', 'python', or 'mlog'.")
-    effective_dataflow = options.dataflow if options is not None else dataflow
+    effective_dataflow = (
+        (options.dataflow or options.explain) if options is not None else dataflow
+    )
     resolved_mode = _detect_source_kind(source, filename) if mode == "auto" else mode
     if not effective_dataflow:
         if resolved_mode == "python":
@@ -990,9 +1013,13 @@ class ProjectContentReport:
             "by_category": by_cat,
         }
 
-    def to_dict(self) -> Dict[str, Any]:
+    def trace(self) -> AnalysisTrace:
+        """Build an :class:`AnalysisTrace` across all analyzed project files."""
+        return build_analysis_trace(self)
+
+    def to_dict(self, *, include_explanations: bool = False) -> Dict[str, Any]:
         """Return a JSON-serializable dictionary representation of the project report."""
-        return {
+        payload: Dict[str, Any] = {
             "summary": self.summary,
             "dependencies": [dep.to_dict() for dep in self.dependencies],
             "shared_dependencies": [dep.name for dep in self.shared_dependencies],
@@ -1004,12 +1031,15 @@ class ProjectContentReport:
             "skipped_files": [sf.to_dict() for sf in self.skipped_files],
             "graph": self.graph.to_dict(),
         }
+        if include_explanations:
+            payload["explanations"] = self.trace().to_dict()["inference_explanations"]
+        return payload
 
-    def to_json(self, indent: Optional[int] = 2) -> str:
+    def to_json(self, indent: Optional[int] = 2, *, include_explanations: bool = False) -> str:
         """Serialize the project report to a JSON string."""
-        return json.dumps(self.to_dict(), indent=indent)
+        return json.dumps(self.to_dict(include_explanations=include_explanations), indent=indent)
 
-    def to_markdown(self) -> str:
+    def to_markdown(self, *, include_explanations: bool = False) -> str:
         """Format the project report as a human-readable Markdown document."""
         lines: List[str] = [
             f"# Project Content Dependency Report ({self.mindustry_version})",
@@ -1069,6 +1099,9 @@ class ProjectContentReport:
             for sf in self.skipped_files:
                 lines.append(f"| `{sf.path}` | `{sf.reason}` | {sf.message} |")
             lines.append("")
+
+        if include_explanations:
+            lines.append(self.trace().to_markdown())
 
         return "\n".join(lines)
 
@@ -1178,7 +1211,9 @@ def analyze_project(
         A typed :class:`ProjectContentReport` with aggregated dependencies,
         per-file reports, dependency graph, unknown diagnostics, and skipped files.
     """
-    effective_dataflow = options.dataflow if options is not None else dataflow
+    effective_dataflow = (
+        (options.dataflow or options.explain) if options is not None else dataflow
+    )
     exclude_set = set(DEFAULT_EXCLUDE_DIRS) if exclude_dirs is None else set(exclude_dirs)
     root_label, candidate_files, skipped = _discover_project_files(
         target,
@@ -1302,10 +1337,12 @@ __all__ = [
     "ContentInferenceRecord",
     "ContentReferenceLocation",
     "DEFAULT_EXCLUDE_DIRS",
+    "ExplanationStep",
     "InferenceStatus",
     "ProjectContentDependency",
     "ProjectContentReport",
     "ProjectDependencyGraph",
+    "ProvenanceKind",
     "SkippedFile",
     "UnknownContentReference",
     "analyze_content",

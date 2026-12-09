@@ -8,7 +8,8 @@ from enum import Enum, IntEnum as IntEnum
 from typing import Any, Dict, List, Literal, NamedTuple, Optional, Tuple, Union, overload
 from . import beta as beta
 from . import content as content
-from mlog.content_analyzer import (AnalysisOptions as AnalysisOptions, ContentDependency as ContentDependency, ContentDependencyReport as ContentDependencyReport, ContentInferenceRecord as ContentInferenceRecord, ContentReferenceLocation as ContentReferenceLocation, InferenceStatus as InferenceStatus, ProjectContentDependency as ProjectContentDependency, ProjectContentReport as ProjectContentReport, ProjectDependencyGraph as ProjectDependencyGraph, SkippedFile as SkippedFile, UnknownContentReference as UnknownContentReference, analyze_content as analyze_content, analyze_project as analyze_project)
+from mlog.content_analyzer import (AnalysisOptions as AnalysisOptions, ContentDependency as ContentDependency, ContentDependencyReport as ContentDependencyReport, ContentInferenceRecord as ContentInferenceRecord, ContentReferenceLocation as ContentReferenceLocation, ExplanationStep as ExplanationStep, InferenceStatus as InferenceStatus, ProjectContentDependency as ProjectContentDependency, ProjectContentReport as ProjectContentReport, ProjectDependencyGraph as ProjectDependencyGraph, ProvenanceKind as ProvenanceKind, SkippedFile as SkippedFile, UnknownContentReference as UnknownContentReference, analyze_content as analyze_content, analyze_project as analyze_project)
+from mlog.content_explain import (AnalysisTrace as AnalysisTrace, DiagnosticExplanation as DiagnosticExplanation, InferenceExplanation as InferenceExplanation, build_analysis_trace as build_analysis_trace, explain_diagnostic as explain_diagnostic, explain_inference as explain_inference)
 from mlog.content_validator import (ContentDiagnostic as ContentDiagnostic, ContentValidationReport as ContentValidationReport, DiagnosticSeverity as DiagnosticSeverity, ProjectValidationReport as ProjectValidationReport, validate_content as validate_content, validate_project as validate_project)
 from mlog.content import BlockDef, ItemDef, LiquidDef, StatusEffectDef, TeamDef, UnitDef, WeatherDef
 from .decompiler.sourcemap import SourceMap as SourceMap
@@ -2007,6 +2008,7 @@ class Array:
 __all__ = [
     "Align",
     "AnalysisOptions",
+    "AnalysisTrace",
     "Array",
     "BuiltinVarToken",
     "ColorChannels",
@@ -2020,10 +2022,13 @@ __all__ = [
     "ContentValidationReport",
     "ControlProperty",
     "CutsceneAction",
+    "DiagnosticExplanation",
     "DiagnosticSeverity",
     "DrawType",
+    "ExplanationStep",
     "FetchType",
     "Fx",
+    "InferenceExplanation",
     "InferenceStatus",
     "IntEnum",
     "Items",
@@ -2040,6 +2045,7 @@ __all__ = [
     "ProjectContentReport",
     "ProjectDependencyGraph",
     "ProjectValidationReport",
+    "ProvenanceKind",
     "QueryShape",
     "QueryType",
     "RadarSort",
@@ -2072,6 +2078,7 @@ __all__ = [
     "analyze_content",
     "analyze_project",
     "beta",
+    "build_analysis_trace",
     "bullet",
     "clientdata",
     "compile_py",
@@ -2084,6 +2091,8 @@ __all__ = [
     "drawflush",
     "effect",
     "end",
+    "explain_diagnostic",
+    "explain_inference",
     "explosion",
     "fetch",
     "format",

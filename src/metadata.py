@@ -3218,8 +3218,10 @@ MLOG_EXPORTS: Set[str] = (
         "beta",
         "BuiltinVarToken",
         "AnalysisOptions",
+        "AnalysisTrace",
         "analyze_content",
         "analyze_project",
+        "build_analysis_trace",
         "compile_py",
         "CompileResult",
         "ColorChannels",
@@ -3232,7 +3234,12 @@ MLOG_EXPORTS: Set[str] = (
         "ContentValidationReport",
         "decompile",
         "decompile_with_source_map",
+        "DiagnosticExplanation",
         "DiagnosticSeverity",
+        "explain_diagnostic",
+        "explain_inference",
+        "ExplanationStep",
+        "InferenceExplanation",
         "InferenceStatus",
         "IntEnum",
         "LocateResult",
@@ -3243,6 +3250,7 @@ MLOG_EXPORTS: Set[str] = (
         "ProjectContentReport",
         "ProjectDependencyGraph",
         "ProjectValidationReport",
+        "ProvenanceKind",
         "raw",
         "SkippedFile",
         "UnknownContentReference",
@@ -3301,14 +3309,25 @@ def generate_pyi() -> str:
         "ContentDependencyReport as ContentDependencyReport, "
         "ContentInferenceRecord as ContentInferenceRecord, "
         "ContentReferenceLocation as ContentReferenceLocation, "
+        "ExplanationStep as ExplanationStep, "
         "InferenceStatus as InferenceStatus, "
         "ProjectContentDependency as ProjectContentDependency, "
         "ProjectContentReport as ProjectContentReport, "
         "ProjectDependencyGraph as ProjectDependencyGraph, "
+        "ProvenanceKind as ProvenanceKind, "
         "SkippedFile as SkippedFile, "
         "UnknownContentReference as UnknownContentReference, "
         "analyze_content as analyze_content, "
         "analyze_project as analyze_project)"
+    )
+    lines.append(
+        "from mlog.content_explain import ("
+        "AnalysisTrace as AnalysisTrace, "
+        "DiagnosticExplanation as DiagnosticExplanation, "
+        "InferenceExplanation as InferenceExplanation, "
+        "build_analysis_trace as build_analysis_trace, "
+        "explain_diagnostic as explain_diagnostic, "
+        "explain_inference as explain_inference)"
     )
     lines.append(
         "from mlog.content_validator import ("

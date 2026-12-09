@@ -325,6 +325,8 @@ For static content validation and relationship-aware diagnostics (category misma
 
 For flow-sensitive content inference (direct variable assignments, alias chains, reassignments respecting lexical order and scope, static literal collections, and deterministic integer/string lookups), pass `dataflow=True` or `options=AnalysisOptions(dataflow=True)` to `analyze_content()`, `analyze_project()`, `validate_content()`, or `validate_project()` (or `--dataflow` on `mlog analyze` / `mlog validate`). Default behavior (`dataflow=False`) remains unchanged. See [`examples/dataflow_content_analysis.py`](examples/dataflow_content_analysis.py).
 
+For provenance chains and human-readable explanations of why a reference was resolved, unresolved, or ambiguous (or why a diagnostic was emitted), use `explain_inference(...)`, `explain_diagnostic(...)`, `build_analysis_trace(...)` (or `.trace()` / `include_explanations=True` / `--explain` in CLI). See [`examples/explainable_analysis.py`](examples/explainable_analysis.py).
+
 ---
 
 ## Testing & Verification

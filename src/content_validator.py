@@ -33,6 +33,7 @@ from .content_analyzer import (
 )
 from .content_dataflow import (
     AbstractVal,
+    ContentInferenceRecord,
     UNKNOWN_VAL,
     _ContentVal,
     _ScalarVal,
@@ -43,6 +44,13 @@ from .content_dataflow import (
     resolve_at_token_value,
     resolve_lookup_by_id,
     scan_python_content_imports,
+)
+from .content_explain import (
+    AnalysisTrace,
+    DiagnosticExplanation,
+    _match_inferences_for_diagnostic,
+    build_analysis_trace,
+    explain_diagnostic,
 )
 from .decompiler.parser import parse_mlog
 from .decompiler.semantics import get_instruction_dest_vars
@@ -92,6 +100,7 @@ class ContentDiagnostic:
     location: Optional[ContentReferenceLocation] = None
     related_contents: Tuple[str, ...] = ()
     suggestion: Optional[str] = None
+    inference_records: Tuple[ContentInferenceRecord, ...] = ()
 
     @property
     def line(self) -> Optional[int]:
@@ -232,19 +241,33 @@ class ContentValidationReport:
             "by_code": by_code,
         }
 
+    def explain_diagnostic(self, diagnostic: ContentDiagnostic) -> DiagnosticExplanation:
+        """Return a structured provenance explanation for *diagnostic*."""
+        return explain_diagnostic(diagnostic, self)
+
+    def trace(self) -> AnalysisTrace:
+        """Build an :class:`AnalysisTrace` from this report without re-parsing."""
+        return build_analysis_trace(self)
+
     def to_dict(
         self,
         *,
         min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
         code: Optional[str] = None,
+        include_explanations: bool = False,
     ) -> Dict[str, Any]:
         """Return a JSON-serializable dictionary representation."""
         filtered = self.filter(min_severity=min_severity, code=code)
-        return {
+        payload: Dict[str, Any] = {
             "summary": self.summary,
             "diagnostics": [d.to_dict() for d in filtered],
             "dependency_summary": self.dependency_report.summary,
         }
+        if include_explanations:
+            payload["explanations"] = [
+                explain_diagnostic(d, self).to_dict() for d in filtered
+            ]
+        return payload
 
     def to_json(
         self,
@@ -252,15 +275,24 @@ class ContentValidationReport:
         *,
         min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
         code: Optional[str] = None,
+        include_explanations: bool = False,
     ) -> str:
         """Serialize the validation report to a JSON string."""
-        return json.dumps(self.to_dict(min_severity=min_severity, code=code), indent=indent)
+        return json.dumps(
+            self.to_dict(
+                min_severity=min_severity,
+                code=code,
+                include_explanations=include_explanations,
+            ),
+            indent=indent,
+        )
 
     def to_markdown(
         self,
         *,
         min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
         code: Optional[str] = None,
+        include_explanations: bool = False,
     ) -> str:
         """Format the validation report as a human-readable Markdown document."""
         filtered = self.filter(min_severity=min_severity, code=code)
@@ -275,9 +307,19 @@ class ContentValidationReport:
         if not filtered:
             lines.append("No diagnostics matched the active filter.")
             lines.append("")
+            if include_explanations and self.dependency_report.inference_records:
+                lines.append(self.trace().to_markdown())
             return "\n".join(lines)
 
         _append_markdown_diagnostic_sections(lines, filtered)
+        if include_explanations:
+            lines.append(
+                AnalysisTrace(
+                    diagnostic_explanations=tuple(
+                        explain_diagnostic(d, self) for d in filtered
+                    )
+                ).to_markdown()
+            )
         return "\n".join(lines)
 
 
@@ -364,19 +406,33 @@ class ProjectValidationReport:
             "by_code": by_code,
         }
 
+    def explain_diagnostic(self, diagnostic: ContentDiagnostic) -> DiagnosticExplanation:
+        """Return a structured provenance explanation for *diagnostic*."""
+        return explain_diagnostic(diagnostic, self)
+
+    def trace(self) -> AnalysisTrace:
+        """Build an :class:`AnalysisTrace` from this project report without re-parsing."""
+        return build_analysis_trace(self)
+
     def to_dict(
         self,
         *,
         min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
         code: Optional[str] = None,
+        include_explanations: bool = False,
     ) -> Dict[str, Any]:
         """Return a JSON-serializable dictionary representation."""
         filtered = self.filter(min_severity=min_severity, code=code)
-        return {
+        payload: Dict[str, Any] = {
             "summary": self.summary,
             "diagnostics": [d.to_dict() for d in filtered],
             "project_summary": self.project_report.summary,
         }
+        if include_explanations:
+            payload["explanations"] = [
+                explain_diagnostic(d, self).to_dict() for d in filtered
+            ]
+        return payload
 
     def to_json(
         self,
@@ -384,15 +440,24 @@ class ProjectValidationReport:
         *,
         min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
         code: Optional[str] = None,
+        include_explanations: bool = False,
     ) -> str:
         """Serialize the project validation report to a JSON string."""
-        return json.dumps(self.to_dict(min_severity=min_severity, code=code), indent=indent)
+        return json.dumps(
+            self.to_dict(
+                min_severity=min_severity,
+                code=code,
+                include_explanations=include_explanations,
+            ),
+            indent=indent,
+        )
 
     def to_markdown(
         self,
         *,
         min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
         code: Optional[str] = None,
+        include_explanations: bool = False,
     ) -> str:
         """Format the project validation report as a human-readable Markdown document."""
         filtered = self.filter(min_severity=min_severity, code=code)
@@ -409,9 +474,21 @@ class ProjectValidationReport:
         if not filtered:
             lines.append("No diagnostics matched the active filter.")
             lines.append("")
+            if include_explanations:
+                trace = self.trace()
+                if trace.inference_explanations:
+                    lines.append(trace.to_markdown())
             return "\n".join(lines)
 
         _append_markdown_diagnostic_sections(lines, filtered)
+        if include_explanations:
+            lines.append(
+                AnalysisTrace(
+                    diagnostic_explanations=tuple(
+                        explain_diagnostic(d, self) for d in filtered
+                    )
+                ).to_markdown()
+            )
         return "\n".join(lines)
 
 
@@ -1142,6 +1219,7 @@ def _relationship_diagnostics_for_report(
                     location=rec.location,
                     related_contents=cand_labels,
                     suggestion="Ensure every branch assigns a content type compatible with this operation.",
+                    inference_records=(rec,),
                 )
             )
         else:
@@ -1157,10 +1235,41 @@ def _relationship_diagnostics_for_report(
                     file=filename,
                     location=rec.location,
                     related_contents=cand_labels,
+                    inference_records=(rec,),
                 )
             )
 
     return diags
+
+
+def _attach_inference_records(
+    diags: Sequence[ContentDiagnostic],
+    records: Sequence[ContentInferenceRecord],
+) -> List[ContentDiagnostic]:
+    if not records:
+        return list(diags)
+    attached: List[ContentDiagnostic] = []
+    for d in diags:
+        if d.inference_records:
+            attached.append(d)
+            continue
+        matched = _match_inferences_for_diagnostic(d, records)
+        if matched:
+            attached.append(
+                ContentDiagnostic(
+                    code=d.code,
+                    severity=d.severity,
+                    message=d.message,
+                    file=d.file,
+                    location=d.location,
+                    related_contents=d.related_contents,
+                    suggestion=d.suggestion,
+                    inference_records=matched,
+                )
+            )
+        else:
+            attached.append(d)
+    return attached
 
 
 def validate_content(
@@ -1179,7 +1288,9 @@ def validate_content(
     if mode not in ("auto", "python", "mlog"):
         raise ValueError(f"Unsupported validation mode {mode!r}; expected 'auto', 'python', or 'mlog'.")
 
-    effective_dataflow = options.dataflow if options is not None else dataflow
+    effective_dataflow = (
+        (options.dataflow or options.explain) if options is not None else dataflow
+    )
     resolved_mode = _detect_source_kind(source, filename) if mode == "auto" else mode
     dep_report = analyze_content(
         source,
@@ -1199,13 +1310,14 @@ def validate_content(
         usage = _collect_mlog_usage_context(source, filename, dataflow=effective_dataflow)
 
     diags.extend(_relationship_diagnostics_for_report(dep_report, usage, filename))
+    linked_diags = _attach_inference_records(diags, dep_report.inference_records)
 
     return ContentValidationReport(
         source_kind=dep_report.source_kind,
         mindustry_version=dep_report.mindustry_version,
         filename=filename,
         dependency_report=dep_report,
-        diagnostics=_sort_diagnostics(diags),
+        diagnostics=_sort_diagnostics(linked_diags),
     )
 
 
@@ -1223,7 +1335,9 @@ def validate_project(
     Reuses :func:`analyze_project` and aggregates per-file and cross-file
     content diagnostics.
     """
-    effective_dataflow = options.dataflow if options is not None else dataflow
+    effective_dataflow = (
+        (options.dataflow or options.explain) if options is not None else dataflow
+    )
     project_report = analyze_project(
         target,
         recursive=recursive,

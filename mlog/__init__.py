@@ -136,14 +136,24 @@ from .content_analyzer import (
     ContentDependencyReport,
     ContentInferenceRecord,
     ContentReferenceLocation,
+    ExplanationStep,
     InferenceStatus,
     ProjectContentDependency,
     ProjectContentReport,
     ProjectDependencyGraph,
+    ProvenanceKind,
     SkippedFile,
     UnknownContentReference,
     analyze_content,
     analyze_project,
+)
+from .content_explain import (
+    AnalysisTrace,
+    DiagnosticExplanation,
+    InferenceExplanation,
+    build_analysis_trace,
+    explain_diagnostic,
+    explain_inference,
 )
 from .content_validator import (
     ContentDiagnostic,
@@ -555,11 +565,13 @@ def _cli_decompile(args: argparse.Namespace) -> int:
 
 def _cli_analyze(args: argparse.Namespace) -> int:
     """Handle analyze subcommand: project/file content dependency analysis."""
+    use_explain = bool(args.explain)
+    use_dataflow = bool(args.dataflow or use_explain)
     try:
         report = analyze_project(
             args.target,
             recursive=not args.no_recursive,
-            dataflow=args.dataflow,
+            dataflow=use_dataflow,
         )
     except FileNotFoundError as exc:
         _cli_print(f"Analysis error: {exc}", file=sys.stderr)
@@ -569,7 +581,9 @@ def _cli_analyze(args: argparse.Namespace) -> int:
         return 1
 
     output_text = (
-        report.to_json() if args.format == "json" else report.to_markdown()
+        report.to_json(include_explanations=use_explain)
+        if args.format == "json"
+        else report.to_markdown(include_explanations=use_explain)
     )
     if args.output_file:
         try:
@@ -596,11 +610,13 @@ def _cli_analyze(args: argparse.Namespace) -> int:
 
 def _cli_validate(args: argparse.Namespace) -> int:
     """Handle validate subcommand: static Mindustry content intelligence & validation."""
+    use_explain = bool(args.explain)
+    use_dataflow = bool(args.dataflow or use_explain)
     try:
         report = validate_project(
             args.target,
             recursive=not args.no_recursive,
-            dataflow=args.dataflow,
+            dataflow=use_dataflow,
         )
     except (FileNotFoundError, OSError) as exc:
         _cli_print(f"Validation error: {exc}", file=sys.stderr)
@@ -609,9 +625,17 @@ def _cli_validate(args: argparse.Namespace) -> int:
     min_sev = args.severity
     code_filter = args.code
     output_text = (
-        report.to_json(min_severity=min_sev, code=code_filter)
+        report.to_json(
+            min_severity=min_sev,
+            code=code_filter,
+            include_explanations=use_explain,
+        )
         if args.format == "json"
-        else report.to_markdown(min_severity=min_sev, code=code_filter)
+        else report.to_markdown(
+            min_severity=min_sev,
+            code=code_filter,
+            include_explanations=use_explain,
+        )
     )
     if args.output_file:
         try:
@@ -786,6 +810,11 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Enable flow-sensitive dataflow inference for variables, aliases, and literal lookups",
     )
+    analyze_p.add_argument(
+        "--explain",
+        action="store_true",
+        help="Include provenance explanation chains for resolved, ambiguous, and unresolved inferences",
+    )
 
     validate_p = subparsers.add_parser(
         "validate",
@@ -833,6 +862,11 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         "--dataflow",
         action="store_true",
         help="Enable flow-sensitive dataflow inference for variables, aliases, and literal lookups",
+    )
+    validate_p.add_argument(
+        "--explain",
+        action="store_true",
+        help="Include provenance explanations linking diagnostics to inference chains",
     )
 
     return parser
