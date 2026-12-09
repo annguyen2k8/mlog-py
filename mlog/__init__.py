@@ -134,8 +134,13 @@ from .content_analyzer import (
     ContentDependency,
     ContentDependencyReport,
     ContentReferenceLocation,
+    ProjectContentDependency,
+    ProjectContentReport,
+    ProjectDependencyGraph,
+    SkippedFile,
     UnknownContentReference,
     analyze_content,
+    analyze_project,
 )
 from .decompiler import decompile, decompile_with_source_map
 
@@ -537,6 +542,46 @@ def _cli_decompile(args: argparse.Namespace) -> int:
 
 
 
+def _cli_analyze(args: argparse.Namespace) -> int:
+    """Handle analyze subcommand: project/file content dependency analysis."""
+    try:
+        report = analyze_project(
+            args.target,
+            recursive=not args.no_recursive,
+        )
+    except FileNotFoundError as exc:
+        _cli_print(f"Analysis error: {exc}", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        _cli_print(f"Analysis error: {exc}", file=sys.stderr)
+        return 1
+
+    output_text = (
+        report.to_json() if args.format == "json" else report.to_markdown()
+    )
+    if args.output_file:
+        try:
+            parent_dir = os.path.dirname(args.output_file)
+            if parent_dir and not os.path.exists(parent_dir):
+                os.makedirs(parent_dir, exist_ok=True)
+            with open(args.output_file, "w", encoding="utf-8") as f:
+                f.write(output_text)
+                if not output_text.endswith("\n"):
+                    f.write("\n")
+        except OSError as exc:
+            _cli_print(f"Error writing output file '{args.output_file}': {exc}", file=sys.stderr)
+            return 1
+    else:
+        sys.stdout.write(output_text)
+        if not output_text.endswith("\n"):
+            sys.stdout.write("\n")
+        sys.stdout.flush()
+
+    if args.fail_on_unknown and report.total_unknown > 0:
+        return 2
+    return 0
+
+
 def _build_cli_parser() -> argparse.ArgumentParser:
     """Build the argument parser supporting 'compile' and 'decompile' subcommands."""
     prog = "mlog"
@@ -647,6 +692,37 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         help="Resolve recognized content tokens to mlog.content references",
     )
 
+    analyze_p = subparsers.add_parser(
+        "analyze",
+        help="Analyze Mindustry content dependencies across a project or file",
+        description="Analyze Python DSL and compiled .mlog files for Mindustry content dependencies.",
+    )
+    analyze_p.add_argument(
+        "target",
+        nargs="?",
+        default=".",
+        help="Project directory or file path to analyze (default: '.')",
+    )
+    analyze_p.add_argument(
+        "--no-recursive",
+        action="store_true",
+        help="Do not scan subdirectories recursively",
+    )
+    analyze_p.add_argument(
+        "--format",
+        choices=("markdown", "json"),
+        default="markdown",
+        help="Output format: markdown (default) or json",
+    )
+    analyze_p.add_argument(
+        "-o", "--output", dest="output_file", help="Write report to output file path"
+    )
+    analyze_p.add_argument(
+        "--fail-on-unknown",
+        action="store_true",
+        help="Exit with code 2 if unknown or incompatible content references are found",
+    )
+
     return parser
 
 
@@ -666,7 +742,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     # Backward compatibility:
     # If first argument is not a known subcommand ('compile', 'decompile', '-h', '--help', empty),
     # default to the 'compile' command (e.g. `mlog-py script.py -o script.mlog` or `mlog -`).
-    if raw_args and raw_args[0] not in ("compile", "decompile", "-h", "--help", "-V", "--version"):
+    if raw_args and raw_args[0] not in ("compile", "decompile", "analyze", "-h", "--help", "-V", "--version"):
         raw_args = ["compile"] + raw_args
 
     args = parser.parse_args(raw_args)
@@ -675,6 +751,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return _cli_compile(args)
     elif args.command == "decompile":
         return _cli_decompile(args)
+    elif args.command == "analyze":
+        return _cli_analyze(args)
     else:
         parser.print_help(sys.stderr)
         return 1

@@ -3218,6 +3218,7 @@ MLOG_EXPORTS: Set[str] = (
         "beta",
         "BuiltinVarToken",
         "analyze_content",
+        "analyze_project",
         "compile_py",
         "CompileResult",
         "ColorChannels",
@@ -3232,7 +3233,11 @@ MLOG_EXPORTS: Set[str] = (
         "OreLocateResult",
         "main",
         "null",
+        "ProjectContentDependency",
+        "ProjectContentReport",
+        "ProjectDependencyGraph",
         "raw",
+        "SkippedFile",
         "UnknownContentReference",
         "Vars",
         "__version__",
@@ -3285,8 +3290,13 @@ def generate_pyi() -> str:
         "ContentDependency as ContentDependency, "
         "ContentDependencyReport as ContentDependencyReport, "
         "ContentReferenceLocation as ContentReferenceLocation, "
+        "ProjectContentDependency as ProjectContentDependency, "
+        "ProjectContentReport as ProjectContentReport, "
+        "ProjectDependencyGraph as ProjectDependencyGraph, "
+        "SkippedFile as SkippedFile, "
         "UnknownContentReference as UnknownContentReference, "
-        "analyze_content as analyze_content)"
+        "analyze_content as analyze_content, "
+        "analyze_project as analyze_project)"
     )
     lines.append("from mlog.content import BlockDef, ItemDef, LiquidDef, StatusEffectDef, TeamDef, UnitDef, WeatherDef")
     lines.append("from .decompiler.sourcemap import SourceMap as SourceMap")

@@ -36,6 +36,7 @@ These examples show how to write Python code that compiles directly into Mindust
 | [`content_discovery.py`](content_discovery.py) | Mindustry Content API | Discovering and inspecting Items, Blocks, Units, Liquids, Status Effects, Sectors, and relationships via `mlog.content`. |
 | [`content_aware_dsl.py`](compiler/content_aware_dsl.py) | Content-Aware DSL | Using typed `mlog.content` definitions (`items`, `blocks`, `units`, `.logic_id`, `.localized_name`) directly in `sensor`, `ubind`, `ucontrol`, `ulocate`, `control`, and `lookup`. |
 | [`content_dependency_analysis.py`](content_dependency_analysis.py) | Content Dependency Analyzer | Discovering, classifying, and reporting Mindustry content dependencies and unknown/modded tokens in Python DSL and `.mlog` programs. |
+| [`project_content_analysis.py`](project_content_analysis.py) | Project-Wide Content Analysis | Scanning directories/collections of `.py` and `.mlog` files with `analyze_project(...)`, shared dependencies, and dependency graph queries. |
 
 ### How to Compile Any Example
 

@@ -319,6 +319,8 @@ For reverse translation, pass `content_aware=True` to `decompile(...)` / `decomp
 
 To inspect which Mindustry content a Python DSL script or `.mlog` file depends on, use `analyze_content(...)` -> `ContentDependencyReport` (supporting `.items`, `.blocks`, `.units`, `.liquids`, `.status_effects`, `.teams`, `.weathers`, `.unknown_references`, `.to_json()`, and `.to_markdown()`). See [`examples/content_dependency_analysis.py`](examples/content_dependency_analysis.py).
 
+For multi-file projects, use `analyze_project(...)` -> `ProjectContentReport` (or `mlog analyze <path> [--format json|markdown] [--no-recursive] [--fail-on-unknown]`) for aggregated dependencies, shared content, per-file reports, and dependency graph queries (`report.files_using(...)`, `report.graph`). See [`examples/project_content_analysis.py`](examples/project_content_analysis.py).
+
 ---
 
 ## Testing & Verification

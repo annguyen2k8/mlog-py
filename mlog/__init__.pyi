@@ -8,7 +8,7 @@ from enum import Enum, IntEnum as IntEnum
 from typing import Any, Dict, List, Literal, NamedTuple, Optional, Tuple, Union, overload
 from . import beta as beta
 from . import content as content
-from mlog.content_analyzer import (ContentDependency as ContentDependency, ContentDependencyReport as ContentDependencyReport, ContentReferenceLocation as ContentReferenceLocation, UnknownContentReference as UnknownContentReference, analyze_content as analyze_content)
+from mlog.content_analyzer import (ContentDependency as ContentDependency, ContentDependencyReport as ContentDependencyReport, ContentReferenceLocation as ContentReferenceLocation, ProjectContentDependency as ProjectContentDependency, ProjectContentReport as ProjectContentReport, ProjectDependencyGraph as ProjectDependencyGraph, SkippedFile as SkippedFile, UnknownContentReference as UnknownContentReference, analyze_content as analyze_content, analyze_project as analyze_project)
 from mlog.content import BlockDef, ItemDef, LiquidDef, StatusEffectDef, TeamDef, UnitDef, WeatherDef
 from .decompiler.sourcemap import SourceMap as SourceMap
 from .ir import IRNode as IRNode
@@ -2029,11 +2029,15 @@ __all__ = [
     "MarkerType",
     "MessageType",
     "OreLocateResult",
+    "ProjectContentDependency",
+    "ProjectContentReport",
+    "ProjectDependencyGraph",
     "QueryShape",
     "QueryType",
     "RadarSort",
     "RadarTarget",
     "SensorProperty",
+    "SkippedFile",
     "StatusEffects",
     "Teams",
     "TileLayer",
@@ -2058,6 +2062,7 @@ __all__ = [
     "_UnitLocateCallable",
     "__version__",
     "analyze_content",
+    "analyze_project",
     "beta",
     "bullet",
     "clientdata",

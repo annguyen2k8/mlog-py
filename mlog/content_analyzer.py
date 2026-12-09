@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Set, Tuple, Union
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple, Union
 
 from .content import ContentDef, ContentType, MINDUSTRY_VERSION
 from .decompiler.content_resolver import (
@@ -631,10 +633,578 @@ def analyze_content(
     return _analyze_mlog(source, filename=filename)
 
 
+DEFAULT_EXCLUDE_DIRS: Tuple[str, ...] = (
+    ".git",
+    ".hg",
+    ".svn",
+    "__pycache__",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".venv",
+    "venv",
+    "env",
+    "node_modules",
+    "build",
+    "dist",
+    ".eggs",
+)
+
+
+@dataclass(frozen=True)
+class SkippedFile:
+    """Diagnostic entry for a file skipped during project-wide analysis."""
+
+    path: str
+    reason: str
+    message: str
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Return a JSON-serializable dictionary representation."""
+        return {
+            "path": self.path,
+            "reason": self.reason,
+            "message": self.message,
+        }
+
+
+@dataclass(frozen=True)
+class ProjectContentDependency:
+    """Project-wide aggregated dependency entry for a resolved ContentDef."""
+
+    content: ContentDef
+    category: ContentType
+    name: str
+    logic_id: Optional[int]
+    token: Optional[str]
+    files: Tuple[str, ...]
+    file_count: int
+    total_count: int
+    locations: Tuple[ContentReferenceLocation, ...]
+
+    @property
+    def is_shared(self) -> bool:
+        """True if this content is referenced by more than one file."""
+        return self.file_count > 1
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Return a JSON-serializable dictionary representation."""
+        return {
+            "category": self.category.value,
+            "name": self.name,
+            "localized_name": self.content.localized_name,
+            "logic_id": self.logic_id,
+            "token": self.token,
+            "file_count": self.file_count,
+            "total_count": self.total_count,
+            "is_shared": self.is_shared,
+            "files": list(self.files),
+            "locations": [loc.to_dict() for loc in self.locations],
+        }
+
+
+@dataclass(frozen=True)
+class ProjectDependencyGraph:
+    """Typed graph of file-to-content, file-to-unknown, and category-to-content edges."""
+
+    file_to_content: Dict[str, Tuple[ContentDef, ...]]
+    file_to_unknown: Dict[str, Tuple[UnknownContentReference, ...]]
+    category_to_content: Dict[ContentType, Tuple[ContentDef, ...]]
+    content_to_files: Dict[Tuple[ContentType, str], Tuple[str, ...]]
+
+    def files_for(
+        self,
+        item: Union[ContentDef, str],
+        category: Optional[Union[ContentType, str]] = None,
+    ) -> Tuple[str, ...]:
+        """Return sorted file paths that reference *item* (ContentDef, name, or '@token')."""
+        if isinstance(item, ContentDef):
+            return self.content_to_files.get((item.content_type, item.name), ())
+
+        cat_filter: Optional[ContentType] = None
+        if category is not None:
+            cat_filter = category if isinstance(category, ContentType) else ContentType(category)
+
+        matched: List[str] = []
+        seen: Set[str] = set()
+        for (ct, name), files in self.content_to_files.items():
+            if cat_filter is not None and ct != cat_filter:
+                continue
+            if name == item or f"@{name}" == item:
+                for f in files:
+                    if f not in seen:
+                        seen.add(f)
+                        matched.append(f)
+        if not matched and item.startswith("@"):
+            for cdef in _get_token_index().get(item, ()):
+                if cat_filter is not None and cdef.content_type != cat_filter:
+                    continue
+                for f in self.content_to_files.get((cdef.content_type, cdef.name), ()):
+                    if f not in seen:
+                        seen.add(f)
+                        matched.append(f)
+        return tuple(sorted(matched))
+
+    def contents_for_file(self, path: Union[str, Path]) -> Tuple[ContentDef, ...]:
+        """Return content definitions referenced by *path*."""
+        return self.file_to_content.get(str(path), ())
+
+    def unknowns_for_file(self, path: Union[str, Path]) -> Tuple[UnknownContentReference, ...]:
+        """Return unknown/incompatible references in *path*."""
+        return self.file_to_unknown.get(str(path), ())
+
+    def contents_in_category(self, category: Union[ContentType, str]) -> Tuple[ContentDef, ...]:
+        """Return all content definitions referenced in *category*."""
+        cat = category if isinstance(category, ContentType) else ContentType(category)
+        return self.category_to_content.get(cat, ())
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Return a JSON-serializable dictionary representation."""
+        return {
+            "file_to_content": {
+                path: [
+                    {"category": c.content_type.value, "name": c.name, "token": c.mlog_token}
+                    for c in defs
+                ]
+                for path, defs in sorted(self.file_to_content.items())
+            },
+            "file_to_unknown": {
+                path: [u.to_dict() for u in unks]
+                for path, unks in sorted(self.file_to_unknown.items())
+            },
+            "category_to_content": {
+                ct.value: [c.name for c in defs]
+                for ct, defs in sorted(self.category_to_content.items(), key=lambda kv: kv[0].value)
+            },
+            "content_to_files": {
+                f"{ct.value}:{name}": list(files)
+                for (ct, name), files in sorted(
+                    self.content_to_files.items(),
+                    key=lambda kv: (kv[0][0].value, kv[0][1]),
+                )
+            },
+        }
+
+
+@dataclass(frozen=True)
+class ProjectContentReport:
+    """Aggregated project-wide Mindustry content dependency report."""
+
+    root: str
+    mindustry_version: str
+    files: Tuple[str, ...]
+    file_reports: Dict[str, ContentDependencyReport]
+    dependencies: Tuple[ProjectContentDependency, ...]
+    unknown_by_file: Dict[str, Tuple[UnknownContentReference, ...]]
+    skipped_files: Tuple[SkippedFile, ...]
+    graph: ProjectDependencyGraph
+
+    def by_category(self, category: Union[ContentType, str]) -> Tuple[ProjectContentDependency, ...]:
+        """Return project dependencies belonging to *category*."""
+        cat = category if isinstance(category, ContentType) else ContentType(category)
+        return tuple(dep for dep in self.dependencies if dep.category == cat)
+
+    @property
+    def items(self) -> Tuple[ProjectContentDependency, ...]:
+        """Aggregated item dependencies."""
+        return self.by_category(ContentType.ITEM)
+
+    @property
+    def blocks(self) -> Tuple[ProjectContentDependency, ...]:
+        """Aggregated block dependencies."""
+        return self.by_category(ContentType.BLOCK)
+
+    @property
+    def units(self) -> Tuple[ProjectContentDependency, ...]:
+        """Aggregated unit dependencies."""
+        return self.by_category(ContentType.UNIT)
+
+    @property
+    def liquids(self) -> Tuple[ProjectContentDependency, ...]:
+        """Aggregated liquid dependencies."""
+        return self.by_category(ContentType.LIQUID)
+
+    @property
+    def status_effects(self) -> Tuple[ProjectContentDependency, ...]:
+        """Aggregated status effect dependencies."""
+        return self.by_category(ContentType.STATUS_EFFECT)
+
+    @property
+    def teams(self) -> Tuple[ProjectContentDependency, ...]:
+        """Aggregated team dependencies."""
+        return self.by_category(ContentType.TEAM)
+
+    @property
+    def weathers(self) -> Tuple[ProjectContentDependency, ...]:
+        """Aggregated weather dependencies."""
+        return self.by_category(ContentType.WEATHER)
+
+    @property
+    def shared_dependencies(self) -> Tuple[ProjectContentDependency, ...]:
+        """Dependencies referenced by more than one file."""
+        return tuple(dep for dep in self.dependencies if dep.is_shared)
+
+    def files_using(
+        self,
+        item: Union[ContentDef, str],
+        category: Optional[Union[ContentType, str]] = None,
+    ) -> Tuple[str, ...]:
+        """Return sorted file paths that reference *item*."""
+        return self.graph.files_for(item, category=category)
+
+    @property
+    def total_files(self) -> int:
+        """Number of successfully analyzed files."""
+        return len(self.files)
+
+    @property
+    def total_dependencies(self) -> int:
+        """Number of unique resolved content definitions across the project."""
+        return len(self.dependencies)
+
+    @property
+    def total_references(self) -> int:
+        """Total number of resolved content reference occurrences."""
+        return sum(dep.total_count for dep in self.dependencies)
+
+    @property
+    def total_shared_dependencies(self) -> int:
+        """Number of content definitions shared across multiple files."""
+        return len(self.shared_dependencies)
+
+    @property
+    def total_unknown(self) -> int:
+        """Total number of unknown/incompatible reference entries across files."""
+        return sum(len(unks) for unks in self.unknown_by_file.values())
+
+    @property
+    def total_skipped(self) -> int:
+        """Number of unreadable or unsupported files skipped during analysis."""
+        return len(self.skipped_files)
+
+    @property
+    def summary(self) -> Dict[str, Any]:
+        """Summary counts across files, categories, shared content, and diagnostics."""
+        by_cat: Dict[str, int] = {}
+        for dep in self.dependencies:
+            key = dep.category.value
+            by_cat[key] = by_cat.get(key, 0) + 1
+        return {
+            "root": self.root,
+            "mindustry_version": self.mindustry_version,
+            "total_files": self.total_files,
+            "total_dependencies": self.total_dependencies,
+            "total_references": self.total_references,
+            "total_shared_dependencies": self.total_shared_dependencies,
+            "total_unknown": self.total_unknown,
+            "total_skipped": self.total_skipped,
+            "by_category": by_cat,
+        }
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Return a JSON-serializable dictionary representation of the project report."""
+        return {
+            "summary": self.summary,
+            "dependencies": [dep.to_dict() for dep in self.dependencies],
+            "shared_dependencies": [dep.name for dep in self.shared_dependencies],
+            "file_reports": {path: rep.to_dict() for path, rep in sorted(self.file_reports.items())},
+            "unknown_by_file": {
+                path: [u.to_dict() for u in unks]
+                for path, unks in sorted(self.unknown_by_file.items())
+            },
+            "skipped_files": [sf.to_dict() for sf in self.skipped_files],
+            "graph": self.graph.to_dict(),
+        }
+
+    def to_json(self, indent: Optional[int] = 2) -> str:
+        """Serialize the project report to a JSON string."""
+        return json.dumps(self.to_dict(), indent=indent)
+
+    def to_markdown(self) -> str:
+        """Format the project report as a human-readable Markdown document."""
+        lines: List[str] = [
+            f"# Project Content Dependency Report ({self.mindustry_version})",
+            "",
+            f"- **Root**: `{self.root}`",
+            f"- **Files analyzed**: {self.total_files}",
+            f"- **Unique dependencies**: {self.total_dependencies}",
+            f"- **Shared dependencies (>1 file)**: {self.total_shared_dependencies}",
+            f"- **Total references**: {self.total_references}",
+            f"- **Unknown/incompatible entries**: {self.total_unknown}",
+            f"- **Skipped files**: {self.total_skipped}",
+            "",
+        ]
+        if self.dependencies:
+            lines.extend(
+                [
+                    "## Dependencies",
+                    "",
+                    "| Category | Name | Token | Logic ID | Files | Total Refs | Shared |",
+                    "| --- | --- | --- | --- | --- | --- | --- |",
+                ]
+            )
+            for dep in self.dependencies:
+                tok = f"`{dep.token}`" if dep.token else "-"
+                lid = str(dep.logic_id) if dep.logic_id is not None else "-"
+                shared = "yes" if dep.is_shared else "no"
+                lines.append(
+                    f"| `{dep.category.value}` | `{dep.name}` | {tok} | {lid} | {dep.file_count} | {dep.total_count} | {shared} |"
+                )
+            lines.append("")
+
+        if self.unknown_by_file:
+            lines.extend(
+                [
+                    "## Unknown / Incompatible References by File",
+                    "",
+                    "| File | Token | Reason | Count | Details |",
+                    "| --- | --- | --- | --- | --- |",
+                ]
+            )
+            for path, unks in sorted(self.unknown_by_file.items()):
+                for unk in unks:
+                    lines.append(
+                        f"| `{path}` | `{unk.token}` | `{unk.reason}` | {unk.count} | {unk.message} |"
+                    )
+            lines.append("")
+
+        if self.skipped_files:
+            lines.extend(
+                [
+                    "## Skipped Files",
+                    "",
+                    "| File | Reason | Message |",
+                    "| --- | --- | --- |",
+                ]
+            )
+            for sf in self.skipped_files:
+                lines.append(f"| `{sf.path}` | `{sf.reason}` | {sf.message} |")
+            lines.append("")
+
+        return "\n".join(lines)
+
+
+def _is_excluded_dir(name: str, exclude_set: Set[str]) -> bool:
+    return name in exclude_set or name.endswith(".egg-info")
+
+
+def _discover_project_files(
+    target: Union[str, Path, Iterable[Union[str, Path]]],
+    *,
+    recursive: bool,
+    exclude_dirs: Set[str],
+    extensions: Tuple[str, ...],
+) -> Tuple[str, List[Path], List[SkippedFile]]:
+    """Resolve target directory or file collection into sorted candidate Paths."""
+    skipped: List[SkippedFile] = []
+    norm_exts = tuple(ext.lower() for ext in extensions)
+
+    if isinstance(target, (str, Path)):
+        root_path = Path(target)
+        if not root_path.exists():
+            raise FileNotFoundError(f"Analysis target does not exist: '{root_path}'")
+        if root_path.is_file():
+            if root_path.suffix.lower() not in norm_exts:
+                skipped.append(
+                    SkippedFile(
+                        path=str(root_path),
+                        reason="unsupported_extension",
+                        message=f"Unsupported file extension '{root_path.suffix}' (expected {', '.join(norm_exts)}).",
+                    )
+                )
+                return str(root_path), [], skipped
+            return str(root_path), [root_path], skipped
+
+        discovered: List[Path] = []
+        if recursive:
+            for dirpath, dirnames, filenames in os.walk(root_path):
+                dirnames[:] = sorted(
+                    d for d in dirnames if not _is_excluded_dir(d, exclude_dirs)
+                )
+                for fname in sorted(filenames):
+                    fpath = Path(dirpath) / fname
+                    if fpath.suffix.lower() in norm_exts:
+                        discovered.append(fpath)
+        else:
+            for entry in sorted(root_path.iterdir(), key=lambda p: p.name):
+                if entry.is_file() and entry.suffix.lower() in norm_exts:
+                    discovered.append(entry)
+        return str(root_path), discovered, skipped
+
+    # Explicit collection of file paths
+    discovered = []
+    for raw in target:
+        fpath = Path(raw)
+        if not fpath.exists():
+            skipped.append(
+                SkippedFile(
+                    path=str(fpath),
+                    reason="not_found",
+                    message=f"File does not exist: '{fpath}'.",
+                )
+            )
+            continue
+        if not fpath.is_file():
+            skipped.append(
+                SkippedFile(
+                    path=str(fpath),
+                    reason="not_a_file",
+                    message=f"Expected a file path, got directory: '{fpath}'.",
+                )
+            )
+            continue
+        if fpath.suffix.lower() not in norm_exts:
+            skipped.append(
+                SkippedFile(
+                    path=str(fpath),
+                    reason="unsupported_extension",
+                    message=f"Unsupported file extension '{fpath.suffix}' (expected {', '.join(norm_exts)}).",
+                )
+            )
+            continue
+        discovered.append(fpath)
+    return "<collection>", sorted(set(discovered), key=lambda p: str(p)), skipped
+
+
+def analyze_project(
+    target: Union[str, Path, Iterable[Union[str, Path]]],
+    *,
+    recursive: bool = True,
+    exclude_dirs: Optional[Iterable[str]] = None,
+    extensions: Tuple[str, ...] = (".py", ".mlog"),
+) -> ProjectContentReport:
+    """Analyze a project directory or collection of Python DSL / ``.mlog`` files.
+
+    Args:
+        target: Directory path, single file path, or iterable of file paths.
+        recursive: When True (default), scan subdirectories recursively.
+        exclude_dirs: Optional directory names to skip (defaults to ``DEFAULT_EXCLUDE_DIRS``).
+        extensions: File extensions to analyze (default ``(".py", ".mlog")``).
+
+    Returns:
+        A typed :class:`ProjectContentReport` with aggregated dependencies,
+        per-file reports, dependency graph, unknown diagnostics, and skipped files.
+    """
+    exclude_set = set(DEFAULT_EXCLUDE_DIRS) if exclude_dirs is None else set(exclude_dirs)
+    root_label, candidate_files, skipped = _discover_project_files(
+        target,
+        recursive=recursive,
+        exclude_dirs=exclude_set,
+        extensions=extensions,
+    )
+
+    root_path = Path(root_label) if root_label != "<collection>" and Path(root_label).is_dir() else None
+
+    file_reports: Dict[str, ContentDependencyReport] = {}
+    analyzed_files: List[str] = []
+    unknown_by_file: Dict[str, Tuple[UnknownContentReference, ...]] = {}
+
+    agg_deps: Dict[Tuple[ContentType, str], Tuple[ContentDef, List[str], List[ContentReferenceLocation]]] = {}
+    file_to_content: Dict[str, Tuple[ContentDef, ...]] = {}
+    file_to_unknown: Dict[str, Tuple[UnknownContentReference, ...]] = {}
+    cat_buckets: Dict[ContentType, Dict[str, ContentDef]] = {}
+    content_to_files: Dict[Tuple[ContentType, str], List[str]] = {}
+
+    for fpath in candidate_files:
+        display_path = (
+            fpath.relative_to(root_path).as_posix()
+            if root_path is not None
+            else fpath.as_posix()
+        )
+        try:
+            text = fpath.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            skipped.append(
+                SkippedFile(
+                    path=display_path,
+                    reason="unreadable",
+                    message=str(exc),
+                )
+            )
+            continue
+
+        mode = "mlog" if fpath.suffix.lower() == ".mlog" else "python"
+        try:
+            rep = analyze_content(text, mode=mode, filename=display_path)
+        except Exception as exc:
+            skipped.append(
+                SkippedFile(
+                    path=display_path,
+                    reason="parse_error",
+                    message=str(exc),
+                )
+            )
+            continue
+
+        analyzed_files.append(display_path)
+        file_reports[display_path] = rep
+        file_to_content[display_path] = tuple(dep.content for dep in rep.dependencies)
+        file_to_unknown[display_path] = rep.unknown_references
+        if rep.unknown_references:
+            unknown_by_file[display_path] = rep.unknown_references
+
+        for dep in rep.dependencies:
+            key = (dep.category, dep.name)
+            if key not in agg_deps:
+                agg_deps[key] = (dep.content, [], [])
+            agg_deps[key][1].append(display_path)
+            agg_deps[key][2].extend(dep.locations)
+            cat_buckets.setdefault(dep.category, {})[dep.name] = dep.content
+            content_to_files.setdefault(key, []).append(display_path)
+
+    project_deps = tuple(
+        ProjectContentDependency(
+            content=cdef,
+            category=cdef.content_type,
+            name=cdef.name,
+            logic_id=cdef.logic_id,
+            token=cdef.mlog_token,
+            files=tuple(sorted(set(f_list))),
+            file_count=len(set(f_list)),
+            total_count=len(locs),
+            locations=tuple(locs),
+        )
+        for (_ct, _name), (cdef, f_list, locs) in sorted(
+            agg_deps.items(),
+            key=lambda item: (item[0][0].value, item[0][1]),
+        )
+    )
+
+    graph = ProjectDependencyGraph(
+        file_to_content=file_to_content,
+        file_to_unknown=file_to_unknown,
+        category_to_content={
+            ct: tuple(cdefs[name] for name in sorted(cdefs.keys()))
+            for ct, cdefs in cat_buckets.items()
+        },
+        content_to_files={
+            key: tuple(sorted(set(f_list)))
+            for key, f_list in content_to_files.items()
+        },
+    )
+
+    return ProjectContentReport(
+        root=root_label,
+        mindustry_version=MINDUSTRY_VERSION,
+        files=tuple(analyzed_files),
+        file_reports=file_reports,
+        dependencies=project_deps,
+        unknown_by_file=unknown_by_file,
+        skipped_files=tuple(skipped),
+        graph=graph,
+    )
+
+
 __all__ = [
     "ContentDependency",
     "ContentDependencyReport",
     "ContentReferenceLocation",
+    "DEFAULT_EXCLUDE_DIRS",
+    "ProjectContentDependency",
+    "ProjectContentReport",
+    "ProjectDependencyGraph",
+    "SkippedFile",
     "UnknownContentReference",
     "analyze_content",
+    "analyze_project",
 ]
