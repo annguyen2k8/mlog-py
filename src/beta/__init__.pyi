@@ -22,9 +22,13 @@ class LocalArray(Generic[T]):
     def __setitem__(self, index: int, value: T) -> None: ...
     def __iter__(self) -> Iterator[T]: ...
     def fill(self, value: T) -> None: ...
+    def __repr__(self) -> str: ...
 
 class BlockArray(Generic[T]):
     """Runtime array backed by a Mindustry Memory Cell (64) or Memory Bank (512)."""
+
+    CELL_CAPACITY: int = 64
+    BANK_CAPACITY: int = 512
 
     def __init__(
         self,
@@ -45,26 +49,29 @@ class BlockArray(Generic[T]):
     def __setitem__(self, index: int, value: T) -> None: ...
     def __iter__(self) -> Iterator[T]: ...
     def fill(self, value: T) -> None: ...
+    def __repr__(self) -> str: ...
 
 class Array(Generic[T]):
     """Unified Array factory for mlog.beta."""
 
+    @classmethod
+    def __class_getitem__(cls, item: Any) -> Any: ...
     @overload
-    def __new__(
+    def __new__(  # type: ignore[misc]
         cls,
         size: int,
         default: Optional[T] = None,
         dtype: Optional[Union[type, str]] = None,
     ) -> LocalArray[T]: ...
     @overload
-    def __new__(
+    def __new__(  # type: ignore[misc]
         cls,
         block: str,
         size: int,
         dtype: Optional[Union[type, str]] = None,
     ) -> BlockArray[T]: ...
     @overload
-    def __new__(
+    def __new__(  # type: ignore[misc]
         cls,
         *,
         size: int,
@@ -72,6 +79,5 @@ class Array(Generic[T]):
         default: Optional[T] = None,
         dtype: Optional[Union[type, str]] = None,
     ) -> Union[LocalArray[T], BlockArray[T]]: ...
-    def __new__(cls, *args: Any, **kwargs: Any) -> Union[LocalArray[Any], BlockArray[Any]]: ...
 
 __all__ = ["LocalArray", "BlockArray", "Array"]

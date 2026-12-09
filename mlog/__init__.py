@@ -163,7 +163,7 @@ def _get_version() -> str:
 
 __version__: str = _get_version()
 
-__all__ = sorted(list(MLOG_EXPORTS) + ["beta"])
+__all__ = sorted(list(MLOG_EXPORTS))
 
 
 

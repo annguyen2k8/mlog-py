@@ -12,6 +12,7 @@ from src.metadata import (
     INTRINSICS,
     MLOG_EXPORTS,
     generate_pyi,
+    generate_registry_pyi,
 )
 from src.mlog import compile_py
 from src.validator import MlogValidator
@@ -234,6 +235,134 @@ class TestImportsAndIdeStub(unittest.TestCase):
             set(),
             f"The following symbols in mlog.__all__ are missing from mlog/__init__.pyi: {missing}",
         )
+
+    def test_registry_and_submodule_stubs_in_sync_and_complete(self):
+        """Verify mlog_registry.pyi, beta/__init__.pyi, and decompiler/__init__.pyi are valid and complete."""
+        import ast
+        import mlog.beta
+        import mlog.decompiler
+
+        root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+        # 1. mlog/mlog_registry.pyi and src/mlog_registry.pyi match generate_registry_pyi()
+        expected_reg = generate_registry_pyi()
+        for rel in ("mlog/mlog_registry.pyi", "src/mlog_registry.pyi"):
+            p = os.path.join(root_dir, rel)
+            self.assertTrue(os.path.exists(p), f"{rel} must exist")
+            with open(p, "r", encoding="utf-8") as f:
+                self.assertEqual(expected_reg, f.read(), f"{rel} is out of sync with generate_registry_pyi()")
+
+        # 2. mlog/beta/__init__.pyi and src/beta/__init__.pyi match and export mlog.beta.__all__
+        beta_pyi = os.path.join(root_dir, "mlog", "beta", "__init__.pyi")
+        src_beta_pyi = os.path.join(root_dir, "src", "beta", "__init__.pyi")
+        with open(beta_pyi, "r", encoding="utf-8") as f:
+            beta_src = f.read()
+        with open(src_beta_pyi, "r", encoding="utf-8") as f:
+            self.assertEqual(beta_src, f.read(), "src/beta/__init__.pyi must match mlog/beta/__init__.pyi")
+        compile(beta_src, "<mlog/beta/__init__.pyi>", "exec")
+
+        # 3. mlog/decompiler/__init__.pyi parses and exports all of mlog.decompiler.__all__
+        decomp_pyi = os.path.join(root_dir, "mlog", "decompiler", "__init__.pyi")
+        self.assertTrue(os.path.exists(decomp_pyi), "mlog/decompiler/__init__.pyi must exist")
+        with open(decomp_pyi, "r", encoding="utf-8") as f:
+            decomp_src = f.read()
+        tree = ast.parse(decomp_src, filename="mlog/decompiler/__init__.pyi")
+        decomp_symbols = set()
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                decomp_symbols.add(node.name)
+            elif isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    decomp_symbols.add(alias.asname or alias.name)
+        missing_decomp = set(mlog.decompiler.__all__) - decomp_symbols
+        self.assertEqual(missing_decomp, set(), f"Missing symbols in mlog/decompiler/__init__.pyi: {missing_decomp}")
+
+    def test_mypy_typecheck_public_stubs(self):
+        """Verify public stubs type-check cleanly with mypy when available."""
+        import shutil
+        import subprocess
+        import sys
+        import tempfile
+
+        mypy_bin = shutil.which("mypy")
+        if not mypy_bin:
+            self.skipTest("mypy is not installed")
+
+        root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        sample = """\
+from typing import Any, Tuple
+import mlog
+from mlog import (
+    Array as LegacyArray,
+    CompileResult,
+    Items,
+    LocateResult,
+    OreLocateResult,
+    RadarSort,
+    RadarTarget,
+    SensorProperty,
+    Vars,
+    compile_py,
+    control,
+    cutscene,
+    decompile,
+    decompile_with_source_map,
+    draw,
+    op,
+    read,
+    sensor,
+    ucontrol,
+    ulocate,
+)
+from mlog.beta import Array, BlockArray, LocalArray
+from mlog.decompiler import SourceMap, decompile as decomp_fn
+from mlog.mlog_registry import Items as RegItems, SensorProperty as RegSensor
+
+res: CompileResult = compile_py("x = 1")
+mlog_txt: str = res.mlog
+py_txt: str = decompile(mlog_txt)
+py_txt2, sm = decompile_with_source_map(mlog_txt)
+sm_check: SourceMap = sm
+py_txt3, sm2 = decompile(mlog_txt, return_source_map=True)
+sm_check2: SourceMap = sm2
+py_txt4: str = decomp_fn(mlog_txt)
+
+item: Items = Items.COPPER
+reg_item: RegItems = RegItems.COPPER
+prop: SensorProperty = SensorProperty.HEALTH
+reg_prop: RegSensor = RegSensor.HEALTH
+
+loc_arr: LocalArray[float] = Array[float](2)
+blk_arr: BlockArray[int] = Array[int]("cell1", 10)
+leg_arr: LegacyArray = LegacyArray("cell1", 10, dtype=int)
+
+res_ore: OreLocateResult = ulocate.ore("@copper")
+res_bld: LocateResult = ulocate.building("core", False)
+res_spw: LocateResult = ulocate.spawn()
+sum_val: Any = op.add(1, 2)
+hud_val: Any = cutscene.get_hud()
+u_res: Any = ucontrol.within(0, 0, 5)
+s_val: Any = sensor("core1", prop)
+r_val: Any = read("cell1", 0)
+t_val: Any = Vars.this
+"""
+        with tempfile.TemporaryDirectory(prefix="mlog_mypy_") as tmpdir:
+            test_py = os.path.join(tmpdir, "check_stubs.py")
+            with open(test_py, "w", encoding="utf-8") as f:
+                f.write(sample)
+            env = os.environ.copy()
+            env["PYTHONPATH"] = root_dir
+            proc = subprocess.run(
+                [mypy_bin, "--no-native-parser", "--follow-imports=silent", test_py],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"mypy stub check failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+            )
 
     # -----------------------------------------------------------------------
     # 4. Runtime Module Verification

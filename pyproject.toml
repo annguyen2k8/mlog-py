@@ -45,4 +45,4 @@ include = ["mlog*"]
 exclude = ["src*", "tests*", "tools*", "examples*"]
 
 [tool.setuptools.package-data]
-mlog = ["py.typed", "*.pyi"]
+mlog = ["py.typed", "*.pyi", "*/*.pyi"]

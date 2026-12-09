@@ -89,9 +89,12 @@ class TestPackagingAndWheel(unittest.TestCase):
         self.assertIn("mlog/__init__.py", namelist)
         self.assertIn("mlog/__main__.py", namelist)
 
-        # 2. Must contain PEP 561 marker and canonical typing stub (no duplicate)
+        # 2. Must contain PEP 561 marker and canonical typing stubs (no duplicate)
         self.assertIn("mlog/py.typed", namelist)
         self.assertIn("mlog/__init__.pyi", namelist)
+        self.assertIn("mlog/mlog_registry.pyi", namelist)
+        self.assertIn("mlog/beta/__init__.pyi", namelist)
+        self.assertIn("mlog/decompiler/__init__.pyi", namelist)
         self.assertNotIn("mlog/mlog.pyi", namelist)
 
         # 3. Must NOT contain top-level 'src/' directory

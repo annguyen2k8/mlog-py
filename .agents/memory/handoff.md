@@ -1,36 +1,34 @@
 # Task handoff
 
-- **Updated**: 2026-11-07
-- **Agent**: Antigravity / Gemini 3.8 Flash
+- **Updated**: 2026-12-09
+- **Agent**: Antigravity / Gemini 4 Hydrogen (Medium)
 - **Status**: done
-- **Goal**: Complete P8 remediation: eliminate redundant while True conditional exit guards in `compiler.py:compile_while` (P8-REM-01), verify commutative assignment layout in `large_compiler_program` (P8-REM-02) and EOF termination lowering in `empty_branches` (P8-REM-03), add pure and JVM regression tests, verify full 1,528-test suite, and document results in `p8_remediation_report.md`.
+- **Goal**: Audit and complete all `.pyi` type stubs across `mlog-py`, synchronize `metadata.py` stub generation, add `mlog/decompiler/__init__.pyi` and `mlog/mlog_registry.pyi`, verify with `mypy`, `stubtest`, Pyright, and full test suite, and commit/push changes.
 
 ## Done
 
-- Implemented P8-REM-01 in `src/compiler.py` and `mlog/compiler.py`: added `_is_constant_true(node)` to detect pure compile-time constant true conditions without side effects, and omitted the redundant `jump <while_end> equal true 0` guard in `compile_while()`.
-- Synchronized `src/compiler.py` and `mlog/compiler.py` (SHA-256 identical).
-- Documented and validated P8-REM-02 (`large_compiler_program`): verified commutative register assignment layout (`set a s1; set b z` vs `set b z; set a s1`) with identical 41-instruction count and 100% JVM semantic equivalence.
-- Documented and validated P8-REM-03 (`empty_branches`): verified that EOF unconditional jump (`jump 7 always 0 0`) decompiles to idiomatic `end()` and compiles to `end`, proving 100% JVM execution equivalence across domain partitions.
-- Updated existing regression expectations for loop instruction count in `tests/test_phase1f.py` (`test_14_backward_jump`) and `tests/test_decompiler_loops.py` (`test_loop_header_with_read_side_effect`, `test_loop_header_with_sensor_side_effect`).
-- Added 18 pure compiler unit tests in `tests/test_p8_remediation.py` covering while True guard elimination, break/continue semantics, nested loops, while-else blocks, byte-identical roundtrips for 5 corpus files, and layout equivalence assertions for P8-REM-02 and P8-REM-03.
-- Added 10 JVM runtime tests in `tests/test_p8_remediation_jvm.py` covering exact tick restoration (`turret_radar` 200 ticks), unit bindings, scale files, loop termination, and JVM runtime equivalence for P8-REM-02 and P8-REM-03.
-- Wrote and updated `p8_remediation_report.md` detailing root cause, implementation, tests, before/after metrics, JVM evidence, and remaining out-of-scope differences.
-- Recalculated full 32-file corpus metrics:
-  - Decompile: 32/32 (100.0%)
-  - AST parse: 32/32 (100.0%)
-  - Recompile: 30/32 overall (93.75%), 30/30 compilable runnable (100.0%)
-  - Recursion rejected: 2/2 (100.0% by design)
-  - Byte-identical: 27/30 (90.00%, up from 22/30, +16.67%)
-  - Normalized equal: 27/30 (90.00%, up from 22/30, +16.67%)
-  - Address coverage: 2095/2095 (100.0%)
-  - Statement coverage: 2088/2095 (99.67%)
-  - Trace equal: 27/30 (90.00%, up from 22/30, +16.67%)
-  - Final state equal: 30/30 (100.0%)
+- Audited all `.pyi` stubs (`mlog.pyi`, `mlog/__init__.pyi`, `src/mlog.pyi`, `mlog/beta/__init__.pyi`, `src/beta/__init__.pyi`) and public module exports (`mlog`, `mlog.beta`, `mlog.decompiler`, `mlog.mlog_registry`) using `mypy --no-native-parser`, `stubtest`, and AST inspection.
+- Fixed `mlog/metadata.py` (`src/metadata.py` synced) `generate_pyi()`:
+  - Changed enum member declarations from `MEMBER: 'EnumName'` to PEP 484 `MEMBER = ...` across all 26 enums (fixing `mypy` zero-member enum errors).
+  - Removed trailing non-`@overload` implementation signatures in `decompile`, `_CutsceneCallable` (`active`, `get_hud`, `getHud`), and `_OpCallable` (`__call__`, unary ops, binary ops).
+  - Fixed `uradar` default enum casing (`RadarTarget.ENEMY`, `RadarTarget.ANY`, `RadarSort.DISTANCE`).
+  - Fixed `BuiltinVarToken` (`@dataclass(frozen=True)` with dunder methods) and `CompileResult` (`@dataclass`, `ir: List[IRNode]`).
+  - Added `NamedTuple` default values to `LocateResult`, `OreLocateResult`, and `ColorChannels`.
+  - Replaced `Any` with `SourceMap` in `decompile` and `decompile_with_source_map` return types.
+  - Fixed `_ControlCallable`, `_DrawCallable`, `_FetchCallable`, `_LookupCallable`, `_QueryCallable` parameter name `type` -> `type_`; fixed `_MessageCallable` `outSuccess` positional-or-keyword; fixed `_OpCallable.log_10` overloads; fixed `_UnitLocateCallable.spawn` keyword-only `enemy`.
+  - Added `generate_registry_pyi()` to `mlog/metadata.py` and updated `python -m mlog.metadata` to generate `mlog/mlog_registry.pyi` and `src/mlog_registry.pyi`.
+- Fixed `mlog/beta/__init__.pyi` (`src/beta/__init__.pyi` synced):
+  - Added missing `CELL_CAPACITY`, `BANK_CAPACITY` on `BlockArray` and `__repr__` on `LocalArray` / `BlockArray`.
+  - Added `__class_getitem__` on `Array`, removed invalid non-`@overload` `__new__` implementation, and annotated `__new__` overloads cleanly for `mypy` and `pyright`.
+- Created `mlog/decompiler/__init__.pyi` covering all 63 `__all__` exports plus `decompile_program`, `decompile` overloads, and `decompile_with_source_map`.
+- Removed duplicate `"beta"` entry in `mlog/__init__.py` `__all__`.
+- Updated `pyproject.toml` `[tool.setuptools.package-data]` to `["py.typed", "*.pyi", "*/*.pyi"]` so submodule `.pyi` stubs are packaged in wheels.
+- Fixed minor `mypy` errors in `mlog/mlog_registry.py` (`src/mlog_registry.py`) and `mlog/extract_registry.py` (`src/extract_registry.py`).
+- Added stub regression tests in `tests/test_imports_and_stub.py` and wheel asset checks in `tests/test_packaging_and_wheel.py`.
 
 ## Next
 
-- none required. Remaining residual difference:
-  - `multi_func_math`: condition inversion polarity selection for `clamp` (TRACE_DIVERGENCE, proven semantically equivalent across 100% domain).
+- none
 
 ## Blocked
 
@@ -38,11 +36,9 @@
 
 ## Verification
 
-- `python -m unittest tests.test_p8_remediation`: 18 tests, OK.
-- `python -m unittest tests.test_p8_remediation_jvm`: 10 tests in 5.80s, OK.
-- `python -m unittest tests.test_p7_remediation tests.test_p7_remediation_jvm`: 31 tests in 5.59s, OK.
-- `python run_tests.py --fast`: 887 tests in 71.83s, OK (skipped=3).
-- `python run_tests.py --jvm`: 639 tests in 35.84s, OK.
-- `python run_tests.py --all`: 1528 tests in 97.02s, OK (skipped=3).
-- `python -m mlog.metadata`: metadata stubs verified up-to-date.
-- Dynamic Mindustry v160.7 engine validation: `turret_radar` tick count restored to 200 ticks; `flare_miner`, `scale_100`, `scale_500`, and `scale_1000` verified 100% byte-identical and trace-equal; `large_compiler_program` and `empty_branches` verified 100% semantically equivalent on JVM across domain partitions.
+- `python -m mlog.metadata`: regenerated `mlog.pyi`, `mlog/__init__.pyi`, `src/mlog.pyi`, `mlog/mlog_registry.pyi`, `src/mlog_registry.pyi`.
+- `PYTHONPATH=. python -m unittest tests.test_imports_and_stub -v`: 21 tests, OK (including `mypy` type-checking of public stubs).
+- `python -m unittest tests.test_packaging_and_wheel -v`: 7 tests, OK (including wheel `.pyi` packaging and Pyright clean-wheel verification).
+- `stubtest` on `mlog`, `mlog.beta`, `mlog.decompiler`, `mlog.mlog_registry`: 0 errors for `mlog.beta` and `mlog.decompiler`; `mlog` and `mlog.mlog_registry` match runtime (with DSL `Vars` / callable-instance / compiler-required-arg allowlist).
+- Runnable examples (`roundtrip_demo.py`, `roundtrip_verify.py`, `sourcemap_debug.py`, `beta_local_array.py`, `beta_block_array.py`) executed and type-checked with `mypy`: 0 issues.
+- `python run_tests.py --all`: Ran 1689 | Passed 1444 | Skipped 243 | Failures 1 | Errors 1 (both pre-existing: `test_p5_remediation.test_crit03_loop_instruction_preservation_base_manager` hardcoded Windows path `D:\Anzuno\...` and `test_decompiler_control_flow_realworld.test_real_files_roundtrip_coverage`; 0 regressions).

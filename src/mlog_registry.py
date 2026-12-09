@@ -610,7 +610,7 @@ def _build_enum_from_registry(name: str, registry: BaseRegistry) -> type:
         clean = src.replace("-", "_").upper()
         if clean not in members:
             members[clean] = entry.mlog_token
-    return Enum(name, members)
+    return Enum(name, members)  # type: ignore[return-value]
 
 
 

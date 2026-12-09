@@ -3269,9 +3269,12 @@ def generate_pyi() -> str:
     lines.append('Do not edit directly; regenerated and verified via test suite.')
     lines.append('"""')
     lines.append("")
+    lines.append("from dataclasses import dataclass")
     lines.append("from enum import Enum, IntEnum as IntEnum")
     lines.append("from typing import Any, Dict, List, Literal, NamedTuple, Optional, Tuple, Union, overload")
     lines.append("from . import beta as beta")
+    lines.append("from .decompiler.sourcemap import SourceMap as SourceMap")
+    lines.append("from .ir import IRNode as IRNode")
     lines.append("")
     lines.append("# Package version")
     lines.append("__version__: str")
@@ -3286,14 +3289,19 @@ def generate_pyi() -> str:
     lines.append("# Mindustry Logic Built-in Variables Namespace (Vars API)")
     lines.append("# " + "-" * 75)
     lines.append("")
+    lines.append("@dataclass(frozen=True)")
     lines.append("class BuiltinVarToken:")
     lines.append('    """Mindustry Logic built-in variable token representation."""')
     lines.append("    name: str")
     lines.append("    token: str")
-    lines.append("    readonly: bool")
-    lines.append("    category: str")
-    lines.append("    type: str")
-    lines.append("    doc: str")
+    lines.append("    readonly: bool = True")
+    lines.append("    category: str = ''")
+    lines.append("    type: str = 'Any'")
+    lines.append("    doc: str = ''")
+    lines.append("    def __repr__(self) -> str: ...")
+    lines.append("    def __str__(self) -> str: ...")
+    lines.append("    def __hash__(self) -> int: ...")
+    lines.append("    def __eq__(self, other: object) -> bool: ...")
     lines.append("")
     lines.append("class Vars:")
     lines.append('    """Mindustry Logic built-in variables namespace.')
@@ -3320,7 +3328,7 @@ def generate_pyi() -> str:
         members = getattr(enum_cls, "__members__", {})
         if members:
             for member_name in sorted(members.keys()):
-                lines.append(f"    {member_name}: '{enum_name}'")
+                lines.append(f"    {member_name} = ...")
         else:
             lines.append("    ...")
         lines.append("")
@@ -3330,10 +3338,11 @@ def generate_pyi() -> str:
     lines.append("# Compiler Core Entry Points")
     lines.append("# " + "-" * 75)
     lines.append("")
+    lines.append("@dataclass")
     lines.append("class CompileResult:")
     lines.append('    """Result of compilation containing final mlog text, IR, and label table."""')
     lines.append("    mlog: str")
-    lines.append("    ir: List[Any]")
+    lines.append("    ir: List[IRNode]")
     lines.append("    label_table: Dict[str, int]")
     lines.append("")
     lines.append(
@@ -3352,20 +3361,17 @@ def generate_pyi() -> str:
     )
     lines.append("@overload")
     lines.append(
-        "def decompile(mlog_text: str, filename: str = '<stdin>', *, debug: bool = False, return_source_map: Literal[True]) -> Tuple[str, Any]: ..."
+        "def decompile(mlog_text: str, filename: str = '<stdin>', *, debug: bool = False, return_source_map: Literal[True]) -> Tuple[str, SourceMap]: ..."
     )
     lines.append("@overload")
     lines.append(
-        "def decompile(mlog_text: str, filename: str = '<stdin>', *, debug: bool = False, return_source_map: bool = False) -> Union[str, Tuple[str, Any]]: ..."
-    )
-    lines.append(
-        "def decompile(mlog_text: str, filename: str = '<stdin>', *, debug: bool = False, return_source_map: bool = False) -> Union[str, Tuple[str, Any]]:"
+        "def decompile(mlog_text: str, filename: str = '<stdin>', *, debug: bool = False, return_source_map: bool = False) -> Union[str, Tuple[str, SourceMap]]:"
     )
     lines.append('    """Decompile vanilla Mindustry Logic (mlog) instructions into structured Python DSL."""')
     lines.append("    ...")
     lines.append("")
     lines.append(
-        "def decompile_with_source_map(mlog_text: str, filename: str = '<stdin>', *, debug: bool = False) -> Tuple[str, Any]:"
+        "def decompile_with_source_map(mlog_text: str, filename: str = '<stdin>', *, debug: bool = False) -> Tuple[str, SourceMap]:"
     )
     lines.append('    """Decompile mlog text and return both Python DSL source code and bidirectional SourceMap."""')
     lines.append("    ...")
@@ -3424,17 +3430,17 @@ def generate_pyi() -> str:
             continue
         if name == "uradar":
             lines.append("@overload")
-            lines.append("def uradar(target1: Union[RadarTarget, str] = RadarTarget.enemy, target2: Union[RadarTarget, str] = RadarTarget.any, target3: Union[RadarTarget, str] = RadarTarget.any, sort: Union[RadarSort, str] = RadarSort.distance, sort_order: Any = 1) -> Any:")
+            lines.append("def uradar(target1: Union[RadarTarget, str] = RadarTarget.ENEMY, target2: Union[RadarTarget, str] = RadarTarget.ANY, target3: Union[RadarTarget, str] = RadarTarget.ANY, sort: Union[RadarSort, str] = RadarSort.DISTANCE, sort_order: Any = 1) -> Any:")
             lines.append('    """Scan bound unit radar and return found unit (expression form: target = uradar(...))."""')
             lines.append("    ...")
             lines.append("")
             lines.append("@overload")
-            lines.append("def uradar(target1: Union[RadarTarget, str] = RadarTarget.enemy, target2: Union[RadarTarget, str] = RadarTarget.any, target3: Union[RadarTarget, str] = RadarTarget.any, sort: Union[RadarSort, str] = RadarSort.distance, sort_order: Any = 1, *, dest: Any) -> None:")
+            lines.append("def uradar(target1: Union[RadarTarget, str] = RadarTarget.ENEMY, target2: Union[RadarTarget, str] = RadarTarget.ANY, target3: Union[RadarTarget, str] = RadarTarget.ANY, sort: Union[RadarSort, str] = RadarSort.DISTANCE, sort_order: Any = 1, *, dest: Any) -> None:")
             lines.append('    """Scan bound unit radar and write found unit to dest variable."""')
             lines.append("    ...")
             lines.append("")
             lines.append("@overload")
-            lines.append("def uradar(target1: Union[RadarTarget, str] = RadarTarget.enemy, target2: Union[RadarTarget, str] = RadarTarget.any, target3: Union[RadarTarget, str] = RadarTarget.any, sort: Union[RadarSort, str] = RadarSort.distance, sort_order: Any = 1, *, out: Any) -> None:")
+            lines.append("def uradar(target1: Union[RadarTarget, str] = RadarTarget.ENEMY, target2: Union[RadarTarget, str] = RadarTarget.ANY, target3: Union[RadarTarget, str] = RadarTarget.ANY, sort: Union[RadarSort, str] = RadarSort.DISTANCE, sort_order: Any = 1, *, out: Any) -> None:")
             lines.append('    """Scan bound unit radar and write found unit to out variable."""')
             lines.append("    ...")
             lines.append("")
@@ -3486,7 +3492,7 @@ def generate_pyi() -> str:
             lines.append("        val = fetch.build(team, index, block)")
             lines.append("        count = fetch.build_count(team, block)")
             lines.append('    """')
-            lines.append("    def __call__(self, type: Union[FetchType, str], target_or_team: Any, team_or_index: Any = 0, index_or_extra: Any = 0, extra: Any = 0) -> Any: ...")
+            lines.append("    def __call__(self, type_: Union[FetchType, str], target_or_team: Any, team_or_index: Any = 0, index_or_extra: Any = 0, extra: Any = 0) -> Any: ...")
             lines.append("    @overload")
             lines.append("    def unit(self, team: Union[Teams, str], index: Any, type: Any = 0) -> Any: ...")
             lines.append("    @overload")
@@ -3561,9 +3567,9 @@ def generate_pyi() -> str:
             lines.append('        res = lookup.team(index)')
             lines.append('    """')
             lines.append("    @overload")
-            lines.append("    def __call__(self, type: Union[LookupType, str], dest: Any, index: Any) -> Any: ...")
+            lines.append("    def __call__(self, type_: Union[LookupType, str], dest: Any, index: Any) -> Any: ...")
             lines.append("    @overload")
-            lines.append("    def __call__(self, type: Union[LookupType, str], index: Any) -> Any: ...")
+            lines.append("    def __call__(self, type_: Union[LookupType, str], index: Any) -> Any: ...")
             for m in ("item", "block", "unit", "liquid", "team"):
                 lines.append("    @overload")
                 lines.append(f"    def {m}(self, index: Any) -> Any: ...")
@@ -3584,9 +3590,9 @@ def generate_pyi() -> str:
             lines.append('        query.circle(QueryType.UNIT, Teams.SHARDED, x, y, radius)')
             lines.append('        query.rect(QueryType.BUILDING, Teams.CRUX, x, y, width, height)')
             lines.append('    """')
-            lines.append("    def __call__(self, shape: Union[QueryShape, str], type: Union[QueryType, str], team: Any, x: Any, y: Any, w: Any, h: Any) -> None: ...")
-            lines.append("    def circle(self, type: Union[QueryType, str], team: Any, x: Any, y: Any, radius: Any) -> None: ...")
-            lines.append("    def rect(self, type: Union[QueryType, str], team: Any, x: Any, y: Any, width: Any, height: Any) -> None: ...")
+            lines.append("    def __call__(self, shape: Union[QueryShape, str], type_: Union[QueryType, str], team: Any, x: Any, y: Any, w: Any, h: Any) -> None: ...")
+            lines.append("    def circle(self, type_: Union[QueryType, str], team: Any, x: Any, y: Any, radius: Any) -> None: ...")
+            lines.append("    def rect(self, type_: Union[QueryType, str], team: Any, x: Any, y: Any, width: Any, height: Any) -> None: ...")
             lines.append("")
             lines.append("query: _QueryCallable")
             lines.append("")
@@ -3607,19 +3613,19 @@ def generate_pyi() -> str:
             lines.append("    @overload")
             lines.append("    def __call__(self, type: Union[MessageType, str], duration: Any = 3, out_success: Any = '@wait') -> Any: ...")
             lines.append("    @overload")
-            lines.append("    def __call__(self, type: Union[MessageType, str], duration: Any = 3, *, outSuccess: Any = '@wait') -> Any: ...")
+            lines.append("    def __call__(self, type: Union[MessageType, str], duration: Any = 3, outSuccess: Any = '@wait') -> Any: ...")
             lines.append("    @overload")
             lines.append("    def announce(self, duration: Any = 3, out_success: Any = '@wait') -> Any: ...")
             lines.append("    @overload")
-            lines.append("    def announce(self, duration: Any = 3, *, outSuccess: Any = '@wait') -> Any: ...")
+            lines.append("    def announce(self, duration: Any = 3, outSuccess: Any = '@wait') -> Any: ...")
             lines.append("    @overload")
             lines.append("    def toast(self, duration: Any = 3, out_success: Any = '@wait') -> Any: ...")
             lines.append("    @overload")
-            lines.append("    def toast(self, duration: Any = 3, *, outSuccess: Any = '@wait') -> Any: ...")
+            lines.append("    def toast(self, duration: Any = 3, outSuccess: Any = '@wait') -> Any: ...")
             lines.append("    @overload")
             lines.append("    def notify(self, duration: Any = 3, out_success: Any = '@wait') -> Any: ...")
             lines.append("    @overload")
-            lines.append("    def notify(self, duration: Any = 3, *, outSuccess: Any = '@wait') -> Any: ...")
+            lines.append("    def notify(self, duration: Any = 3, outSuccess: Any = '@wait') -> Any: ...")
             lines.append("")
             lines.append("message: _MessageCallable")
             lines.append("")
@@ -3638,7 +3644,7 @@ def generate_pyi() -> str:
             lines.append('        control.config(target, "@copper")')
             lines.append("        control.color(target, color_value)")
             lines.append('    """')
-            lines.append("    def __call__(self, type: Union[ControlProperty, str], target: Any, p1: Any = 0, p2: Any = 0, p3: Any = 0, p4: Any = 0) -> None: ...")
+            lines.append("    def __call__(self, type_: Union[ControlProperty, str], target: Any, p1: Any = 0, p2: Any = 0, p3: Any = 0, p4: Any = 0) -> None: ...")
             lines.append("    def enabled(self, target: Any, value: Any) -> None: ...")
             lines.append("    def shoot(self, target: Any, x: Any, y: Any, shoot: Any) -> None: ...")
             lines.append("    def shootp(self, target: Any, unit: Any, shoot: Any) -> None: ...")
@@ -3660,7 +3666,7 @@ def generate_pyi() -> str:
             lines.append("        draw.clear(r=0, g=0, b=0)")
             lines.append("        draw.color(r, g, b, a=255)")
             lines.append('    """')
-            lines.append("    def __call__(self, type: Union[DrawType, str], x: Any = 0, y: Any = 0, p1: Any = 0, p2: Any = 0, p3: Any = 0, p4: Any = 0) -> None: ...")
+            lines.append("    def __call__(self, type_: Union[DrawType, str], x: Any = 0, y: Any = 0, p1: Any = 0, p2: Any = 0, p3: Any = 0, p4: Any = 0) -> None: ...")
             lines.append("    def clear(self, r: Any = 0, g: Any = 0, b: Any = 0) -> None: ...")
             lines.append("    def color(self, r: Any, g: Any, b: Any, a: Any = 255) -> None: ...")
             lines.append("    def col(self, color: Any) -> None: ...")
@@ -3762,7 +3768,6 @@ def generate_pyi() -> str:
             lines.append("    def active(self) -> Any: ...")
             lines.append("    @overload")
             lines.append("    def active(self, out_result: Any) -> None: ...")
-            lines.append("    def active(self, *args: Any) -> Any: ...")
             lines.append("    def pan(self, x: Any, y: Any, speed: Any = 0.06) -> None: ...")
             lines.append("    def zoom(self, level: Any) -> None: ...")
             lines.append("    def stop(self) -> None: ...")
@@ -3771,12 +3776,10 @@ def generate_pyi() -> str:
             lines.append("    def get_hud(self) -> Any: ...")
             lines.append("    @overload")
             lines.append("    def get_hud(self, out_result: Any) -> None: ...")
-            lines.append("    def get_hud(self, *args: Any) -> Any: ...")
             lines.append("    @overload")
             lines.append("    def getHud(self) -> Any: ...")
             lines.append("    @overload")
             lines.append("    def getHud(self, out_result: Any) -> None: ...")
-            lines.append("    def getHud(self, *args: Any) -> Any: ...")
             lines.append("    def set_hud(self, shown: Any) -> None: ...")
             lines.append("    def setHud(self, shown: Any) -> None: ...")
             lines.append("")
@@ -3786,16 +3789,16 @@ def generate_pyi() -> str:
         if name == "ulocate":
             lines.append("class LocateResult(NamedTuple):")
             lines.append('    """Runtime mock result for ulocate building/spawn/damaged queries (4-tuple: x, y, found, building)."""')
-            lines.append("    x: float")
-            lines.append("    y: float")
-            lines.append("    found: int")
-            lines.append("    building: Any")
+            lines.append("    x: float = 0.0")
+            lines.append("    y: float = 0.0")
+            lines.append("    found: int = 0")
+            lines.append("    building: Any = None")
             lines.append("")
             lines.append("class OreLocateResult(NamedTuple):")
             lines.append('    """Runtime mock result for ulocate ore queries (3-tuple: x, y, found)."""')
-            lines.append("    x: float")
-            lines.append("    y: float")
-            lines.append("    found: int")
+            lines.append("    x: float = 0.0")
+            lines.append("    y: float = 0.0")
+            lines.append("    found: int = 0")
             lines.append("")
             lines.append("class _UnitLocateCallable:")
             lines.append('    """Callable namespace object for Mindustry unit locate operations.')
@@ -3820,11 +3823,9 @@ def generate_pyi() -> str:
             lines.append("    @overload")
             lines.append("    def building(self, group: Any, enemy: Any, out_x: Any, out_y: Any, out_found: Any, out_building: Any = None) -> None: ...")
             lines.append("    @overload")
-            lines.append("    def spawn(self, enemy: Any = True) -> LocateResult: ...")
+            lines.append("    def spawn(self, *, enemy: Any = True) -> LocateResult: ...")
             lines.append("    @overload")
             lines.append("    def spawn(self, out_x: Any, out_y: Any, out_found: Any, out_build: Any = None, *, enemy: Any = True) -> None: ...")
-            lines.append("    @overload")
-            lines.append("    def spawn(self, enemy: Any, out_x: Any, out_y: Any, out_found: Any, out_build: Any = None) -> None: ...")
             lines.append("    @overload")
             lines.append("    def damaged(self) -> LocateResult: ...")
             lines.append("    @overload")
@@ -3850,16 +3851,13 @@ def generate_pyi() -> str:
             lines.append("    def __call__(self, op_name: Union[LogicOp, str], dest: Any, a: Any, b: Any = 0) -> Any: ...")
             lines.append("    @overload")
             lines.append("    def __call__(self, op_name: Union[LogicOp, str], a: Any, b: Any = 0) -> Any: ...")
-            lines.append("    def __call__(self, op_name: Any, *args: Any) -> Any: ...")
             lines.append("")
             lines.append("    # Unary operations (15)")
-            for u in ("abs", "sign", "log", "log10", "floor", "ceil", "round", "sqrt", "rand", "sin", "cos", "tan", "asin", "acos", "atan"):
+            for u in ("abs", "sign", "log", "log10", "log_10", "floor", "ceil", "round", "sqrt", "rand", "sin", "cos", "tan", "asin", "acos", "atan"):
                 lines.append("    @overload")
                 lines.append(f"    def {u}(self, a: Any) -> Any: ...")
                 lines.append("    @overload")
                 lines.append(f"    def {u}(self, dest: Any, a: Any) -> Any: ...")
-                lines.append(f"    def {u}(self, *args: Any) -> Any: ...")
-            lines.append("    log_10 = log10")
             lines.append("")
             lines.append("    # Binary operations (27)")
             for b in (
@@ -3875,7 +3873,6 @@ def generate_pyi() -> str:
                 lines.append(f"    def {b}(self, a: Any, b: Any) -> Any: ...")
                 lines.append("    @overload")
                 lines.append(f"    def {b}(self, dest: Any, a: Any, b: Any) -> Any: ...")
-                lines.append(f"    def {b}(self, *args: Any) -> Any: ...")
             lines.append("")
             lines.append("op: _OpCallable")
             lines.append("")
@@ -3883,10 +3880,10 @@ def generate_pyi() -> str:
         if name == "unpackcolor":
             lines.append("class ColorChannels(NamedTuple):")
             lines.append('    """Runtime mock result for unpackcolor queries (4-tuple: r, g, b, a)."""')
-            lines.append("    r: float")
-            lines.append("    g: float")
-            lines.append("    b: float")
-            lines.append("    a: float")
+            lines.append("    r: float = 0.0")
+            lines.append("    g: float = 0.0")
+            lines.append("    b: float = 0.0")
+            lines.append("    a: float = 0.0")
             lines.append("")
         idef = INTRINSICS[name]
         if len(idef.signatures) > 1:
@@ -4017,6 +4014,153 @@ def generate_pyi() -> str:
     return "\n".join(lines)
 
 
+def generate_registry_pyi() -> str:
+    """Generate typing stub for mlog.mlog_registry from runtime registry metadata."""
+    lines: List[str] = []
+    lines.append('"""Auto-generated typing stub for mlog.mlog_registry.')
+    lines.append("Single Source of Truth: src/metadata.py and src/mlog_registry.py.")
+    lines.append('"""')
+    lines.append("")
+    lines.append("from dataclasses import dataclass")
+    lines.append("from enum import Enum")
+    lines.append("from typing import Any, Dict, FrozenSet, Iterator, List, Optional")
+    lines.append("from .errors import SourceLocation as SourceLocation")
+    lines.append("")
+    lines.append("def to_snake(name: str) -> str: ...")
+    lines.append("")
+    lines.append("@dataclass(frozen=True)")
+    lines.append("class RegistryEntry:")
+    lines.append("    source_name: str")
+    lines.append("    mlog_token: str")
+    lines.append("    category: str = ''")
+    lines.append("    description: str = ''")
+    lines.append("    arity: int = 0")
+    lines.append("")
+    lines.append("class BaseRegistry:")
+    lines.append("    name: str")
+    lines.append("    entries: List[RegistryEntry]")
+    lines.append("    by_source_name: Dict[str, RegistryEntry]")
+    lines.append("    by_token: Dict[str, RegistryEntry]")
+    lines.append("    def __init__(self, name: str, entries: List[RegistryEntry]) -> None: ...")
+    lines.append("    def contains(self, key: str) -> bool: ...")
+    lines.append("    def get_token(self, key: str) -> Optional[str]: ...")
+    lines.append("    def validate(self, token: str, loc: Optional[SourceLocation] = None) -> str: ...")
+    lines.append("")
+    lines.append("UNARY_LOGIC_OPS: FrozenSet[str]")
+    lines.append("")
+    registry_classes = [
+        "SensorPropertyRegistry",
+        "ControlRegistry",
+        "UnitControlRegistry",
+        "DrawTypeRegistry",
+        "LogicOpRegistry",
+        "ConditionRegistry",
+        "RadarTargetRegistry",
+        "RadarSortRegistry",
+        "BuiltinConstantRegistry",
+        "ItemRegistry",
+        "LiquidRegistry",
+        "UnitTypeRegistry",
+        "TeamRegistry",
+        "OpcodeRegistry",
+        "StatusEffectRegistry",
+        "TileLayerRegistry",
+        "QueryShapeRegistry",
+        "QueryTypeRegistry",
+        "LookupTypeRegistry",
+        "AlignRegistry",
+        "FetchTypeRegistry",
+        "LogicRuleRegistry",
+        "WeatherRegistry",
+        "LogicFxRegistry",
+        "MessageTypeRegistry",
+        "CutsceneActionRegistry",
+        "MarkerTypeRegistry",
+        "MarkerControlRegistry",
+    ]
+    for cls_name in registry_classes:
+        lines.append(f"class {cls_name}(BaseRegistry):")
+        lines.append("    def __init__(self) -> None: ...")
+        if cls_name == "LogicOpRegistry":
+            lines.append("    def get_arity(self, key: str) -> Optional[int]: ...")
+            lines.append("    def is_unary(self, key: str) -> bool: ...")
+            lines.append("    def is_binary(self, key: str) -> bool: ...")
+    lines.append("")
+    reg_instances = [
+        ("REG_SENSOR_PROPERTIES", "SensorPropertyRegistry"),
+        ("REG_CONTROL_PROPERTIES", "ControlRegistry"),
+        ("REG_UNIT_CONTROL", "UnitControlRegistry"),
+        ("REG_DRAW_TYPES", "DrawTypeRegistry"),
+        ("REG_LOGIC_OPS", "LogicOpRegistry"),
+        ("REG_CONDITIONS", "ConditionRegistry"),
+        ("REG_RADAR_TARGETS", "RadarTargetRegistry"),
+        ("REG_RADAR_SORTS", "RadarSortRegistry"),
+        ("REG_BUILTIN_CONSTANTS", "BuiltinConstantRegistry"),
+        ("REG_ITEMS", "ItemRegistry"),
+        ("REG_LIQUIDS", "LiquidRegistry"),
+        ("REG_UNIT_TYPES", "UnitTypeRegistry"),
+        ("REG_TEAMS", "TeamRegistry"),
+        ("REG_OPCODES", "OpcodeRegistry"),
+        ("REG_LOOKUP_TYPES", "LookupTypeRegistry"),
+        ("REG_ALIGN", "AlignRegistry"),
+        ("REG_TILE_LAYERS", "TileLayerRegistry"),
+        ("REG_QUERY_SHAPES", "QueryShapeRegistry"),
+        ("REG_QUERY_TYPES", "QueryTypeRegistry"),
+        ("REG_STATUS_EFFECTS", "StatusEffectRegistry"),
+        ("REG_FETCH_TYPES", "FetchTypeRegistry"),
+        ("REG_LOGIC_RULES", "LogicRuleRegistry"),
+        ("REG_WEATHERS", "WeatherRegistry"),
+        ("REG_LOGIC_FX", "LogicFxRegistry"),
+        ("REG_MESSAGE_TYPES", "MessageTypeRegistry"),
+        ("REG_CUTSCENE_ACTIONS", "CutsceneActionRegistry"),
+        ("REG_MARKER_TYPES", "MarkerTypeRegistry"),
+        ("REG_MARKER_CONTROLS", "MarkerControlRegistry"),
+    ]
+    for var_name, cls_name in reg_instances:
+        lines.append(f"{var_name}: {cls_name}")
+    lines.append("")
+    for enum_name in sorted(ALL_REGISTRY_ENUMS.keys()):
+        enum_cls = ALL_REGISTRY_ENUMS[enum_name]
+        lines.append(f"class {enum_name}(Enum):")
+        members = getattr(enum_cls, "__members__", {})
+        if members:
+            for member_name in sorted(members.keys()):
+                lines.append(f"    {member_name} = ...")
+        else:
+            lines.append("    ...")
+        lines.append("")
+    lines.append("ENUM_CLASS_TO_REGISTRY: Dict[str, BaseRegistry]")
+    lines.append("")
+    lines.append("@dataclass(frozen=True)")
+    lines.append("class BuiltinVarToken:")
+    lines.append("    name: str")
+    lines.append("    token: str")
+    lines.append("    readonly: bool = True")
+    lines.append("    category: str = ''")
+    lines.append("    type: str = 'Any'")
+    lines.append("    doc: str = ''")
+    lines.append("    def __repr__(self) -> str: ...")
+    lines.append("    def __str__(self) -> str: ...")
+    lines.append("    def __hash__(self) -> int: ...")
+    lines.append("    def __eq__(self, other: object) -> bool: ...")
+    lines.append("")
+    lines.append("class _VarsMeta(type):")
+    lines.append("    def __setattr__(cls, name: str, value: object) -> None: ...")
+    lines.append("    def __getattr__(cls, name: str) -> BuiltinVarToken: ...")
+    lines.append("    def __iter__(cls) -> Iterator[BuiltinVarToken]: ...")
+    lines.append("    def __contains__(cls, item: object) -> bool: ...")
+    lines.append("")
+    lines.append("class Vars(metaclass=_VarsMeta):")
+    for spec in sorted(BUILTIN_VARS_SPEC, key=lambda s: str(s["name"])):
+        v_name = str(spec["name"])
+        lines.append(f"    {v_name}: BuiltinVarToken")
+    lines.append("")
+    lines.append("BUILTIN_VARIABLES_DATA: Dict[str, BuiltinVarToken]")
+    lines.append("BUILTIN_TOKEN_TO_VAR: Dict[str, BuiltinVarToken]")
+    lines.append("")
+    return "\n".join(lines)
+
+
 if __name__ == "__main__":
     content = generate_pyi()
     target_paths = ["mlog.pyi", "mlog/__init__.pyi"]
@@ -4027,5 +4171,14 @@ if __name__ == "__main__":
         # when this command runs on Windows.
         with open(p, "w", encoding="utf-8", newline="") as f:
             f.write(content)
+
+    reg_content = generate_registry_pyi()
+    reg_paths = ["mlog/mlog_registry.pyi"]
+    if os.path.exists("src"):
+        reg_paths.append("src/mlog_registry.pyi")
+    for p in reg_paths:
+        with open(p, "w", encoding="utf-8", newline="") as f:
+            f.write(reg_content)
+
     print("Updated mlog stubs successfully.")
 

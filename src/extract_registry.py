@@ -283,4 +283,5 @@ if __name__ == "__main__":
     generate_registry_data_file(data, output_path)
     print(f"Generated {output_path} with:")
     for k, v in data.items():
-        print(f"  {k}: {len(v)} items")
+        if isinstance(v, (list, dict, set, tuple)):
+            print(f"  {k}: {len(v)} items")
