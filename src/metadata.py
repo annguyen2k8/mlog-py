@@ -3224,6 +3224,7 @@ MLOG_EXPORTS: Set[str] = (
         "analyze_project",
         "build_analysis_trace",
         "build_call_graph",
+        "build_project_call_graph",
         "CacheOptions",
         "CacheStats",
         "CallEdge",
@@ -3329,7 +3330,8 @@ def generate_pyi() -> str:
         "UnknownContentReference as UnknownContentReference, "
         "analyze_content as analyze_content, "
         "analyze_project as analyze_project, "
-        "build_call_graph as build_call_graph)"
+        "build_call_graph as build_call_graph, "
+        "build_project_call_graph as build_project_call_graph)"
     )
     lines.append(
         "from mlog.content_cache import ("

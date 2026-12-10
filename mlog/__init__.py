@@ -150,6 +150,7 @@ from .content_analyzer import (
     analyze_content,
     analyze_project,
     build_call_graph,
+    build_project_call_graph,
 )
 from .content_cache import (
     AnalysisCache,

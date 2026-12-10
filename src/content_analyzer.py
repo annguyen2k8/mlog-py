@@ -30,8 +30,12 @@ from .content_dataflow import (
     InterproceduralStats,
     ProvenanceKind,
     analyze_mlog_with_dataflow,
+    analyze_python_project_interprocedural,
     analyze_python_with_dataflow,
     build_call_graph,
+    build_project_call_graph,
+    compute_project_dependency_fingerprints,
+    resolve_project_modules,
 )
 from .content_explain import (
     AnalysisTrace,
@@ -935,6 +939,8 @@ class ProjectContentReport:
     skipped_files: Tuple[SkippedFile, ...]
     graph: ProjectDependencyGraph
     cache_stats: Optional[CacheStats] = None
+    call_graph: Optional[CallGraph] = None
+    interprocedural_stats: Optional[InterproceduralStats] = None
 
     def by_category(self, category: Union[ContentType, str]) -> Tuple[ProjectContentDependency, ...]:
         """Return project dependencies belonging to *category*."""
@@ -1286,6 +1292,8 @@ def _analyze_project_internal(
 
     cache_hits = 0
     cache_misses = 0
+    project_call_graph: Optional[CallGraph] = None
+    project_ip_stats: Optional[InterproceduralStats] = None
 
     if cache_obj is not None and cache_obj._batch_depth == 0:
         cache_obj.reset_run_counters()
@@ -1296,44 +1304,298 @@ def _analyze_project_internal(
         else nullcontext()
     )
     with batch_ctx:
-        for fpath in candidate_files:
-            display_path = (
-                fpath.relative_to(root_path).as_posix()
-                if root_path is not None
-                else fpath.as_posix()
-            )
-            try:
-                text = fpath.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError) as exc:
-                skipped.append(
-                    SkippedFile(
-                        path=display_path,
-                        reason="unreadable",
-                        message=str(exc),
+        if effective_interproc:
+            loaded_entries: List[Tuple[Path, str, str, str, str]] = []
+            parsed_py_trees: Dict[str, ast.Module] = {}
+            hashes_by_rel: Dict[str, str] = {}
+            py_abs_paths: List[Path] = []
+            py_rel_to_path: Dict[str, Path] = {}
+
+            for fpath in candidate_files:
+                display_path = (
+                    fpath.relative_to(root_path).as_posix()
+                    if root_path is not None
+                    else fpath.as_posix()
+                )
+                try:
+                    text = fpath.read_text(encoding="utf-8")
+                except (OSError, UnicodeDecodeError) as exc:
+                    skipped.append(
+                        SkippedFile(
+                            path=display_path,
+                            reason="unreadable",
+                            message=str(exc),
+                        )
                     )
-                )
-                continue
+                    continue
+                mode = "mlog" if fpath.suffix.lower() == ".mlog" else "python"
+                content_hash = hash_source_content(text)
+                if mode == "python":
+                    try:
+                        tree = ast.parse(text, filename=display_path)
+                    except Exception as exc:
+                        skipped.append(
+                            SkippedFile(
+                                path=display_path,
+                                reason="parse_error",
+                                message=str(exc),
+                            )
+                        )
+                        continue
+                    parsed_py_trees[display_path] = tree
+                    hashes_by_rel[display_path] = content_hash
+                    py_abs_paths.append(fpath)
+                    py_rel_to_path[display_path] = fpath
+                loaded_entries.append((fpath, display_path, text, mode, content_hash))
 
-            mode = "mlog" if fpath.suffix.lower() == ".mlog" else "python"
-            content_hash = hash_source_content(text) if cache_obj is not None else ""
-            ckey = ""
+            mod_path_aliases: Optional[Dict[str, str]] = None
+            if root_path is None and py_abs_paths:
+                try:
+                    if len(py_abs_paths) == 1:
+                        common_parent = py_abs_paths[0].resolve().parent
+                    else:
+                        common_parent = Path(
+                            os.path.commonpath([str(p.resolve()) for p in py_abs_paths])
+                        )
+                        if common_parent.is_file():
+                            common_parent = common_parent.parent
+                    mod_path_aliases = {
+                        rel: p.resolve().relative_to(common_parent).as_posix()
+                        for rel, p in py_rel_to_path.items()
+                    }
+                except ValueError:
+                    mod_path_aliases = None
 
-            rep: Optional[ContentDependencyReport] = None
-            if cache_obj is not None:
-                ckey = cache_obj.build_key(
-                    kind="analysis",
-                    file_key=display_path,
-                    content_hash=content_hash,
-                    extension=fpath.suffix,
-                    mode=mode,
-                    dataflow=effective_dataflow,
-                    explain=effective_explain,
-                    registry_fingerprint=reg_fp,
-                    interprocedural=effective_interproc,
+            resolution = (
+                resolve_project_modules(parsed_py_trees, module_path_aliases=mod_path_aliases)
+                if parsed_py_trees
+                else None
+            )
+            if resolution is not None:
+                project_call_graph = resolution.call_graph
+                dep_fps = compute_project_dependency_fingerprints(resolution, hashes_by_rel)
+            else:
+                dep_fps = {}
+
+            acc_by_rel: Dict[str, _ReportAccumulator] = {}
+            pending_put_keys: Dict[str, Tuple[str, str]] = {}
+            missed_mod_ids: Set[str] = set()
+            py_meta_tmp: Dict[str, Tuple[str, str, str, str]] = {}
+
+            for fpath, display_path, text, mode, content_hash in loaded_entries:
+                ckey = ""
+                rep = None
+                if mode == "python":
+                    dep_fp = dep_fps.get(display_path, (content_hash, set()))[0]
+                    if cache_obj is not None:
+                        ckey = cache_obj.build_key(
+                            kind="analysis",
+                            file_key=display_path,
+                            content_hash=content_hash,
+                            extension=fpath.suffix,
+                            mode=mode,
+                            dataflow=effective_dataflow,
+                            explain=effective_explain,
+                            registry_fingerprint=reg_fp,
+                            interprocedural=True,
+                            dependency_fingerprint=dep_fp,
+                        )
+                        rep = cache_obj.get_analysis(ckey, default_root=default_cache_root)
+                        if rep is not None:
+                            cache_hits += 1
+                            file_reports[display_path] = rep
+                        else:
+                            cache_misses += 1
+                            acc_by_rel[display_path] = _ReportAccumulator()
+                            pending_put_keys[display_path] = (ckey, content_hash)
+                            if resolution is not None and display_path in resolution.mod_by_rel_path:
+                                missed_mod_ids.add(resolution.mod_by_rel_path[display_path])
+                    else:
+                        acc_by_rel[display_path] = _ReportAccumulator()
+                        if resolution is not None and display_path in resolution.mod_by_rel_path:
+                            missed_mod_ids.add(resolution.mod_by_rel_path[display_path])
+                    py_meta_tmp[display_path] = (text, content_hash, fpath.suffix, ckey)
+                else:
+                    if cache_obj is not None:
+                        ckey = cache_obj.build_key(
+                            kind="analysis",
+                            file_key=display_path,
+                            content_hash=content_hash,
+                            extension=fpath.suffix,
+                            mode=mode,
+                            dataflow=effective_dataflow,
+                            explain=effective_explain,
+                            registry_fingerprint=reg_fp,
+                            interprocedural=True,
+                        )
+                        rep = cache_obj.get_analysis(ckey, default_root=default_cache_root)
+                        if rep is not None:
+                            cache_hits += 1
+                        else:
+                            try:
+                                rep = analyze_content(
+                                    text,
+                                    mode=mode,
+                                    filename=display_path,
+                                    dataflow=effective_dataflow,
+                                    options=options,
+                                    interprocedural=True,
+                                )
+                            except Exception as exc:
+                                skipped.append(
+                                    SkippedFile(
+                                        path=display_path,
+                                        reason="parse_error",
+                                        message=str(exc),
+                                    )
+                                )
+                                continue
+                            cache_misses += 1
+                            cache_obj.put_analysis(ckey, display_path, rep, default_root=default_cache_root)
+                    else:
+                        try:
+                            rep = analyze_content(
+                                text,
+                                mode=mode,
+                                filename=display_path,
+                                dataflow=effective_dataflow,
+                                options=options,
+                                interprocedural=True,
+                            )
+                        except Exception as exc:
+                            skipped.append(
+                                SkippedFile(
+                                    path=display_path,
+                                    reason="parse_error",
+                                    message=str(exc),
+                                )
+                            )
+                            continue
+                    file_reports[display_path] = rep
+                    py_meta_tmp[display_path] = (text, content_hash, fpath.suffix, ckey)
+
+            if resolution is not None:
+                if missed_mod_ids:
+                    project_ip_stats = analyze_python_project_interprocedural(
+                        resolution,
+                        acc_by_rel,
+                        target_modules=missed_mod_ids,
+                        token_index_fn=_get_token_index,
+                        non_content_tokens=_get_non_content_builtin_tokens(),
+                    )
+                    for display_path, acc in acc_by_rel.items():
+                        built_rep = acc.build(source_kind="python", dataflow_enabled=True)
+                        file_reports[display_path] = built_rep
+                        if cache_obj is not None and display_path in pending_put_keys:
+                            ckey_p, _ch = pending_put_keys[display_path]
+                            cache_obj.put_analysis(ckey_p, display_path, built_rep, default_root=default_cache_root)
+                else:
+                    cg = resolution.call_graph
+                    node_names: Set[str] = set(cg.functions) | set(cg.modules)
+                    for edge in cg.edges:
+                        node_names.add(edge.caller)
+                        node_names.add(edge.callee)
+                    res_e = sum(1 for e in cg.edges if e.resolved)
+                    cross_e = sum(
+                        1
+                        for e in cg.edges
+                        if e.resolved and e.callee_module is not None and e.callee_module != e.caller_module
+                    )
+                    project_ip_stats = InterproceduralStats(
+                        function_count=len(cg.functions),
+                        summary_count=0,
+                        call_graph_nodes=len(node_names),
+                        call_graph_edges=len(cg.edges),
+                        resolved_edges=res_e,
+                        unresolved_edges=len(cg.edges) - res_e,
+                        recursive_functions=len(cg.recursive_functions),
+                        scc_count=len(cg.sccs),
+                        total_iterations=0,
+                        module_count=len(resolution.modules_by_id),
+                        import_edges=len(cg.import_edges),
+                        cross_module_edges=cross_e,
+                    )
+
+            for _fp, display_path, _txt, _mode, content_hash in loaded_entries:
+                if display_path not in file_reports:
+                    continue
+                rep = file_reports[display_path]
+                if cache_obj is not None:
+                    curr_hashes[display_path] = content_hash
+                file_meta[display_path] = py_meta_tmp[display_path]
+                analyzed_files.append(display_path)
+                file_to_content[display_path] = tuple(dep.content for dep in rep.dependencies)
+                file_to_unknown[display_path] = rep.unknown_references
+                if rep.unknown_references:
+                    unknown_by_file[display_path] = rep.unknown_references
+                for dep in rep.dependencies:
+                    key = (dep.category, dep.name)
+                    if key not in agg_deps:
+                        agg_deps[key] = (dep.content, [], [])
+                    agg_deps[key][1].append(display_path)
+                    agg_deps[key][2].extend(dep.locations)
+                    cat_buckets.setdefault(dep.category, {})[dep.name] = dep.content
+                    content_to_files.setdefault(key, []).append(display_path)
+        else:
+            for fpath in candidate_files:
+                display_path = (
+                    fpath.relative_to(root_path).as_posix()
+                    if root_path is not None
+                    else fpath.as_posix()
                 )
-                rep = cache_obj.get_analysis(ckey, default_root=default_cache_root)
-                if rep is not None:
-                    cache_hits += 1
+                try:
+                    text = fpath.read_text(encoding="utf-8")
+                except (OSError, UnicodeDecodeError) as exc:
+                    skipped.append(
+                        SkippedFile(
+                            path=display_path,
+                            reason="unreadable",
+                            message=str(exc),
+                        )
+                    )
+                    continue
+
+                mode = "mlog" if fpath.suffix.lower() == ".mlog" else "python"
+                content_hash = hash_source_content(text) if cache_obj is not None else ""
+                ckey = ""
+
+                rep = None
+                if cache_obj is not None:
+                    ckey = cache_obj.build_key(
+                        kind="analysis",
+                        file_key=display_path,
+                        content_hash=content_hash,
+                        extension=fpath.suffix,
+                        mode=mode,
+                        dataflow=effective_dataflow,
+                        explain=effective_explain,
+                        registry_fingerprint=reg_fp,
+                        interprocedural=effective_interproc,
+                    )
+                    rep = cache_obj.get_analysis(ckey, default_root=default_cache_root)
+                    if rep is not None:
+                        cache_hits += 1
+                    else:
+                        try:
+                            rep = analyze_content(
+                                text,
+                                mode=mode,
+                                filename=display_path,
+                                dataflow=effective_dataflow,
+                                options=options,
+                                interprocedural=effective_interproc,
+                            )
+                        except Exception as exc:
+                            skipped.append(
+                                SkippedFile(
+                                    path=display_path,
+                                    reason="parse_error",
+                                    message=str(exc),
+                                )
+                            )
+                            continue
+                        cache_misses += 1
+                        cache_obj.put_analysis(ckey, display_path, rep, default_root=default_cache_root)
                 else:
                     try:
                         rep = analyze_content(
@@ -1353,46 +1615,25 @@ def _analyze_project_internal(
                             )
                         )
                         continue
-                    cache_misses += 1
-                    cache_obj.put_analysis(ckey, display_path, rep, default_root=default_cache_root)
-            else:
-                try:
-                    rep = analyze_content(
-                        text,
-                        mode=mode,
-                        filename=display_path,
-                        dataflow=effective_dataflow,
-                        options=options,
-                        interprocedural=effective_interproc,
-                    )
-                except Exception as exc:
-                    skipped.append(
-                        SkippedFile(
-                            path=display_path,
-                            reason="parse_error",
-                            message=str(exc),
-                        )
-                    )
-                    continue
 
-            if cache_obj is not None:
-                curr_hashes[display_path] = content_hash
-            file_meta[display_path] = (text, content_hash, fpath.suffix, ckey)
-            analyzed_files.append(display_path)
-            file_reports[display_path] = rep
-            file_to_content[display_path] = tuple(dep.content for dep in rep.dependencies)
-            file_to_unknown[display_path] = rep.unknown_references
-            if rep.unknown_references:
-                unknown_by_file[display_path] = rep.unknown_references
+                if cache_obj is not None:
+                    curr_hashes[display_path] = content_hash
+                file_meta[display_path] = (text, content_hash, fpath.suffix, ckey)
+                analyzed_files.append(display_path)
+                file_reports[display_path] = rep
+                file_to_content[display_path] = tuple(dep.content for dep in rep.dependencies)
+                file_to_unknown[display_path] = rep.unknown_references
+                if rep.unknown_references:
+                    unknown_by_file[display_path] = rep.unknown_references
 
-            for dep in rep.dependencies:
-                key = (dep.category, dep.name)
-                if key not in agg_deps:
-                    agg_deps[key] = (dep.content, [], [])
-                agg_deps[key][1].append(display_path)
-                agg_deps[key][2].extend(dep.locations)
-                cat_buckets.setdefault(dep.category, {})[dep.name] = dep.content
-                content_to_files.setdefault(key, []).append(display_path)
+                for dep in rep.dependencies:
+                    key = (dep.category, dep.name)
+                    if key not in agg_deps:
+                        agg_deps[key] = (dep.content, [], [])
+                    agg_deps[key][1].append(display_path)
+                    agg_deps[key][2].extend(dep.locations)
+                    cat_buckets.setdefault(dep.category, {})[dep.name] = dep.content
+                    content_to_files.setdefault(key, []).append(display_path)
 
         prev_snapshot: Dict[str, str] = {}
         if cache_obj is not None:
@@ -1468,6 +1709,8 @@ def _analyze_project_internal(
         skipped_files=tuple(skipped),
         graph=graph,
         cache_stats=stats,
+        call_graph=project_call_graph,
+        interprocedural_stats=project_ip_stats,
     )
     return report, file_meta, default_cache_root, cache_obj
 
@@ -1518,4 +1761,5 @@ __all__ = [
     "analyze_content",
     "analyze_project",
     "build_call_graph",
+    "build_project_call_graph",
 ]

@@ -1433,6 +1433,7 @@ def validate_project(
                     explain=effective_explain,
                     registry_fingerprint=reg_fp,
                     interprocedural=effective_interproc,
+                    dependency_fingerprint=ckey if effective_interproc else "",
                 )
                 val_rep = cache_obj.get_validation(
                     vkey,

@@ -2415,8 +2415,11 @@ class AnalysisCache:
         explain: bool,
         registry_fingerprint: str,
         interprocedural: bool = False,
+        dependency_fingerprint: str = "",
     ) -> str:
-        ip_suffix = "|1" if interprocedural else ""
+        ip_suffix = ""
+        if interprocedural:
+            ip_suffix = f"|1|{dependency_fingerprint}" if dependency_fingerprint else "|1"
         raw = (
             f"{CACHE_SCHEMA_VERSION}|{ANALYZER_CACHE_VERSION}|{MINDUSTRY_VERSION}|"
             f"{registry_fingerprint}|{kind}|{file_key}|{extension.lower()}|"
