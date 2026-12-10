@@ -34,10 +34,17 @@ if __name__ == "__main__":
         val2 = validate_project(root, options=opts, cache=cache)
         print("Warm run stats:", val2.cache_stats.to_dict() if val2.cache_stats else None)
 
-        # 3. Modify one file (same byte length: "copper" -> "thorium"? "copper"(6) -> "metaglass"; or "copper" -> "lead")
+        # 3. Modify one file (same byte length: "copper" -> "lead")
         (root / "miner.py").write_text(
             "from mlog import content, ulocate\nore = content.items.lead\nulocate.ore(ore)\n",
             encoding="utf-8",
         )
         dep3 = analyze_project(root, options=opts, cache=cache)
         print("After modifying miner.py:", dep3.cache_stats.to_dict() if dep3.cache_stats else None)
+
+        # 4. Opt-in SQLite WAL backend (recommended for multi-process concurrent writers)
+        sqlite_cache = AnalysisCache(
+            CacheOptions(persist=True, cache_dir=root / ".mlog_cache_sqlite", backend="sqlite")
+        )
+        val_sq = validate_project(root, options=opts, cache=sqlite_cache)
+        print("SQLite cold stats:", val_sq.cache_stats.to_dict() if val_sq.cache_stats else None)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import difflib
 import json
+from contextlib import nullcontext
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -36,6 +37,7 @@ from .content_cache import (
     AnalysisCache,
     CacheOptions,
     CacheStats,
+    resolve_cache_arg,
 )
 from .content_dataflow import (
     AbstractVal,
@@ -1368,39 +1370,66 @@ def validate_project(
         (options.dataflow or options.explain) if options is not None else dataflow
     )
     effective_explain = options.explain if options is not None else False
-    project_report, file_meta, default_cache_root, cache_obj = _analyze_project_internal(
-        target,
-        recursive=recursive,
-        exclude_dirs=exclude_dirs,
-        extensions=extensions,
-        dataflow=effective_dataflow,
-        options=options,
-        cache=cache,
-    )
+    resolved_cache = resolve_cache_arg(cache)
+    if resolved_cache is not None:
+        resolved_cache.reset_run_counters()
 
-    file_reports: Dict[str, ContentValidationReport] = {}
-    all_diags: List[ContentDiagnostic] = []
-    val_hits = 0
-    val_misses = 0
-    reg_fp = cache_obj.current_registry_fingerprint() if cache_obj is not None else ""
+    outer_ctx = resolved_cache.batch() if resolved_cache is not None else nullcontext()
+    with outer_ctx:
+        project_report, file_meta, default_cache_root, cache_obj = _analyze_project_internal(
+            target,
+            recursive=recursive,
+            exclude_dirs=exclude_dirs,
+            extensions=extensions,
+            dataflow=effective_dataflow,
+            options=options,
+            cache=resolved_cache,
+        )
 
-    for rel_path, dep_rep in sorted(project_report.file_reports.items()):
-        text, content_hash, suffix = file_meta[rel_path]
-        val_rep: Optional[ContentValidationReport] = None
-        if cache_obj is not None:
-            vkey = cache_obj.build_key(
-                kind="validation",
-                file_key=rel_path,
-                content_hash=content_hash,
-                extension=suffix,
-                mode=dep_rep.source_kind,
-                dataflow=effective_dataflow,
-                explain=effective_explain,
-                registry_fingerprint=reg_fp,
-            )
-            val_rep = cache_obj.get_validation(vkey, default_root=default_cache_root)
-            if val_rep is not None:
-                val_hits += 1
+        file_reports: Dict[str, ContentValidationReport] = {}
+        all_diags: List[ContentDiagnostic] = []
+        val_hits = 0
+        val_misses = 0
+        reg_fp = cache_obj.current_registry_fingerprint() if cache_obj is not None else ""
+
+        for rel_path, dep_rep in sorted(project_report.file_reports.items()):
+            text, content_hash, suffix, ckey = file_meta[rel_path]
+            val_rep: Optional[ContentValidationReport] = None
+            if cache_obj is not None:
+                vkey = cache_obj.build_key(
+                    kind="validation",
+                    file_key=rel_path,
+                    content_hash=content_hash,
+                    extension=suffix,
+                    mode=dep_rep.source_kind,
+                    dataflow=effective_dataflow,
+                    explain=effective_explain,
+                    registry_fingerprint=reg_fp,
+                )
+                val_rep = cache_obj.get_validation(
+                    vkey,
+                    default_root=default_cache_root,
+                    dependency_report=dep_rep,
+                    analysis_digest=ckey,
+                )
+                if val_rep is not None:
+                    val_hits += 1
+                else:
+                    val_rep = _validate_from_dependency_report(
+                        text,
+                        dep_rep,
+                        resolved_mode=dep_rep.source_kind,
+                        filename=rel_path,
+                        dataflow=effective_dataflow,
+                    )
+                    val_misses += 1
+                    cache_obj.put_validation(
+                        vkey,
+                        rel_path,
+                        val_rep,
+                        default_root=default_cache_root,
+                        analysis_digest=ckey,
+                    )
             else:
                 val_rep = _validate_from_dependency_report(
                     text,
@@ -1409,18 +1438,8 @@ def validate_project(
                     filename=rel_path,
                     dataflow=effective_dataflow,
                 )
-                val_misses += 1
-                cache_obj.put_validation(vkey, rel_path, val_rep, default_root=default_cache_root)
-        else:
-            val_rep = _validate_from_dependency_report(
-                text,
-                dep_rep,
-                resolved_mode=dep_rep.source_kind,
-                filename=rel_path,
-                dataflow=effective_dataflow,
-            )
-        file_reports[rel_path] = val_rep
-        all_diags.extend(val_rep.diagnostics)
+            file_reports[rel_path] = val_rep
+            all_diags.extend(val_rep.diagnostics)
 
     for sf in project_report.skipped_files:
         sev = (
@@ -1479,6 +1498,9 @@ def validate_project(
             unchanged_files=a_stats.unchanged_files,
             total_cached_entries=cache_obj.total_mem_entries,
             persisted=cache_obj.options.persist,
+            backend=cache_obj.active_backend_name,
+            corrupt_entries_ignored=cache_obj.corrupt_entries_ignored,
+            disk_errors=cache_obj.disk_errors,
         )
         cache_obj.last_stats = combined_stats
 

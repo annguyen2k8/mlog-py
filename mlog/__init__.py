@@ -573,16 +573,27 @@ def _prepare_cli_cache(args: argparse.Namespace) -> Optional[AnalysisCache]:
 
     target_p = _Path(args.target)
     default_root = target_p if target_p.is_dir() else (target_p.parent if target_p.exists() else _Path.cwd())
+    backend = getattr(args, "cache_backend", "json")
     if getattr(args, "clear_cache", False):
         tmp_cache = AnalysisCache(
-            CacheOptions(enabled=True, persist=True, cache_dir=getattr(args, "cache_dir", None))
+            CacheOptions(
+                enabled=True,
+                persist=True,
+                cache_dir=getattr(args, "cache_dir", None),
+                backend=backend,
+            )
         )
         tmp_cache.clear(default_root=default_root)
     if getattr(args, "no_cache", False):
         return None
     if getattr(args, "cache", False) or getattr(args, "cache_dir", None) is not None:
         return AnalysisCache(
-            CacheOptions(enabled=True, persist=True, cache_dir=getattr(args, "cache_dir", None))
+            CacheOptions(
+                enabled=True,
+                persist=True,
+                cache_dir=getattr(args, "cache_dir", None),
+                backend=backend,
+            )
         )
     return None
 
@@ -592,10 +603,11 @@ def _print_cli_cache_stats(stats: Optional[CacheStats]) -> None:
         return
     _cli_print(
         (
-            f"Cache stats: hits={stats.hits} misses={stats.misses} "
+            f"Cache stats ({stats.backend}): hits={stats.hits} misses={stats.misses} "
             f"val_hits={stats.validation_hits} val_misses={stats.validation_misses} "
             f"added={len(stats.added_files)} modified={len(stats.modified_files)} "
-            f"removed={len(stats.removed_files)} unchanged={len(stats.unchanged_files)}"
+            f"removed={len(stats.removed_files)} unchanged={len(stats.unchanged_files)} "
+            f"corrupt_ignored={stats.corrupt_entries_ignored} disk_errors={stats.disk_errors}"
         ),
         file=sys.stderr,
     )
@@ -884,6 +896,12 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         help="Directory path for persistent analysis cache (default: <target>/.mlog_cache)",
     )
     analyze_p.add_argument(
+        "--cache-backend",
+        choices=("json", "sqlite"),
+        default="json",
+        help="Persistent cache storage backend: json (default) or sqlite (opt-in)",
+    )
+    analyze_p.add_argument(
         "--cache-stats",
         action="store_true",
         help="Print cache hit/miss and file-change statistics to stderr",
@@ -960,6 +978,12 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         "--cache-dir",
         default=None,
         help="Directory path for persistent analysis cache (default: <target>/.mlog_cache)",
+    )
+    validate_p.add_argument(
+        "--cache-backend",
+        choices=("json", "sqlite"),
+        default="json",
+        help="Persistent cache storage backend: json (default) or sqlite (opt-in)",
     )
     validate_p.add_argument(
         "--cache-stats",
