@@ -855,5 +855,8 @@ class Vars(metaclass=_VarsMeta):
     waveNumber: BuiltinVarToken
     waveTime: BuiltinVarToken
 
+BUILTIN_CONSTANTS: List[str]
+SENSEABLE_PROPERTIES: List[str]
+SENSEABLE_PROPERTIES_PRIVILEGED: List[str]
 BUILTIN_VARIABLES_DATA: Dict[str, BuiltinVarToken]
 BUILTIN_TOKEN_TO_VAR: Dict[str, BuiltinVarToken]

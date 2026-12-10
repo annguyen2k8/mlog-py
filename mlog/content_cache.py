@@ -22,6 +22,7 @@ from typing import (
     IO,
     Iterator,
     List,
+    Literal,
     Optional,
     Set,
     Tuple,
@@ -252,18 +253,99 @@ def _serialize_loc(loc: ContentReferenceLocation) -> Dict[str, Any]:
     return loc.to_dict()
 
 
-def _deserialize_loc(raw: Any) -> ContentReferenceLocation:
-    d = _req_dict(raw, "location")
-    return ContentReferenceLocation(
-        filename=_req_str(d, "filename"),
-        line=_req_int(d, "line", non_negative=True),
-        column=_opt_int(d, "column", 0) or 0,
-        address=_opt_int(d, "address"),
-        opcode=_opt_str(d, "opcode"),
-        context=_opt_str(d, "context", "") or "",
-        end_line=_opt_int(d, "end_line"),
-        end_column=_opt_int(d, "end_column"),
-    )
+def _deserialize_loc(
+    raw: Any,
+    loc_memo: Optional[Dict[Tuple[Any, ...], ContentReferenceLocation]] = None,
+) -> ContentReferenceLocation:
+    if not isinstance(raw, dict):
+        raise ValueError("Expected dict for location")
+    fn = raw.get("filename")
+    line = raw.get("line")
+    col = raw.get("column", 0)
+    addr = raw.get("address")
+    op = raw.get("opcode")
+    ctx = raw.get("context", "")
+    eln = raw.get("end_line")
+    ecol = raw.get("end_column")
+    if (
+        not isinstance(fn, str)
+        or type(line) is not int
+        or line < 0
+        or type(col) is not int
+        or (addr is not None and type(addr) is not int)
+        or (op is not None and not isinstance(op, str))
+        or (ctx is not None and not isinstance(ctx, str))
+        or (eln is not None and type(eln) is not int)
+        or (ecol is not None and type(ecol) is not int)
+    ):
+        raise ValueError("Invalid location fields")
+    ctx_s = ctx if ctx is not None else ""
+    if loc_memo is not None:
+        lk = (fn, line, col, addr, op, ctx_s, eln, ecol)
+        cached = loc_memo.get(lk)
+        if cached is not None:
+            return cached
+        loc = ContentReferenceLocation(fn, line, col, addr, op, ctx_s, eln, ecol)
+        loc_memo[lk] = loc
+        return loc
+    return ContentReferenceLocation(fn, line, col, addr, op, ctx_s, eln, ecol)
+
+
+def _deserialize_loc_arr(
+    arr: Any,
+    filenames: List[str],
+    loc_memo: Dict[Tuple[Any, ...], ContentReferenceLocation],
+) -> ContentReferenceLocation:
+    if not isinstance(arr, list):
+        raise ValueError("Expected list for compact location")
+    n = len(arr)
+    if n not in (3, 6, 8):
+        raise ValueError("Invalid compact location length")
+    fn_idx = arr[0]
+    line = arr[1]
+    col = arr[2]
+    if (
+        type(fn_idx) is not int
+        or fn_idx < 0
+        or fn_idx >= len(filenames)
+        or type(line) is not int
+        or line < 0
+        or type(col) is not int
+    ):
+        raise ValueError("Invalid compact location header")
+    if n == 3:
+        addr = None
+        op = None
+        ctx = ""
+        eln = None
+        ecol = None
+    else:
+        addr = arr[3]
+        op = arr[4]
+        ctx = arr[5]
+        if (
+            (addr is not None and type(addr) is not int)
+            or (op is not None and not isinstance(op, str))
+            or not isinstance(ctx, str)
+        ):
+            raise ValueError("Invalid compact location span fields")
+        if n == 6:
+            eln = None
+            ecol = None
+        else:
+            eln = arr[6]
+            ecol = arr[7]
+            if (eln is not None and type(eln) is not int) or (
+                ecol is not None and type(ecol) is not int
+            ):
+                raise ValueError("Invalid compact location end span")
+    lk = (fn_idx, line, col, addr, op, ctx, eln, ecol)
+    cached = loc_memo.get(lk)
+    if cached is not None:
+        return cached
+    loc = ContentReferenceLocation(filenames[fn_idx], line, col, addr, op, ctx, eln, ecol)
+    loc_memo[lk] = loc
+    return loc
 
 
 def _serialize_cdef_ref(cdef: ContentDef) -> Dict[str, str]:
@@ -300,25 +382,44 @@ def _serialize_step_table(
 
     def _intern(step: ExplanationStep) -> int:
         sid = id(step)
-        if sid in id_to_idx:
-            return id_to_idx[sid]
-        input_ids = [_intern(inp) for inp in step.inputs]
-        cand_ids = [[cand, _intern(cstep)] for cand, cstep in step.candidate_sources]
-        idx = len(table)
-        id_to_idx[sid] = idx
-        table.append(
-            {
-                "kind": step.kind.value,
-                "location": _serialize_loc(step.location),
-                "expression": step.expression,
-                "detail": step.detail,
-                "output": step.output,
-                "reason_code": step.reason_code,
-                "inputs": input_ids,
-                "candidate_sources": cand_ids,
-            }
-        )
-        return idx
+        existing = id_to_idx.get(sid)
+        if existing is not None:
+            return existing
+        stack: List[Tuple[ExplanationStep, bool]] = [(step, False)]
+        while stack:
+            cur, expanded = stack.pop()
+            csid = id(cur)
+            if csid in id_to_idx:
+                continue
+            if not expanded:
+                stack.append((cur, True))
+                for inp in cur.inputs:
+                    if id(inp) not in id_to_idx:
+                        stack.append((inp, False))
+                for _cand, cstep in cur.candidate_sources:
+                    if id(cstep) not in id_to_idx:
+                        stack.append((cstep, False))
+            else:
+                input_ids = [id_to_idx[id(inp)] for inp in cur.inputs]
+                cand_ids = [
+                    [cand, id_to_idx[id(cstep)]]
+                    for cand, cstep in cur.candidate_sources
+                ]
+                idx = len(table)
+                id_to_idx[csid] = idx
+                table.append(
+                    {
+                        "kind": cur.kind.value,
+                        "location": _serialize_loc(cur.location),
+                        "expression": cur.expression,
+                        "detail": cur.detail,
+                        "output": cur.output,
+                        "reason_code": cur.reason_code,
+                        "inputs": input_ids,
+                        "candidate_sources": cand_ids,
+                    }
+                )
+        return id_to_idx[sid]
 
     roots: List[Optional[int]] = [
         _intern(step) if step is not None else None for step in steps
@@ -326,48 +427,206 @@ def _serialize_step_table(
     return table, roots
 
 
-def _deserialize_step_table(table: Any) -> List[ExplanationStep]:
-    rows = _req_list(table, "step_table")
-    built: List[ExplanationStep] = []
-    for raw in rows:
-        d = _req_dict(raw, "step")
-        kind_s = _req_str(d, "kind")
-        kind = _PROVENANCE_BY_VALUE.get(kind_s)
-        if kind is None:
+def _validate_step_table_dict_fast(rows: Any) -> List[Dict[str, Any]]:
+    if not isinstance(rows, list):
+        raise ValueError("Expected list for step_table")
+    for idx, d in enumerate(rows):
+        if not isinstance(d, dict):
+            raise ValueError("Expected dict for step")
+        kind_s = d.get("kind")
+        if not isinstance(kind_s, str) or kind_s not in _PROVENANCE_BY_VALUE:
             raise ValueError(f"Unknown ProvenanceKind: {kind_s!r}")
+        if not isinstance(d.get("expression"), str) or not isinstance(d.get("detail"), str):
+            raise ValueError("Invalid step expression/detail")
+        raw_inps = d.get("inputs")
+        if raw_inps is not None:
+            if not isinstance(raw_inps, list):
+                raise ValueError("Expected list for step.inputs")
+            for inp_idx in raw_inps:
+                if type(inp_idx) is not int or inp_idx < 0 or inp_idx >= idx:
+                    raise ValueError(f"Invalid step input index: {inp_idx!r}")
+        raw_cands = d.get("candidate_sources")
+        if raw_cands is not None:
+            if not isinstance(raw_cands, list):
+                raise ValueError("Expected list for step.candidate_sources")
+            for pair in raw_cands:
+                if not isinstance(pair, list) or len(pair) != 2 or not isinstance(pair[0], str):
+                    raise ValueError("Invalid candidate_sources entry")
+                c_idx = pair[1]
+                if type(c_idx) is not int or c_idx < 0 or c_idx >= idx:
+                    raise ValueError(f"Invalid candidate step index: {c_idx!r}")
+    return rows
 
-        raw_inps = _req_list(d.get("inputs", []), "step.inputs")
-        inps: List[ExplanationStep] = []
-        for idx_val in raw_inps:
-            if type(idx_val) is not int or idx_val < 0 or idx_val >= len(built):
-                raise ValueError(f"Invalid step input index: {idx_val!r}")
-            inps.append(built[idx_val])
 
-        raw_cands = _req_list(d.get("candidate_sources", []), "step.candidate_sources")
-        cands: List[Tuple[str, ExplanationStep]] = []
-        for pair in raw_cands:
-            if not isinstance(pair, list) or len(pair) != 2:
-                raise ValueError("Invalid candidate_sources entry")
-            if not isinstance(pair[0], str):
-                raise ValueError("Invalid candidate source name")
-            c_idx = pair[1]
-            if type(c_idx) is not int or c_idx < 0 or c_idx >= len(built):
-                raise ValueError(f"Invalid candidate step index: {c_idx!r}")
-            cands.append((pair[0], built[c_idx]))
+class _LazyStepTable:
+    """Thread-safe lazy DAG materializer with structural sharing & location interning."""
 
-        built.append(
-            ExplanationStep(
-                kind=kind,
-                location=_deserialize_loc(d.get("location")),
-                expression=_req_str(d, "expression"),
-                detail=_req_str(d, "detail"),
-                output=_opt_str(d, "output", "") or "",
-                reason_code=_opt_str(d, "reason_code", "") or "",
-                inputs=tuple(inps),
-                candidate_sources=tuple(cands),
-            )
+    __slots__ = ("_prov_bytes", "_compact_rows", "_dict_rows", "_filenames", "_built", "_loc_memo", "_lock")
+
+    def __init__(
+        self,
+        *,
+        prov_bytes: Optional[bytes] = None,
+        dict_rows: Optional[List[Dict[str, Any]]] = None,
+        loc_memo: Optional[Dict[Tuple[Any, ...], ContentReferenceLocation]] = None,
+    ) -> None:
+        self._prov_bytes = prov_bytes
+        self._compact_rows: Optional[List[List[Any]]] = None
+        self._dict_rows = dict_rows
+        self._filenames: Optional[List[str]] = None
+        self._built: Optional[List[Optional[ExplanationStep]]] = (
+            [None] * len(dict_rows) if dict_rows is not None else None
         )
-    return built
+        self._loc_memo: Dict[Tuple[Any, ...], ContentReferenceLocation] = (
+            loc_memo if loc_memo is not None else {}
+        )
+        self._lock = threading.Lock()
+
+    def _ensure_loaded_locked(self) -> int:
+        if self._built is not None:
+            return len(self._built)
+        if self._prov_bytes is None:
+            self._built = []
+            return 0
+        parsed = json.loads(self._prov_bytes)
+        if not isinstance(parsed, dict):
+            raise ValueError("Expected dict for compact provenance payload")
+        filenames = parsed.get("filenames")
+        steps = parsed.get("steps")
+        if not isinstance(filenames, list) or not all(isinstance(f, str) for f in filenames):
+            raise ValueError("Invalid provenance filenames table")
+        if not isinstance(steps, list):
+            raise ValueError("Invalid provenance steps table")
+        for idx, row in enumerate(steps):
+            if not isinstance(row, list) or len(row) != 8:
+                raise ValueError("Invalid compact provenance row")
+            if not isinstance(row[0], str) or row[0] not in _PROVENANCE_BY_VALUE:
+                raise ValueError(f"Unknown ProvenanceKind: {row[0]!r}")
+            if (
+                not isinstance(row[2], str)
+                or not isinstance(row[3], str)
+                or not isinstance(row[4], str)
+                or not isinstance(row[5], str)
+                or not isinstance(row[6], list)
+                or not isinstance(row[7], list)
+            ):
+                raise ValueError("Invalid compact provenance step fields")
+            for inp_idx in row[6]:
+                if type(inp_idx) is not int or inp_idx < 0 or inp_idx >= idx:
+                    raise ValueError(f"Invalid step input index: {inp_idx!r}")
+            for pair in row[7]:
+                if not isinstance(pair, list) or len(pair) != 2 or not isinstance(pair[0], str):
+                    raise ValueError("Invalid candidate_sources entry")
+                c_idx = pair[1]
+                if type(c_idx) is not int or c_idx < 0 or c_idx >= idx:
+                    raise ValueError(f"Invalid candidate step index: {c_idx!r}")
+        self._filenames = filenames
+        self._compact_rows = steps
+        self._built = [None] * len(steps)
+        self._prov_bytes = None
+        return len(steps)
+
+    def _build_node_locked(self, idx: int) -> ExplanationStep:
+        assert self._built is not None
+        cached = self._built[idx]
+        if cached is not None:
+            return cached
+
+        # Iterative post-order DFS avoids RecursionError on deep alias chains
+        stack: List[Tuple[int, bool]] = [(idx, False)]
+        if self._compact_rows is not None:
+            rows = self._compact_rows
+            filenames = self._filenames
+            assert filenames is not None
+            while stack:
+                cur, expanded = stack.pop()
+                if self._built[cur] is not None:
+                    continue
+                row = rows[cur]
+                if not expanded:
+                    stack.append((cur, True))
+                    for inp_idx in row[6]:
+                        if self._built[inp_idx] is None:
+                            stack.append((inp_idx, False))
+                    for _cand, c_idx in row[7]:
+                        if self._built[c_idx] is None:
+                            stack.append((c_idx, False))
+                else:
+                    inps = tuple(self._built[i] for i in row[6])  # type: ignore[misc]
+                    cands = tuple((p[0], self._built[p[1]]) for p in row[7])  # type: ignore[misc]
+                    self._built[cur] = ExplanationStep(
+                        kind=_PROVENANCE_BY_VALUE[row[0]],
+                        location=_deserialize_loc_arr(row[1], filenames, self._loc_memo),
+                        expression=row[2],
+                        detail=row[3],
+                        output=row[4],
+                        reason_code=row[5],
+                        inputs=inps,  # type: ignore[arg-type]
+                        candidate_sources=cands,  # type: ignore[arg-type]
+                    )
+        else:
+            drows = self._dict_rows
+            assert drows is not None
+            while stack:
+                cur, expanded = stack.pop()
+                if self._built[cur] is not None:
+                    continue
+                d = drows[cur]
+                raw_inps = d.get("inputs") or ()
+                raw_cands = d.get("candidate_sources") or ()
+                if not expanded:
+                    stack.append((cur, True))
+                    for inp_idx in raw_inps:
+                        if self._built[inp_idx] is None:
+                            stack.append((inp_idx, False))
+                    for pair in raw_cands:
+                        c_idx = pair[1]
+                        if self._built[c_idx] is None:
+                            stack.append((c_idx, False))
+                else:
+                    inps = tuple(self._built[i] for i in raw_inps)  # type: ignore[misc]
+                    cands = tuple((pair[0], self._built[pair[1]]) for pair in raw_cands)  # type: ignore[misc]
+                    out_s = d.get("output", "")
+                    rcode_s = d.get("reason_code", "")
+                    if out_s is None:
+                        out_s = ""
+                    if rcode_s is None:
+                        rcode_s = ""
+                    if not isinstance(out_s, str) or not isinstance(rcode_s, str):
+                        raise ValueError("Invalid step output/reason_code")
+                    self._built[cur] = ExplanationStep(
+                        kind=_PROVENANCE_BY_VALUE[d["kind"]],
+                        location=_deserialize_loc(d.get("location"), self._loc_memo),
+                        expression=d["expression"],
+                        detail=d["detail"],
+                        output=out_s,
+                        reason_code=rcode_s,
+                        inputs=inps,  # type: ignore[arg-type]
+                        candidate_sources=cands,  # type: ignore[arg-type]
+                    )
+        res = self._built[idx]
+        assert res is not None
+        return res
+
+    def get_step(self, idx: int) -> ExplanationStep:
+        built_ref = self._built
+        if built_ref is not None and 0 <= idx < len(built_ref):
+            existing = built_ref[idx]
+            if existing is not None:
+                return existing
+        with self._lock:
+            n = self._ensure_loaded_locked()
+            if idx < 0 or idx >= n:
+                raise ValueError(f"Invalid provenance_idx: {idx!r}")
+            return self._build_node_locked(idx)
+
+
+def _deserialize_step_table(table: Any) -> List[ExplanationStep]:
+    rows = _validate_step_table_dict_fast(table)
+    if not rows:
+        return []
+    lazy = _LazyStepTable(dict_rows=rows)
+    return [lazy.get_step(i) for i in range(len(rows))]
 
 
 def serialize_dependency_report(rep: "ContentDependencyReport") -> Dict[str, Any]:
@@ -429,13 +688,14 @@ def deserialize_dependency_report(raw: Dict[str, Any]) -> "ContentDependencyRepo
 
     d = _req_dict(raw, "dependency_report")
     cdef_memo: Dict[Tuple[str, str], ContentDef] = {}
+    loc_memo: Dict[Tuple[Any, ...], ContentReferenceLocation] = {}
 
     deps: List[ContentDependency] = []
     for item in _req_list(d.get("dependencies"), "dependencies"):
         d_raw = _req_dict(item, "dependency")
         cdef = _deserialize_cdef_ref(d_raw.get("content"), cdef_memo)
         locs = tuple(
-            _deserialize_loc(l)
+            _deserialize_loc(l, loc_memo)
             for l in _req_list(d_raw.get("locations"), "dependency.locations")
         )
         deps.append(
@@ -454,7 +714,7 @@ def deserialize_dependency_report(raw: Dict[str, Any]) -> "ContentDependencyRepo
     for item in _req_list(d.get("unknown_references"), "unknown_references"):
         u_raw = _req_dict(item, "unknown_reference")
         locs = tuple(
-            _deserialize_loc(l)
+            _deserialize_loc(l, loc_memo)
             for l in _req_list(u_raw.get("locations"), "unknown.locations")
         )
         cands = tuple(
@@ -472,7 +732,15 @@ def deserialize_dependency_report(raw: Dict[str, Any]) -> "ContentDependencyRepo
             )
         )
 
-    steps = _deserialize_step_table(d.get("step_table", []))
+    raw_steps = d.get("step_table", [])
+    validated_steps = _validate_step_table_dict_fast(raw_steps)
+    lazy_steps = (
+        _LazyStepTable(dict_rows=validated_steps, loc_memo=loc_memo)
+        if validated_steps
+        else None
+    )
+    n_steps = len(validated_steps)
+
     recs: List[ContentInferenceRecord] = []
     for item in _req_list(d.get("inference_records", []), "inference_records"):
         r_raw = _req_dict(item, "inference_record")
@@ -482,7 +750,7 @@ def deserialize_dependency_report(raw: Dict[str, Any]) -> "ContentDependencyRepo
             raise ValueError(f"Unknown InferenceStatus: {status_s!r}")
 
         prov_idx = _opt_int(r_raw, "provenance_idx")
-        if prov_idx is not None and (prov_idx < 0 or prov_idx >= len(steps)):
+        if prov_idx is not None and (prov_idx < 0 or prov_idx >= n_steps):
             raise ValueError(f"Invalid provenance_idx: {prov_idx!r}")
 
         allowed_raw = r_raw.get("allowed_types")
@@ -501,7 +769,7 @@ def deserialize_dependency_report(raw: Dict[str, Any]) -> "ContentDependencyRepo
             ContentInferenceRecord(
                 expression=_req_str(r_raw, "expression"),
                 status=status,
-                location=_deserialize_loc(r_raw.get("location")),
+                location=_deserialize_loc(r_raw.get("location"), loc_memo),
                 resolved=(
                     _deserialize_cdef_ref(res_raw, cdef_memo)
                     if res_raw is not None
@@ -513,7 +781,12 @@ def deserialize_dependency_report(raw: Dict[str, Any]) -> "ContentDependencyRepo
                 ),
                 allowed_types=allowed_types,
                 reason=_opt_str(r_raw, "reason", "") or "",
-                provenance=steps[prov_idx] if prov_idx is not None else None,
+                provenance=None,
+                _lazy_provenance=(
+                    (lazy_steps, prov_idx)
+                    if prov_idx is not None and lazy_steps is not None
+                    else None
+                ),
             )
         )
 
@@ -524,6 +797,298 @@ def deserialize_dependency_report(raw: Dict[str, Any]) -> "ContentDependencyRepo
         unknown_references=tuple(unks),
         inference_records=tuple(recs),
         dataflow_enabled=_req_bool(d, "dataflow_enabled", False),
+    )
+
+
+def _encode_split_analysis_payload(rep: "ContentDependencyReport") -> Tuple[bytes, bytes]:
+    """Encode analysis report into compact core JSON and separate provenance JSON."""
+    filenames: List[str] = []
+    fn_to_idx: Dict[str, int] = {}
+
+    def _fn_idx(fn: str) -> int:
+        idx = fn_to_idx.get(fn)
+        if idx is None:
+            idx = len(filenames)
+            fn_to_idx[fn] = idx
+            filenames.append(fn)
+        return idx
+
+    def _loc_arr(loc: ContentReferenceLocation) -> List[Any]:
+        fi = _fn_idx(loc.filename)
+        if loc.end_line is None and loc.end_column is None:
+            if loc.address is None and loc.opcode is None and not loc.context:
+                return [fi, loc.line, loc.column]
+            return [fi, loc.line, loc.column, loc.address, loc.opcode, loc.context]
+        return [
+            fi,
+            loc.line,
+            loc.column,
+            loc.address,
+            loc.opcode,
+            loc.context,
+            loc.end_line,
+            loc.end_column,
+        ]
+
+    steps_table: List[List[Any]] = []
+    id_to_idx: Dict[int, int] = {}
+
+    def _intern_step(step: ExplanationStep) -> int:
+        sid = id(step)
+        existing = id_to_idx.get(sid)
+        if existing is not None:
+            return existing
+        # Iterative post-order interning avoids Python recursion limits on deep chains
+        stack: List[Tuple[ExplanationStep, bool]] = [(step, False)]
+        while stack:
+            cur, expanded = stack.pop()
+            csid = id(cur)
+            if csid in id_to_idx:
+                continue
+            if not expanded:
+                stack.append((cur, True))
+                for inp in cur.inputs:
+                    if id(inp) not in id_to_idx:
+                        stack.append((inp, False))
+                for _cand, cstep in cur.candidate_sources:
+                    if id(cstep) not in id_to_idx:
+                        stack.append((cstep, False))
+            else:
+                inps = [id_to_idx[id(inp)] for inp in cur.inputs]
+                cands = [[cand, id_to_idx[id(cstep)]] for cand, cstep in cur.candidate_sources]
+                idx = len(steps_table)
+                id_to_idx[csid] = idx
+                steps_table.append(
+                    [
+                        cur.kind.value,
+                        _loc_arr(cur.location),
+                        cur.expression,
+                        cur.detail,
+                        cur.output,
+                        cur.reason_code,
+                        inps,
+                        cands,
+                    ]
+                )
+        return id_to_idx[sid]
+
+    root_ids: List[Optional[int]] = [
+        _intern_step(rec.provenance) if rec.provenance is not None else None
+        for rec in rep.inference_records
+    ]
+
+    core_dict = {
+        "filenames": filenames,
+        "source_kind": rep.source_kind,
+        "mindustry_version": rep.mindustry_version,
+        "dataflow_enabled": rep.dataflow_enabled,
+        "dependencies": [
+            [
+                dep.content.content_type.value,
+                dep.content.name,
+                [_loc_arr(loc) for loc in dep.locations],
+                dep.count,
+            ]
+            for dep in rep.dependencies
+        ],
+        "unknown_references": [
+            [
+                unk.token,
+                unk.reason,
+                unk.message,
+                [_loc_arr(loc) for loc in unk.locations],
+                unk.count,
+                [[c.content_type.value, c.name] for c in unk.candidates],
+            ]
+            for unk in rep.unknown_references
+        ],
+        "inference_records": [
+            [
+                rec.expression,
+                rec.status.value,
+                _loc_arr(rec.location),
+                (
+                    [rec.resolved.content_type.value, rec.resolved.name]
+                    if rec.resolved is not None
+                    else None
+                ),
+                [[c.content_type.value, c.name] for c in rec.candidates],
+                (
+                    [t.value for t in rec.allowed_types]
+                    if rec.allowed_types is not None
+                    else None
+                ),
+                rec.reason,
+                root_ids[idx],
+            ]
+            for idx, rec in enumerate(rep.inference_records)
+        ],
+    }
+    prov_dict = {"filenames": filenames, "steps": steps_table}
+    return (
+        json.dumps(core_dict, separators=(",", ":")).encode("utf-8"),
+        json.dumps(prov_dict, separators=(",", ":")).encode("utf-8"),
+    )
+
+
+def _decode_split_analysis_payload(
+    core_bytes: bytes,
+    prov_bytes: bytes,
+) -> "ContentDependencyReport":
+    """Decode compact core JSON immediately and defer provenance DAG materialization."""
+    from .content_analyzer import (
+        ContentDependency,
+        ContentDependencyReport,
+        UnknownContentReference,
+    )
+
+    raw = json.loads(core_bytes)
+    if not isinstance(raw, dict):
+        raise ValueError("Expected dict for compact core analysis report")
+    filenames = raw.get("filenames")
+    if not isinstance(filenames, list) or not all(isinstance(f, str) for f in filenames):
+        raise ValueError("Invalid core filenames table")
+    source_kind = raw.get("source_kind")
+    mindustry_version = raw.get("mindustry_version")
+    dataflow_enabled = raw.get("dataflow_enabled")
+    if (
+        not isinstance(source_kind, str)
+        or not isinstance(mindustry_version, str)
+        or type(dataflow_enabled) is not bool
+    ):
+        raise ValueError("Invalid core report header")
+
+    cdef_memo: Dict[Tuple[str, str], ContentDef] = {}
+    loc_memo: Dict[Tuple[Any, ...], ContentReferenceLocation] = {}
+
+    def _get_cdef(pair: Any) -> ContentDef:
+        if (
+            not isinstance(pair, list)
+            or len(pair) < 2
+            or not isinstance(pair[0], str)
+            or not isinstance(pair[1], str)
+        ):
+            raise ValueError("Invalid compact ContentDef ref")
+        k = (pair[0], pair[1])
+        found = cdef_memo.get(k)
+        if found is None:
+            ct = _CONTENT_TYPE_BY_VALUE.get(k[0])
+            if ct is None:
+                raise ValueError(f"Unknown ContentType: {k[0]!r}")
+            found = _content_db.collection(ct).get(k[1])
+            if found is None:
+                raise ValueError(f"Unknown cached ContentDef: {k[0]}:{k[1]}")
+            cdef_memo[k] = found
+        return found
+
+    raw_deps = raw.get("dependencies")
+    if not isinstance(raw_deps, list):
+        raise ValueError("Expected list for dependencies")
+    deps: List[ContentDependency] = []
+    for d in raw_deps:
+        if not isinstance(d, list) or len(d) != 4 or not isinstance(d[2], list):
+            raise ValueError("Invalid compact dependency")
+        cnt = d[3]
+        if type(cnt) is not int or cnt < 0:
+            raise ValueError("Invalid compact dependency count")
+        cdef = _get_cdef(d)
+        deps.append(
+            ContentDependency(
+                content=cdef,
+                category=cdef.content_type,
+                name=cdef.name,
+                logic_id=cdef.logic_id,
+                token=cdef.mlog_token,
+                locations=tuple(_deserialize_loc_arr(l, filenames, loc_memo) for l in d[2]),
+                count=cnt,
+            )
+        )
+
+    raw_unks = raw.get("unknown_references")
+    if not isinstance(raw_unks, list):
+        raise ValueError("Expected list for unknown_references")
+    unks: List[UnknownContentReference] = []
+    for u in raw_unks:
+        if (
+            not isinstance(u, list)
+            or len(u) != 6
+            or not isinstance(u[0], str)
+            or not isinstance(u[1], str)
+            or not isinstance(u[2], str)
+            or not isinstance(u[3], list)
+            or type(u[4]) is not int
+            or u[4] < 0
+            or not isinstance(u[5], list)
+        ):
+            raise ValueError("Invalid compact unknown reference")
+        unks.append(
+            UnknownContentReference(
+                token=u[0],
+                reason=u[1],
+                message=u[2],
+                locations=tuple(_deserialize_loc_arr(l, filenames, loc_memo) for l in u[3]),
+                count=u[4],
+                candidates=tuple(_get_cdef(c) for c in u[5]),
+            )
+        )
+
+    raw_recs = raw.get("inference_records")
+    if not isinstance(raw_recs, list):
+        raise ValueError("Expected list for inference_records")
+    lazy_steps = _LazyStepTable(prov_bytes=prov_bytes) if raw_recs else None
+    recs: List[ContentInferenceRecord] = []
+    for r in raw_recs:
+        if (
+            not isinstance(r, list)
+            or len(r) != 8
+            or not isinstance(r[0], str)
+            or not isinstance(r[1], str)
+            or not isinstance(r[4], list)
+            or not isinstance(r[6], str)
+        ):
+            raise ValueError("Invalid compact inference record")
+        status = _STATUS_BY_VALUE.get(r[1])
+        if status is None:
+            raise ValueError(f"Unknown InferenceStatus: {r[1]!r}")
+        allowed_raw = r[5]
+        allowed_types: Optional[Tuple[ContentType, ...]] = None
+        if allowed_raw is not None:
+            if not isinstance(allowed_raw, list):
+                raise ValueError("Invalid compact allowed_types")
+            parsed_allowed: List[ContentType] = []
+            for t_val in allowed_raw:
+                if not isinstance(t_val, str) or t_val not in _CONTENT_TYPE_BY_VALUE:
+                    raise ValueError(f"Unknown allowed ContentType: {t_val!r}")
+                parsed_allowed.append(_CONTENT_TYPE_BY_VALUE[t_val])
+            allowed_types = tuple(parsed_allowed)
+        prov_idx = r[7]
+        if prov_idx is not None and (type(prov_idx) is not int or prov_idx < 0):
+            raise ValueError(f"Invalid compact provenance_idx: {prov_idx!r}")
+        recs.append(
+            ContentInferenceRecord(
+                expression=r[0],
+                status=status,
+                location=_deserialize_loc_arr(r[2], filenames, loc_memo),
+                resolved=_get_cdef(r[3]) if r[3] is not None else None,
+                candidates=tuple(_get_cdef(c) for c in r[4]),
+                allowed_types=allowed_types,
+                reason=r[6],
+                provenance=None,
+                _lazy_provenance=(
+                    (lazy_steps, prov_idx)
+                    if prov_idx is not None and lazy_steps is not None
+                    else None
+                ),
+            )
+        )
+
+    return ContentDependencyReport(
+        source_kind=source_kind,
+        mindustry_version=mindustry_version,
+        dependencies=tuple(deps),
+        unknown_references=tuple(unks),
+        inference_records=tuple(recs),
+        dataflow_enabled=dataflow_enabled,
     )
 
 
@@ -695,6 +1260,25 @@ def _snapshot_checksum(
     return h.hexdigest()
 
 
+def _split_entry_checksum(
+    kind: str,
+    digest: str,
+    file_key: str,
+    core_bytes: bytes,
+    prov_bytes: bytes,
+) -> str:
+    h = hashlib.sha256()
+    prefix = (
+        f"{CACHE_SCHEMA_VERSION}|{ANALYZER_CACHE_VERSION}|{MINDUSTRY_VERSION}|"
+        f"{kind}|{digest}|{file_key}|split-v1|"
+    )
+    h.update(prefix.encode("utf-8"))
+    h.update(core_bytes)
+    h.update(b"|")
+    h.update(prov_bytes)
+    return h.hexdigest()
+
+
 def _encode_json_entry(
     kind: str,
     digest: str,
@@ -717,11 +1301,94 @@ def _encode_json_entry(
     return header + data_bytes + b"}"
 
 
+def _encode_split_json_entry(
+    kind: str,
+    digest: str,
+    file_key: str,
+    core_bytes: bytes,
+    prov_bytes: bytes,
+) -> bytes:
+    checksum = _split_entry_checksum(kind, digest, file_key, core_bytes, prov_bytes)
+    header = (
+        f'{{"schema_version":{CACHE_SCHEMA_VERSION},'
+        f'"analyzer_version":{json.dumps(ANALYZER_CACHE_VERSION)},'
+        f'"mindustry_version":{json.dumps(MINDUSTRY_VERSION)},'
+        f'"kind":{json.dumps(kind)},'
+        f'"digest":{json.dumps(digest)},'
+        f'"file_key":{json.dumps(file_key)},'
+        f'"encoding":"split-v1",'
+        f'"core_len":{len(core_bytes)},'
+        f'"prov_len":{len(prov_bytes)},'
+        f'"payload_sha256":"{checksum}",'
+        f'"core":'
+    ).encode("utf-8")
+    return header + core_bytes + b',"prov":' + prov_bytes + b"}"
+
+
+_DecodedEnvelope = Union[
+    Tuple[Literal["data"], str, Dict[str, Any]],
+    Tuple[Literal["split-v1"], str, bytes, bytes],
+]
+
+
 def _verify_and_extract_entry_envelope(
     raw_bytes: bytes,
     expected_kind: str,
     expected_digest: str,
-) -> Optional[Tuple[str, Dict[str, Any]]]:
+) -> Optional[_DecodedEnvelope]:
+    # Fast-path for split-v1: parse header only, verify SHA-256 over slices, defer prov JSON parse!
+    core_marker = b',"core":'
+    pos = raw_bytes.find(core_marker, 0, 1024)
+    if pos == -1:
+        pos = raw_bytes.find(core_marker)
+    if pos != -1:
+        try:
+            header_obj = json.loads(raw_bytes[:pos] + b"}")
+        except Exception:
+            header_obj = None
+        if isinstance(header_obj, dict) and header_obj.get("encoding") == "split-v1":
+            if (
+                header_obj.get("schema_version") != CACHE_SCHEMA_VERSION
+                or header_obj.get("analyzer_version") != ANALYZER_CACHE_VERSION
+                or header_obj.get("mindustry_version") != MINDUSTRY_VERSION
+                or header_obj.get("kind") != expected_kind
+                or header_obj.get("digest") != expected_digest
+            ):
+                return None
+            file_key = header_obj.get("file_key")
+            stored_sha = header_obj.get("payload_sha256")
+            core_len = header_obj.get("core_len")
+            prov_len = header_obj.get("prov_len")
+            if (
+                not isinstance(file_key, str)
+                or not isinstance(stored_sha, str)
+                or type(core_len) is not int
+                or type(prov_len) is not int
+                or core_len < 0
+                or prov_len < 0
+            ):
+                return None
+            core_start = pos + len(core_marker)
+            core_end = core_start + core_len
+            prov_marker = b',"prov":'
+            prov_start = core_end + len(prov_marker)
+            prov_end = prov_start + prov_len
+            if (
+                prov_end + 1 == len(raw_bytes)
+                and raw_bytes[core_end:prov_start] == prov_marker
+                and raw_bytes[-1:] == b"}"
+            ):
+                core_slice = raw_bytes[core_start:core_end]
+                prov_slice = raw_bytes[prov_start:prov_end]
+                if (
+                    _split_entry_checksum(
+                        expected_kind, expected_digest, file_key, core_slice, prov_slice
+                    )
+                    == stored_sha
+                ):
+                    return ("split-v1", file_key, core_slice, prov_slice)
+                return None
+
     try:
         payload = json.loads(raw_bytes)
     except Exception:
@@ -738,26 +1405,41 @@ def _verify_and_extract_entry_envelope(
         return None
     file_key = payload.get("file_key")
     stored_sha = payload.get("payload_sha256")
+    if not isinstance(file_key, str) or not isinstance(stored_sha, str):
+        return None
+
+    if payload.get("encoding") == "split-v1":
+        core_obj = payload.get("core")
+        prov_obj = payload.get("prov")
+        if not isinstance(core_obj, dict) or not isinstance(prov_obj, dict):
+            return None
+        core_canon = json.dumps(core_obj, separators=(",", ":")).encode("utf-8")
+        prov_canon = json.dumps(prov_obj, separators=(",", ":")).encode("utf-8")
+        if (
+            _split_entry_checksum(
+                expected_kind, expected_digest, file_key, core_canon, prov_canon
+            )
+            == stored_sha
+        ):
+            return ("split-v1", file_key, core_canon, prov_canon)
+        return None
+
     data = payload.get("data")
-    if (
-        not isinstance(file_key, str)
-        or not isinstance(stored_sha, str)
-        or not isinstance(data, dict)
-    ):
+    if not isinstance(data, dict):
         return None
 
     # Fast-path zero-reencode checksum over exact serialized "data":... slice
     marker = b',"data":'
-    pos = raw_bytes.find(marker)
-    if pos != -1 and raw_bytes.endswith(b"}"):
-        data_slice = raw_bytes[pos + len(marker) : -1]
+    dpos = raw_bytes.find(marker)
+    if dpos != -1 and raw_bytes.endswith(b"}"):
+        data_slice = raw_bytes[dpos + len(marker) : -1]
         if _entry_checksum(expected_kind, expected_digest, file_key, data_slice) == stored_sha:
-            return file_key, data
+            return ("data", file_key, data)
 
     # Fallback if JSON was externally reformatted without altering data
     canonical = json.dumps(data, separators=(",", ":")).encode("utf-8")
     if _entry_checksum(expected_kind, expected_digest, file_key, canonical) == stored_sha:
-        return file_key, data
+        return ("data", file_key, data)
     return None
 
 
@@ -889,34 +1571,33 @@ class _CrossProcessLock:
     def _acquire_os_lock(self) -> None:
         if not self.locking_supported:
             return
-        lock_path = self.disk_root / LOCK_FILENAME
+        lock_path = os.path.join(self._abs_key, LOCK_FILENAME)
         fp: Optional[IO[bytes]] = None
         if self.exclusive:
-            self.disk_root.mkdir(parents=True, exist_ok=True)
+            os.makedirs(self._abs_key, exist_ok=True)
             fp = open(lock_path, "a+b")
         else:
-            if not self.disk_root.exists():
-                return
-            if lock_path.exists():
-                try:
-                    fp = open(lock_path, "r+b" if _msvcrt is not None else "rb")
-                except OSError as exc:
-                    if exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
-                        if _fcntl is not None:
-                            try:
-                                fp = open(lock_path, "rb")
-                            except OSError:
-                                return
-                        else:
-                            return
-                    else:
-                        raise
-            else:
+            try:
+                fp = open(lock_path, "r+b" if _msvcrt is not None else "rb")
+            except FileNotFoundError:
+                if not os.path.isdir(self._abs_key):
+                    return
                 try:
                     fp = open(lock_path, "a+b")
                 except OSError as exc:
                     if exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
                         return
+                    raise
+            except OSError as exc:
+                if exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+                    if _fcntl is not None:
+                        try:
+                            fp = open(lock_path, "rb")
+                        except OSError:
+                            return
+                    else:
+                        return
+                else:
                     raise
 
         self._fp = fp
@@ -1038,11 +1719,12 @@ class _JsonDiskBackend:
         disk_root: Path,
         kind: str,
         digest: str,
-    ) -> Tuple[Optional[Tuple[str, Dict[str, Any]]], bool]:
-        """Return ((file_key, data_dict), was_corrupt)."""
-        epath = self._entry_path(disk_root, digest)
+    ) -> Tuple[Optional[_DecodedEnvelope], bool]:
+        """Return (decoded_envelope, was_corrupt)."""
+        epath_str = os.path.join(str(disk_root), "entries", f"{digest}.json")
         try:
-            raw_bytes = epath.read_bytes()
+            with open(epath_str, "rb") as f:
+                raw_bytes = f.read()
         except FileNotFoundError:
             return None, False
         except OSError:
@@ -1422,7 +2104,7 @@ class _SqliteDiskBackend:
         digest: str,
         *,
         conn: Optional[sqlite3.Connection] = None,
-    ) -> Tuple[Optional[Tuple[str, Dict[str, Any]]], bool]:
+    ) -> Tuple[Optional[_DecodedEnvelope], bool]:
         own_conn = conn is None
         db_conn = conn if conn is not None else self._connect_ro(self._db_path(disk_root))
         if db_conn is None:
@@ -1442,12 +2124,22 @@ class _SqliteDiskBackend:
                 or not isinstance(data_str, str)
             ):
                 return None, True
+            if "\n" in data_str:
+                core_str, _, prov_str = data_str.partition("\n")
+                core_bytes = core_str.encode("utf-8")
+                prov_bytes = prov_str.encode("utf-8")
+                if (
+                    _split_entry_checksum(kind, digest, file_key, core_bytes, prov_bytes)
+                    != stored_sha
+                ):
+                    return None, True
+                return ("split-v1", file_key, core_bytes, prov_bytes), False
             if _entry_checksum(kind, digest, file_key, data_str.encode("utf-8")) != stored_sha:
                 return None, True
             parsed = json.loads(data_str)
             if not isinstance(parsed, dict):
                 return None, True
-            return (file_key, parsed), False
+            return ("data", file_key, parsed), False
         except sqlite3.DatabaseError:
             return None, True
         except Exception:
@@ -1904,9 +2596,7 @@ class AnalysisCache:
         disk_root: Path,
         kind: str,
         digest: str,
-    ) -> Optional[Tuple[str, Dict[str, Any]]]:
-        if not disk_root.exists():
-            return None
+    ) -> Optional[_DecodedEnvelope]:
         try:
             with _CrossProcessLock(
                 disk_root, exclusive=False, timeout=self.options.lock_timeout
@@ -1947,9 +2637,13 @@ class AnalysisCache:
             loaded = self._read_disk_entry_locked(disk_root, "analysis", digest)
             if loaded is None:
                 return None
-            file_key, data = loaded
             try:
-                rep = deserialize_dependency_report(data)
+                if loaded[0] == "split-v1":
+                    _, file_key, core_bytes, prov_bytes = loaded
+                    rep = _decode_split_analysis_payload(core_bytes, prov_bytes)
+                else:
+                    _, file_key, data = loaded
+                    rep = deserialize_dependency_report(data)
             except Exception:
                 self._corrupt_ignored += 1
                 return None
@@ -1971,11 +2665,11 @@ class AnalysisCache:
             disk_root = self._disk_root(default_root)
             if disk_root is None:
                 return
-            data_dict = serialize_dependency_report(report)
+            core_bytes, prov_bytes = _encode_split_analysis_payload(report)
             if self.options.backend == "sqlite":
-                data_str = json.dumps(data_dict, separators=(",", ":"))
-                sha = _entry_checksum(
-                    "analysis", digest, file_key, data_str.encode("utf-8")
+                data_str = (core_bytes + b"\n" + prov_bytes).decode("utf-8")
+                sha = _split_entry_checksum(
+                    "analysis", digest, file_key, core_bytes, prov_bytes
                 )
                 if self._batch_depth > 0:
                     if self._batch_root is None and default_root is not None:
@@ -1995,7 +2689,9 @@ class AnalysisCache:
                 except (OSError, sqlite3.Error):
                     self._disk_errors += 1
             else:
-                encoded = _encode_json_entry("analysis", digest, file_key, data_dict)
+                encoded = _encode_split_json_entry(
+                    "analysis", digest, file_key, core_bytes, prov_bytes
+                )
                 if self._batch_depth > 0:
                     if self._batch_root is None and default_root is not None:
                         self._batch_root = default_root
@@ -2044,9 +2740,9 @@ class AnalysisCache:
             if disk_root is None:
                 return None
             loaded = self._read_disk_entry_locked(disk_root, "validation", digest)
-            if loaded is None:
+            if loaded is None or loaded[0] != "data":
                 return None
-            file_key, data = loaded
+            _, file_key, data = loaded
             try:
                 if "analysis_digest" in data:
                     ref_digest = _req_str(data, "analysis_digest")

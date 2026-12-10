@@ -311,12 +311,13 @@ class TestIncrementalAnalysisCache(unittest.TestCase):
             full = validate_project(root, options=opts, cache=cache)
             expected_json = full.to_json(include_explanations=True)
 
-            # 1. Valid JSON syntax with tampered data field (copper -> lead) must fail checksum!
+            # 1. Valid JSON syntax with tampered split-v1 core/prov must fail checksum!
             entries_dir = cdir / "entries"
             for ef in entries_dir.glob("*.json"):
                 obj = json.loads(ef.read_text(encoding="utf-8"))
                 if obj["kind"] == "analysis":
-                    obj["data"]["source_kind"] = "mlog"  # tamper without updating payload_sha256
+                    self.assertEqual(obj.get("encoding"), "split-v1")
+                    obj["core"]["source_kind"] = "mlog"  # tamper without updating payload_sha256
                     ef.write_text(json.dumps(obj, separators=(",", ":")), encoding="utf-8")
 
             c2 = AnalysisCache(CacheOptions(persist=True, cache_dir=cdir, backend="json"))
@@ -326,22 +327,47 @@ class TestIncrementalAnalysisCache(unittest.TestCase):
             self.assertEqual(rec.cache_stats.misses, 1)
             self.assertEqual(rec.to_json(include_explanations=True), expected_json)
 
-            # 2. Schema-invalid payload with matching checksum (negative step index / cycle trick)
+            # 2. Legacy dict schema-invalid payload (negative step index / cycle) with matching checksum
+            legacy_dict = _cc.serialize_dependency_report(full.project_report.file_reports["m.py"])
+            legacy_dict["step_table"][0]["inputs"] = [-1]
+            with self.assertRaises(ValueError):
+                _cc.deserialize_dependency_report(legacy_dict)
+
+            # Also verify split-v1 corrupt DAG (negative index) with matching checksum is rejected safely
             for ef in entries_dir.glob("*.json"):
                 obj = json.loads(ef.read_text(encoding="utf-8"))
-                if obj["kind"] == "analysis" and obj["data"]["step_table"]:
-                    obj["data"]["step_table"][0]["inputs"] = [-1]
-                    data_bytes = json.dumps(obj["data"], separators=(",", ":")).encode("utf-8")
-                    obj["payload_sha256"] = _cc._entry_checksum(
-                        "analysis", obj["digest"], obj["file_key"], data_bytes
+                if obj["kind"] == "analysis" and obj["prov"]["steps"]:
+                    obj["prov"]["steps"][0][6] = [-1]
+                    core_b = json.dumps(obj["core"], separators=(",", ":")).encode("utf-8")
+                    prov_b = json.dumps(obj["prov"], separators=(",", ":")).encode("utf-8")
+                    obj["core_len"] = len(core_b)
+                    obj["prov_len"] = len(prov_b)
+                    obj["payload_sha256"] = _cc._split_entry_checksum(
+                        "analysis", obj["digest"], obj["file_key"], core_b, prov_b
                     )
-                    ef.write_text(json.dumps(obj, separators=(",", ":")), encoding="utf-8")
+                    ef.write_bytes(
+                        _cc._encode_split_json_entry(
+                            "analysis", obj["digest"], obj["file_key"], core_b, prov_b
+                        )
+                    )
+                    break
 
             c3 = AnalysisCache(CacheOptions(persist=True, cache_dir=cdir, backend="json"))
-            rec3 = validate_project(root, options=opts, cache=c3)
-            assert rec3.cache_stats is not None
-            self.assertGreaterEqual(rec3.cache_stats.corrupt_entries_ignored, 1)
-            self.assertEqual(rec3.to_json(include_explanations=True), expected_json)
+            dep_corrupt_prov = c3.get_analysis(
+                c3.build_key(
+                    kind="analysis",
+                    file_key="m.py",
+                    content_hash=_cc.hash_source_content((root / "m.py").read_text(encoding="utf-8")),
+                    extension=".py",
+                    mode="python",
+                    dataflow=True,
+                    explain=True,
+                    registry_fingerprint=c3.current_registry_fingerprint(),
+                )
+            )
+            assert dep_corrupt_prov is not None
+            with self.assertRaises(ValueError):
+                _ = dep_corrupt_prov.inference_records[-1].provenance
 
             # 3. Incompatible v1 schema version & truncated index.json & dead index ref
             (cdir / "index.json").write_text('{"schema_version": 1, "entries": {"dead": {"file_key": "x"}}}', encoding="utf-8")
@@ -707,6 +733,124 @@ class TestIncrementalAnalysisCache(unittest.TestCase):
                 cli_main(["validate", str(root), "--clear-cache", "--cache", "--cache-dir", str(cdir)]),
                 0,
             )
+
+    def test_lazy_provenance_dag_sharing_deep_chains_and_legacy_compat(self) -> None:
+        import threading
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "proj"
+            root.mkdir()
+
+            # 1. Shared provenance nodes + branch join + ambiguous + unresolved + diagnostic links
+            (root / "shared_branch.py").write_text(
+                "from mlog import content, ubind, ulocate\n"
+                "base = content.items.copper\n"
+                "a1 = base\n"
+                "a2 = base\n"
+                "ulocate.ore(a1)\n"
+                "ulocate.ore(a2)\n"
+                "if flag:\n"
+                "    u = content.units.flare\n"
+                "else:\n"
+                "    u = content.items.lead\n"
+                "ubind(u)\n"
+                "ubind(missing_var)\n",
+                encoding="utf-8",
+            )
+            # 2. Deep alias chain (>1100 steps, exceeding default recursion limit)
+            deep_lines = ["from mlog import content, ubind", "v0 = content.items.copper"]
+            for i in range(1, 1150):
+                deep_lines.append(f"v{i} = v{i - 1}")
+            deep_lines.append("ubind(v1149)")
+            (root / "deep.py").write_text("\n".join(deep_lines) + "\n", encoding="utf-8")
+
+            opts = AnalysisOptions(dataflow=True, explain=True)
+            expected = validate_project(root, options=opts)
+            expected_json = expected.to_json(include_explanations=True)
+            expected_md = expected.to_markdown(include_explanations=True)
+            expected_trace = expected.trace().to_json()
+
+            for backend in ("json", "sqlite"):
+                with self.subTest(backend=backend):
+                    cdir = Path(tmp) / f"lazy_{backend}"
+                    cold_c = AnalysisCache(CacheOptions(persist=True, cache_dir=cdir, backend=backend))
+                    validate_project(root, options=opts, cache=cold_c)
+
+                    warm_c = AnalysisCache(CacheOptions(persist=True, cache_dir=cdir, backend=backend))
+                    warm_rep = validate_project(root, options=opts, cache=warm_c)
+                    assert warm_rep.cache_stats is not None
+                    self.assertEqual(warm_rep.cache_stats.hits, 2)
+                    self.assertEqual(warm_rep.cache_stats.validation_hits, 2)
+
+                    # Before any explanation access, provenance slots are NOT materialized!
+                    sb_recs = warm_rep.file_reports["shared_branch.py"].dependency_report.inference_records
+                    dp_recs = warm_rep.file_reports["deep.py"].dependency_report.inference_records
+                    for r in sb_recs + dp_recs:
+                        self.assertNotIn("provenance", r.__dict__)
+
+                    # Materialize only shared_branch records -> deep.py stays unmaterialized
+                    r_a1 = next(r for r in sb_recs if r.expression == "a1")
+                    r_a2 = next(r for r in sb_recs if r.expression == "a2")
+                    p_a1 = r_a1.provenance
+                    p_a2 = r_a2.provenance
+                    assert p_a1 is not None and p_a2 is not None
+                    # Exact structural sharing of shared ancestor node ('base = content.items.copper') in DAG!
+                    self.assertIs(p_a1.inputs[0].inputs[0], p_a2.inputs[0].inputs[0])
+                    # Repeated access returns memoized object
+                    self.assertIs(r_a1.provenance, p_a1)
+                    # Deep file was not touched yet
+                    self.assertNotIn("provenance", dp_recs[0].__dict__)
+
+                    # Multi-thread concurrent lazy materialization of deep 1150-step chain
+                    results = []
+                    lock = threading.Lock()
+
+                    def _read_deep() -> None:
+                        exp = explain_inference(dp_recs[-1])
+                        with lock:
+                            results.append(exp)
+
+                    threads = [threading.Thread(target=_read_deep) for _ in range(4)]
+                    for t in threads:
+                        t.start()
+                    for t in threads:
+                        t.join()
+                    self.assertEqual(len(results), 4)
+                    self.assertGreaterEqual(len(results[0].steps), 1150)
+                    for exp in results[1:]:
+                        self.assertEqual(exp.to_dict(), results[0].to_dict())
+
+                    # Full equivalence on JSON, Markdown, and trace()
+                    self.assertEqual(warm_rep.to_json(include_explanations=True), expected_json)
+                    self.assertEqual(warm_rep.to_markdown(include_explanations=True), expected_md)
+                    self.assertEqual(warm_rep.trace().to_json(), expected_trace)
+
+            # Backward compatibility: legacy v2 single-JSON "data" entry still hits cleanly
+            legacy_dir = Path(tmp) / "legacy_v2"
+            lc = AnalysisCache(CacheOptions(persist=True, cache_dir=legacy_dir, backend="json"))
+            dep_sb = expected.project_report.file_reports["shared_branch.py"]
+            sb_text = (root / "shared_branch.py").read_text(encoding="utf-8")
+            lkey = lc.build_key(
+                kind="analysis",
+                file_key="shared_branch.py",
+                content_hash=_cc.hash_source_content(sb_text),
+                extension=".py",
+                mode="python",
+                dataflow=True,
+                explain=True,
+                registry_fingerprint=lc.current_registry_fingerprint(),
+            )
+            legacy_bytes = _cc._encode_json_entry(
+                "analysis",
+                lkey,
+                "shared_branch.py",
+                _cc.serialize_dependency_report(dep_sb),
+            )
+            (legacy_dir / "entries").mkdir(parents=True, exist_ok=True)
+            (legacy_dir / "entries" / f"{lkey}.json").write_bytes(legacy_bytes)
+            loaded_legacy = lc.get_analysis(lkey)
+            assert loaded_legacy is not None
+            self.assertEqual(loaded_legacy.to_json(include_explanations=True), dep_sb.to_json(include_explanations=True))
 
     def test_mypy_and_pyright_cache_typing(self) -> None:
         targets = [

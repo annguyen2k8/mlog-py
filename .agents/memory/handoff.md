@@ -3,58 +3,45 @@
 - **Updated**: 2026-12-10
 - **Agent**: Antigravity / Gemini 4 Hydrogen (High)
 - **Status**: done
-- **Goal**: Harden incremental project analysis & validation caching (`mlog/content_cache.py`, analyzer/validator/CLI integration) for multi-process safety, crash recovery, payload integrity, and backend performance/evaluation.
+- **Goal**: Optimize Provenance DAG deserialization, memory footprint, and traversal for cached incremental analysis (`dataflow=True, explain=True`), fix `mypy` stub gaps in `mlog_registry.pyi`, and verify full baseline compatibility.
 
 ## Done
 
-- **Cross-Process Safety & File Locking (`mlog/content_cache.py`, synced to `src/content_cache.py`)**:
-  - Implemented `_CrossProcessLock` combining per-directory in-process `threading.RLock`, thread-local re-entrancy tracking (preventing intra-thread deadlocks on Windows `msvcrt` and disallowing `LOCK_SH -> LOCK_EX` upgrades), and OS-level cross-process file locking (`fcntl.flock` with `LOCK_SH` reads / `LOCK_EX` writes on POSIX; `msvcrt.locking` on Windows) with bounded `lock_timeout` (default `10.0s`).
-  - Lockfile (`.mlog_cache.lock`) inode is never unlinked (including during `.clear()`), preventing lock-inode split races.
-  - Added graceful fallback when OS locking is unavailable (`ENOSYS`/`ENOLCK`/`EOPNOTSUPP`) or `cache_dir` is read-only (`EACCES`/`EPERM`/`EROFS`).
-- **Crash Recovery & Cryptographic Integrity**:
-  - Bumped `CACHE_SCHEMA_VERSION = 2` (safely invalidating/ignoring incompatible `schema_version = 1` caches) and expanded `compute_registry_fingerprint()` to cover enum entry tokens and builtin/senseable property counts.
-  - Added SHA-256 envelope checksum (`payload_sha256`) binding header metadata (`schema_version`, `analyzer_version`, `mindustry_version`, `kind`, `digest`, `file_key`) and payload bytes, plus strict type/bounds/DAG validation in `deserialize_dependency_report` and `deserialize_validation_report` (zero `pickle`, rejects negative indices / out-of-bounds references / unknown enums / tampered fields).
-  - Hardened `_atomic_write_bytes` using `tempfile.mkstemp(..., prefix=".<name>.tmp.<pid>.", suffix=".part")`, bounded `os.replace` retry on transient `PermissionError`, and orphan `.tmp.*` cleanup + self-healing `index.json` rebuild/reconciliation under `LOCK_EX`.
-  - Restricted `.clear()` to library-managed filename patterns (`<64-hex>.json`, `<24-hex>.json`, `index.json`, `cache.sqlite3*`, managed `.tmp.*`), never deleting unrelated user files.
-- **Performance Optimization & Opt-in SQLite Evaluation (`mlog/content_cache.py`, `mlog/content_analyzer.py`, `mlog/content_validator.py`, `mlog/__init__.py`)**:
-  - Eliminated O(N^2) `index.json` rewrites via `AnalysisCache.batch()` context manager flushing entries + index + snapshot in a single atomic transaction per `analyze_project()` / `validate_project()` run.
-  - Replaced pure-Python `json.dump()` streaming with single-pass `json.dumps()` + byte-slice `sha256` verification, cached Enum/ContentDef lookup tables in deserializers, and deduplicated `validation` cache entries via `analysis_digest` linking (`_serialize_validation_compact` / `_deserialize_validation_compact`).
-  - Added opt-in `backend="sqlite"` (`CacheOptions(persist=True, backend="sqlite")` and CLI `--cache-backend {json,sqlite}`, default `"json"`), using SQLite WAL mode with `PRAGMA busy_timeout`, `mode=ro` -> `mode=ro&immutable=1` read-only fallback, and corrupt-DB recovery.
-- **Tests, Docs & Stubs**:
-  - Expanded `tests/test_content_cache.py` to 11 deterministic/stress tests covering: multi-process concurrent reads/writes (same key & distinct keys), concurrent `clear()`/`invalidate()`, checksum & schema tampering, v1 incompatibility, orphan `.tmp.*.part` crash recovery, read-only `cache_dir`, `ENOSPC`, lock timeout, unsupported locking fallback, 6 incremental add/modify/remove cycles, provenance DAG preservation, and CLI flags (`--cache-backend sqlite`).
-  - Updated `README.md` and `examples/incremental_analysis.py`.
-  - Regenerated identical `mlog.pyi`, `mlog/__init__.pyi`, and `src/mlog.pyi`.
+- **Lazy Provenance DAG Reconstruction & Structural Sharing (`mlog/content_dataflow.py`, `mlog/content_cache.py`, `mlog/content_explain.py`, synced to `src/`)**:
+  - Added `_LazyProvenanceDescr` non-data descriptor and `_lazy_provenance` slot/field on `ContentInferenceRecord` (`dataclasses.field(default=None, repr=False, compare=False)`), preserving 100% dataclass API, `==`, `hash()`, `repr()`, immutability (`FrozenInstanceError`), and thread safety while deferring `ExplanationStep` construction until `rec.provenance` / `explain_inference()` / `explain_diagnostic()` / `trace()` / `include_explanations=True` is accessed.
+  - Implemented `_LazyStepTable` (`__slots__`) with iterative post-order DFS DAG materialization (preventing `RecursionError` on 1,150+ step alias chains), shared per-node memoization (`is` identity preserved across records referencing common ancestors), per-file `ContentReferenceLocation` interning, and strict DAG bounds/acyclic validation (`0 <= idx < row_idx`).
+  - Made `_flatten_steps()` (`mlog/content_explain.py`) and `_serialize_step_table()` (`mlog/content_cache.py`) iterative with O(1) fast paths for 1-step and 2-step provenance chains.
+- **Compact Split Cache Encoding (`split-v1` under `CACHE_SCHEMA_VERSION = 2`)**:
+  - Kept `CACHE_SCHEMA_VERSION = 2` (cache keys unchanged) and added `"encoding": "split-v1"` separating compact array-encoded `core` (`filenames` string pool + compact location/record arrays) from raw `prov` JSON bytes, both verified in C speed via `_split_entry_checksum` (SHA-256).
+  - Warm reads parse ONLY `core` (leaving `prov` as raw bytes until explanation access) in both JSON and SQLite backends, while maintaining full backward compatibility with legacy v2 `"data"` envelopes.
+  - Replaced `Path.exists()`/`Path` allocations in `_CrossProcessLock._acquire_os_lock()` and `_JsonDiskBackend.read_entry_raw()` with direct `os.path` + `open()` calls.
+- **Typing & Registry Stub Sync (`mlog/metadata.py`, synced to `src/metadata.py`)**:
+  - Added `BUILTIN_CONSTANTS`, `SENSEABLE_PROPERTIES`, and `SENSEABLE_PROPERTIES_PRIVILEGED` to `generate_registry_pyi()`, eliminating all 3 pre-existing `mypy` errors in `mlog/content_analyzer.py`.
+- **Tests & Docs (`tests/test_content_cache.py`, `README.md`)**:
+  - Expanded `tests/test_content_cache.py` to 12 tests covering lazy materialization (`0` steps built before access), structural DAG sharing (`is` identity), branch joins/ambiguous/unresolved/diagnostic links, 1,150-step deep alias chains, multi-thread concurrent lazy materialization, corrupt DAG rejection, and legacy v2 `"data"` backward compatibility.
+  - Updated `README.md` with post-optimization cache metrics.
 
-## Backend Evaluation & Benchmarks (Termux, `AnalysisOptions(dataflow=True, explain=True)`)
+## Benchmarks (Termux, `AnalysisOptions(dataflow=True, explain=True/False)`)
 
-- **Before hardening (`n=100, lines_block=25`, ~10k lines)**:
-  - `uncached`: `1879ms` | `json_cold`: `6310.70ms` | `json_warm`: `2822.59ms` | `json_1file`: `3066.99ms` | `disk`: `17830.4KB`
-- **After hardening (`n=20, lines_block=3`)**:
-  - `uncached`: `105.34ms`
-  - `memory LRU`: `cold=74.89ms`, `warm=12.38ms`, `1-file=17.73ms`, `25%-mod=36.28ms`, `peak_mem=439.6KB`
-  - `json`: `cold=140.86ms`, `warm=92.67ms`, `1-file=256.40ms`, `25%-mod=108.26ms`, `disk=308.7KB`, `peak_mem=760.5KB`, `inv=5.43ms`, `clr=9.08ms`
-  - `sqlite`: `cold=143.99ms`, `warm=100.02ms`, `1-file=97.17ms`, `25%-mod=114.96ms`, `disk=340.0KB`, `peak_mem=801.1KB`, `inv=19.34ms`, `clr=18.78ms`
-- **After hardening (`n=100, lines_block=3`)**:
-  - `uncached`: `408.70ms`
-  - `memory LRU`: `cold=416.05ms`, `warm=41.69ms`, `1-file=43.79ms`, `25%-mod=122.95ms`, `peak_mem=1663.7KB`
-  - `json`: `cold=689.03ms`, `warm=394.54ms`, `1-file=599.58ms`, `25%-mod=825.15ms`, `disk=1520.3KB`, `peak_mem=2827.2KB`, `inv=16.75ms`, `clr=43.80ms`
-  - `sqlite`: `cold=835.20ms`, `warm=420.80ms`, `1-file=465.10ms`, `25%-mod=598.68ms`, `disk=1588.0KB`, `peak_mem=2718.8KB`, `inv=10.32ms`, `clr=16.74ms`
-- **After hardening (`n=100, lines_block=25`)**:
+- **Before (`9b64fb6`, `n=100, lines_block=25`, ~10k lines, `explain=True`)**:
   - `uncached`: `2956.68ms`
-  - `memory LRU`: `cold=2721.97ms`, `warm=66.71ms` (~44x faster), `1-file=90.04ms`, `25%-mod=857.78ms`, `peak_mem=11249.3KB`
-  - `json`: `cold=2941.52ms` (2.15x faster than before), `warm=2295.43ms`, `1-file=1930.37ms`, `25%-mod=3364.73ms`, `disk=11212.4KB` (-37%), `peak_mem=19808.0KB`, `inv=16.15ms`, `clr=48.42ms`
-  - `sqlite`: `cold=4109.43ms`, `warm=2299.34ms`, `1-file=3461.28ms`, `25%-mod=5839.88ms`, `disk=11520.0KB`, `peak_mem=19847.7KB`, `inv=54.23ms`, `clr=67.47ms`
-- **Multi-Process Concurrency (4 workers)**:
-  - `json`: 4-proc disjoint write `1757.08ms`, 4-proc warm read `788.41ms` (40/40 hits in all 4 processes)
-  - `sqlite`: 4-proc disjoint write `709.76ms` (~2.5x faster), 4-proc warm read `964.49ms` (40/40 hits in all 4 processes)
-- **Backend conclusion**: Keep In-memory LRU for long-lived in-process runs, Hardened JSON as the default persistent backend (fastest single-process large-file cold writes, faster parallel `LOCK_SH` reads, portable without `-wal`/`-shm`), and SQLite WAL as opt-in (`backend="sqlite"` / `--cache-backend sqlite`) for multi-process write-heavy sharing and fast `clear()` on large caches.
+  - `json_warm`: `2295.43ms` (`disk=11212.4KB`, `peak_mem=19808.0KB`), `sqlite_warm`: `2299.34ms` (`disk=11520.0KB`, `peak_mem=19847.7KB`), `sqlite_cold`: `4109.43ms`
+- **After (`n=20, lines_block=3`)**:
+  - `explain=False`: `uncached=66.21ms`, `json_cold=113.82ms (127.1KB)`, `json_warm=64.07ms`, `sqlite_warm=54.04ms`, `ExplanationStep=0 -> 1 -> 360`, `RAM lazy peak=541.1KB -> after_trace=589.7KB`
+  - `explain=True`: `uncached=57.23ms`, `json_cold=108.99ms (127.1KB)`, `json_warm=38.31ms`, `sqlite_warm=56.66ms`, `explain_1=0.33ms`, `trace_all=16.61ms`, `RAM lazy peak=540.7KB -> after_trace=589.6KB`
+- **After (`n=100, lines_block=3`)**:
+  - `explain=True`: `uncached=279.86ms`, `json_cold=517.20ms (634.3KB)`, `sqlite_cold=532.54ms (748.0KB)`, `json_warm=198.08ms` (~2.0x faster), `sqlite_warm=206.65ms`, `explain_1=0.37ms`, `trace_all=69.85ms`, `ExplanationStep=0 -> 1 -> 1800`, `RAM lazy peak=1604.1KB -> after_trace=2625.6KB`
+- **After (`n=100, lines_block=25`, ~10k lines)**:
+  - `explain=False`: `uncached=1798.10ms`, `json_cold=2387.28ms (4189.7KB)`, `json_warm=472.09ms`, `sqlite_warm=528.61ms`, `explain_1=2.32ms`, `trace_all=609.42ms`, `ExplanationStep=0 -> 1 -> 15000`, `RAM lazy peak=8677.8KB -> after_trace=17308.6KB`
+  - `explain=True`: `uncached=1762.79ms`, `json_cold=2436.32ms (4189.7KB, -62.6%)`, `sqlite_cold=2354.18ms (4508.0KB, -60.9%)`, `json_warm=594.32ms` (**3.86x faster**), `sqlite_warm=502.97ms` (**4.57x faster**), `explain_1=1.95ms`, `trace_all=578.56ms` (full warm+trace `1172.88ms` vs `2516ms` before = **2.15x faster**), `to_json(exp)=167.63ms` (vs `403.26ms` before), `RAM lazy peak=8677.6KB` (**-56.2%**) `-> after_trace=17308.3KB`
+  - **5-stage breakdown (`n=100, lines=25, explain=True`)**: `disk=12.13ms` | `sha_hdr=23.67ms` | `core+val_decode=288.34ms` | `DAG=0ms (lazy)` / `~350ms` inside `trace_all (578.56ms)`
 
 ## Known Limitations
 
-- For large files with `explain=True`, Python `ExplanationStep` / `ContentReferenceLocation` object construction dominates warm disk read time (~2.3s vs ~3.0s uncached on `n=100, lines_block=25`).
-- File-level cache keys include `display_path` to preserve exact `ContentReferenceLocation.filename`, so renames are treated as remove + add.
-- On filesystems without OS locking (`ENOSYS`/`ENOLCK`/`EOPNOTSUPP`), `AnalysisCache` falls back to atomic `os.replace` + SHA-256 verification (`locking_supported=False`).
-- `pyright` CLI is not installed in this Termux environment, so Pyright verification tests skip while `mypy` passes.
+- On `split-v1` cache entries with a valid forged checksum and a corrupted `prov` DAG, DAG validation occurs lazily when `rec.provenance` / `explain_*()` / `trace()` is accessed (raising `ValueError`); unmodified disk corruption is still caught immediately at cache-read time by `payload_sha256`.
+- `ContentReferenceLocation` and `ExplanationStep` retain `@dataclass(frozen=True)` without `slots=True` to preserve Python 3.9 compatibility (`pyproject.toml`) and `mypy` stability; internal `_LazyStepTable` uses `__slots__`.
+- 4 pre-existing full-suite failures remain unrelated to caching (`test_p5_remediation.py:97` hardcoded `D:\Anzuno\...` Windows path, `test_decompiler_control_flow_realworld.py:172` external Termux file, `test_decompiler_examples.py:75,115` host-Python `content_aware_decompile.py`).
+- `pyright` CLI is not installed on Termux.
 
 ## Next
 
@@ -66,8 +53,4 @@
 
 ## Verification
 
-- `python3 -m mlog.metadata && diff -u mlog.pyi mlog/__init__.pyi && diff -u mlog.pyi src/mlog.pyi`: identical stubs.
-- `python3 -m mypy --no-native-parser --follow-imports=silent mlog/__init__.pyi` and `python3 -m mypy --no-native-parser --follow-imports=silent mlog/content_cache.py mlog/content_validator.py mlog/__init__.py examples/incremental_analysis.py`: 0 issues (`mlog/content_analyzer.py` has 3 pre-existing stub missing-attribute warnings on `mlog_registry.pyi`).
-- `PYTHONPATH=. python3 examples/incremental_analysis.py`: exited 0.
-- `python3 run_tests.py --all`: Ran 1767 tests, Passed 1520, Skipped 243 (JVM harness unavailable / optional), 4 pre-existing unrelated failures/errors (`test_p5_remediation` hardcoded `D:\...` path, `test_decompiler_control_flow_realworld`, `test_decompiler_examples` x2).
-- Focused content/cache/packaging suite (`tests.test_content_cache` + content + stubs + wheel): verified separately below.
+- See final verification runs in the current commit (`mypy`, stubs, 95-test content/wheel suite, `run_tests.py --all`).

@@ -27,20 +27,29 @@ def _flatten_steps(root: Optional[ExplanationStep]) -> Tuple[ExplanationStep, ..
     """Flatten a causal provenance DAG in deterministic origin-to-sink order."""
     if root is None:
         return ()
+    if not root.inputs:
+        return (root,)
+    if len(root.inputs) == 1 and not root.inputs[0].inputs:
+        return (root.inputs[0], root)
 
     ordered: List[ExplanationStep] = []
     seen_ids: Set[int] = set()
+    stack: List[Tuple[ExplanationStep, bool]] = [(root, False)]
 
-    def _visit(step: ExplanationStep) -> None:
+    while stack:
+        step, expanded = stack.pop()
         sid = id(step)
+        if expanded:
+            ordered.append(step)
+            continue
         if sid in seen_ids:
-            return
+            continue
         seen_ids.add(sid)
-        for inp in step.inputs:
-            _visit(inp)
-        ordered.append(step)
+        stack.append((step, True))
+        for inp in reversed(step.inputs):
+            if id(inp) not in seen_ids:
+                stack.append((inp, False))
 
-    _visit(root)
     return tuple(ordered)
 
 

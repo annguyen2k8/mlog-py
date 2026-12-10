@@ -11,7 +11,7 @@ or ambiguous outcome.
 from __future__ import annotations
 
 import ast
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple, Union
 
@@ -164,6 +164,28 @@ class ExplanationStep:
         return payload
 
 
+class _LazyProvenanceDescr:
+    """Non-data descriptor that lazily materializes ContentInferenceRecord.provenance."""
+
+    def __get__(
+        self,
+        instance: Optional["ContentInferenceRecord"],
+        owner: Any = None,
+    ) -> Optional[ExplanationStep]:
+        if instance is None:
+            return None
+        lazy_ref = instance._lazy_provenance
+        if lazy_ref is not None:
+            resolver, idx = lazy_ref
+            step = resolver.get_step(idx)
+            # Store materialized step before clearing _lazy_provenance so concurrent readers
+            # never observe a None window between the two writes.
+            object.__setattr__(instance, "provenance", step)
+            object.__setattr__(instance, "_lazy_provenance", None)
+            return step
+        return instance.__dict__.get("provenance")
+
+
 @dataclass(frozen=True)
 class ContentInferenceRecord:
     """Dataflow inference outcome for a variable, lookup, or call argument."""
@@ -176,6 +198,16 @@ class ContentInferenceRecord:
     allowed_types: Optional[Tuple[ContentType, ...]] = None
     reason: str = ""
     provenance: Optional[ExplanationStep] = None
+    _lazy_provenance: Optional[Tuple[Any, int]] = field(
+        default=None, repr=False, compare=False
+    )
+
+    def __post_init__(self) -> None:
+        if self._lazy_provenance is not None and self.provenance is None:
+            try:
+                object.__delattr__(self, "provenance")
+            except AttributeError:
+                pass
 
     def to_dict(self, *, include_provenance: bool = False) -> Dict[str, Any]:
         """Return a JSON-serializable dictionary representation."""
@@ -210,6 +242,9 @@ class ContentInferenceRecord:
         if include_provenance and self.provenance is not None:
             payload["provenance"] = self.provenance.to_dict(include_inputs=True)
         return payload
+
+
+setattr(ContentInferenceRecord, "provenance", _LazyProvenanceDescr())
 
 
 # ---------------------------------------------------------------------------
