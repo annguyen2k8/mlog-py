@@ -21,13 +21,17 @@ from .content_cache import (
 )
 from .content_dataflow import (
     AnalysisOptions,
+    CallEdge,
+    CallGraph,
     ContentInferenceRecord,
     ContentReferenceLocation,
     ExplanationStep,
     InferenceStatus,
+    InterproceduralStats,
     ProvenanceKind,
     analyze_mlog_with_dataflow,
     analyze_python_with_dataflow,
+    build_call_graph,
 )
 from .content_explain import (
     AnalysisTrace,
@@ -144,6 +148,7 @@ class ContentDependencyReport:
     unknown_references: Tuple[UnknownContentReference, ...]
     inference_records: Tuple[ContentInferenceRecord, ...] = ()
     dataflow_enabled: bool = False
+    interprocedural_stats: Optional[InterproceduralStats] = None
 
     def by_category(self, category: Union[ContentType, str]) -> Tuple[ContentDependency, ...]:
         """Return dependencies belonging to *category*."""
@@ -362,6 +367,7 @@ class _ReportAccumulator:
             Tuple[str, str, Tuple[ContentDef, ...], List[ContentReferenceLocation]],
         ] = {}
         self._inferences: List[ContentInferenceRecord] = []
+        self.interprocedural_stats: Optional[InterproceduralStats] = None
 
     def add_content(self, cdef: ContentDef, loc: ContentReferenceLocation) -> None:
         key = (cdef.content_type, cdef.name)
@@ -427,6 +433,7 @@ class _ReportAccumulator:
             unknown_references=unks,
             inference_records=tuple(self._inferences),
             dataflow_enabled=dataflow_enabled,
+            interprocedural_stats=self.interprocedural_stats,
         )
 
 
@@ -707,6 +714,7 @@ def analyze_content(
     filename: str = "<stdin>",
     dataflow: bool = False,
     options: Optional[AnalysisOptions] = None,
+    interprocedural: bool = False,
 ) -> ContentDependencyReport:
     """Analyze a Python DSL or compiled ``.mlog`` program for Mindustry content dependencies.
 
@@ -717,6 +725,8 @@ def analyze_content(
         dataflow: When True, enable flow-sensitive content inference (direct
             assignments, alias chains, static collections, and literal lookups).
         options: Optional :class:`AnalysisOptions` overriding *dataflow*.
+        interprocedural: When True, enable intra-module call-graph and function
+            summary dataflow analysis across helper function boundaries.
 
     Returns:
         A typed :class:`ContentDependencyReport` with resolved dependencies,
@@ -724,8 +734,11 @@ def analyze_content(
     """
     if mode not in ("auto", "python", "mlog"):
         raise ValueError(f"Unsupported analysis mode {mode!r}; expected 'auto', 'python', or 'mlog'.")
+    effective_interproc = options.interprocedural if options is not None else interprocedural
     effective_dataflow = (
-        (options.dataflow or options.explain) if options is not None else dataflow
+        (options.dataflow or options.explain or options.interprocedural)
+        if options is not None
+        else (dataflow or interprocedural)
     )
     resolved_mode = _detect_source_kind(source, filename) if mode == "auto" else mode
     if not effective_dataflow:
@@ -742,6 +755,7 @@ def analyze_content(
             acc,
             token_index_fn=_get_token_index,
             non_content_tokens=_get_non_content_builtin_tokens(),
+            interprocedural=effective_interproc,
         )
     else:
         analyze_mlog_with_dataflow(
@@ -1227,9 +1241,13 @@ def _analyze_project_internal(
     dataflow: bool = False,
     options: Optional[AnalysisOptions] = None,
     cache: Optional[Union[bool, AnalysisCache, CacheOptions]] = None,
+    interprocedural: bool = False,
 ) -> Tuple[ProjectContentReport, Dict[str, Tuple[str, str, str, str]], Optional[Path], Optional[AnalysisCache]]:
+    effective_interproc = options.interprocedural if options is not None else interprocedural
     effective_dataflow = (
-        (options.dataflow or options.explain) if options is not None else dataflow
+        (options.dataflow or options.explain or options.interprocedural)
+        if options is not None
+        else (dataflow or interprocedural)
     )
     effective_explain = options.explain if options is not None else False
     cache_obj = resolve_cache_arg(cache)
@@ -1251,7 +1269,7 @@ def _analyze_project_internal(
     reg_fp = cache_obj.current_registry_fingerprint() if cache_obj is not None else ""
     scope_key = (
         f"{root_label}|{int(recursive)}|{','.join(sorted(exclude_set))}|"
-        f"{','.join(extensions)}|{int(effective_dataflow)}|{int(effective_explain)}"
+        f"{','.join(extensions)}|{int(effective_dataflow)}|{int(effective_explain)}|{int(effective_interproc)}"
     )
 
     file_reports: Dict[str, ContentDependencyReport] = {}
@@ -1311,6 +1329,7 @@ def _analyze_project_internal(
                     dataflow=effective_dataflow,
                     explain=effective_explain,
                     registry_fingerprint=reg_fp,
+                    interprocedural=effective_interproc,
                 )
                 rep = cache_obj.get_analysis(ckey, default_root=default_cache_root)
                 if rep is not None:
@@ -1323,6 +1342,7 @@ def _analyze_project_internal(
                             filename=display_path,
                             dataflow=effective_dataflow,
                             options=options,
+                            interprocedural=effective_interproc,
                         )
                     except Exception as exc:
                         skipped.append(
@@ -1343,6 +1363,7 @@ def _analyze_project_internal(
                         filename=display_path,
                         dataflow=effective_dataflow,
                         options=options,
+                        interprocedural=effective_interproc,
                     )
                 except Exception as exc:
                     skipped.append(
@@ -1460,6 +1481,7 @@ def analyze_project(
     dataflow: bool = False,
     options: Optional[AnalysisOptions] = None,
     cache: Optional[Union[bool, AnalysisCache, CacheOptions]] = None,
+    interprocedural: bool = False,
 ) -> ProjectContentReport:
     """Analyze a project directory or collection of Python DSL / ``.mlog`` files."""
     report, _meta, _croot, _cobj = _analyze_project_internal(
@@ -1470,12 +1492,15 @@ def analyze_project(
         dataflow=dataflow,
         options=options,
         cache=cache,
+        interprocedural=interprocedural,
     )
     return report
 
 
 __all__ = [
     "AnalysisOptions",
+    "CallEdge",
+    "CallGraph",
     "ContentDependency",
     "ContentDependencyReport",
     "ContentInferenceRecord",
@@ -1483,6 +1508,7 @@ __all__ = [
     "DEFAULT_EXCLUDE_DIRS",
     "ExplanationStep",
     "InferenceStatus",
+    "InterproceduralStats",
     "ProjectContentDependency",
     "ProjectContentReport",
     "ProjectDependencyGraph",
@@ -1491,4 +1517,5 @@ __all__ = [
     "UnknownContentReference",
     "analyze_content",
     "analyze_project",
+    "build_call_graph",
 ]

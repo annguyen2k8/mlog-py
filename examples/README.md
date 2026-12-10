@@ -39,6 +39,7 @@ These examples show how to write Python code that compiles directly into Mindust
 | [`project_content_analysis.py`](project_content_analysis.py) | Project-Wide Content Analysis | Scanning directories/collections of `.py` and `.mlog` files with `analyze_project(...)`, shared dependencies, and dependency graph queries. |
 | [`content_validation.py`](content_validation.py) | Content Intelligence & Validation | Static validation (`validate_content`, `validate_project`) for category mismatches, invalid categories, modded tokens, and Mindustry relationship diagnostics. |
 | [`dataflow_content_analysis.py`](dataflow_content_analysis.py) | Dataflow-aware Content Analysis | Flow-sensitive inference (`dataflow=True` / `AnalysisOptions`) for aliases, reassignments, literal lookups, static collections, and branching merges. |
+| [`interprocedural_content_analysis.py`](interprocedural_content_analysis.py) | Interprocedural Dataflow Analysis | Call-graph construction (`build_call_graph`), function summaries, parameter/return propagation, recursion fixpoint, and provenance across call sites (`interprocedural=True`). |
 | [`explainable_analysis.py`](explainable_analysis.py) | Provenance & Explainability | Tracing causal inference chains (`explain_inference`), ambiguous branch origins, and diagnostic provenance (`explain_diagnostic`). |
 | [`incremental_analysis.py`](incremental_analysis.py) | Incremental Analysis & Caching | Reusing unchanged file results across runs with `AnalysisCache` / `CacheOptions` (in-memory & atomic persistent JSON). |
 

@@ -3223,8 +3223,11 @@ MLOG_EXPORTS: Set[str] = (
         "analyze_content",
         "analyze_project",
         "build_analysis_trace",
+        "build_call_graph",
         "CacheOptions",
         "CacheStats",
+        "CallEdge",
+        "CallGraph",
         "compile_py",
         "CompileResult",
         "ColorChannels",
@@ -3244,6 +3247,7 @@ MLOG_EXPORTS: Set[str] = (
         "ExplanationStep",
         "InferenceExplanation",
         "InferenceStatus",
+        "InterproceduralStats",
         "IntEnum",
         "LocateResult",
         "OreLocateResult",
@@ -3308,12 +3312,15 @@ def generate_pyi() -> str:
     lines.append(
         "from mlog.content_analyzer import ("
         "AnalysisOptions as AnalysisOptions, "
+        "CallEdge as CallEdge, "
+        "CallGraph as CallGraph, "
         "ContentDependency as ContentDependency, "
         "ContentDependencyReport as ContentDependencyReport, "
         "ContentInferenceRecord as ContentInferenceRecord, "
         "ContentReferenceLocation as ContentReferenceLocation, "
         "ExplanationStep as ExplanationStep, "
         "InferenceStatus as InferenceStatus, "
+        "InterproceduralStats as InterproceduralStats, "
         "ProjectContentDependency as ProjectContentDependency, "
         "ProjectContentReport as ProjectContentReport, "
         "ProjectDependencyGraph as ProjectDependencyGraph, "
@@ -3321,7 +3328,8 @@ def generate_pyi() -> str:
         "SkippedFile as SkippedFile, "
         "UnknownContentReference as UnknownContentReference, "
         "analyze_content as analyze_content, "
-        "analyze_project as analyze_project)"
+        "analyze_project as analyze_project, "
+        "build_call_graph as build_call_graph)"
     )
     lines.append(
         "from mlog.content_cache import ("

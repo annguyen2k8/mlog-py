@@ -132,12 +132,15 @@ from . import beta
 from . import content
 from .content_analyzer import (
     AnalysisOptions,
+    CallEdge,
+    CallGraph,
     ContentDependency,
     ContentDependencyReport,
     ContentInferenceRecord,
     ContentReferenceLocation,
     ExplanationStep,
     InferenceStatus,
+    InterproceduralStats,
     ProjectContentDependency,
     ProjectContentReport,
     ProjectDependencyGraph,
@@ -146,6 +149,7 @@ from .content_analyzer import (
     UnknownContentReference,
     analyze_content,
     analyze_project,
+    build_call_graph,
 )
 from .content_cache import (
     AnalysisCache,
@@ -616,13 +620,15 @@ def _print_cli_cache_stats(stats: Optional[CacheStats]) -> None:
 def _cli_analyze(args: argparse.Namespace) -> int:
     """Handle analyze subcommand: project/file content dependency analysis."""
     use_explain = bool(args.explain)
-    use_dataflow = bool(args.dataflow or use_explain)
+    use_interproc = bool(getattr(args, "interprocedural", False))
+    use_dataflow = bool(args.dataflow or use_explain or use_interproc)
     cache_obj = _prepare_cli_cache(args)
     try:
         report = analyze_project(
             args.target,
             recursive=not args.no_recursive,
             dataflow=use_dataflow,
+            interprocedural=use_interproc,
             cache=cache_obj,
         )
     except FileNotFoundError as exc:
@@ -666,13 +672,15 @@ def _cli_analyze(args: argparse.Namespace) -> int:
 def _cli_validate(args: argparse.Namespace) -> int:
     """Handle validate subcommand: static Mindustry content intelligence & validation."""
     use_explain = bool(args.explain)
-    use_dataflow = bool(args.dataflow or use_explain)
+    use_interproc = bool(getattr(args, "interprocedural", False))
+    use_dataflow = bool(args.dataflow or use_explain or use_interproc)
     cache_obj = _prepare_cli_cache(args)
     try:
         report = validate_project(
             args.target,
             recursive=not args.no_recursive,
             dataflow=use_dataflow,
+            interprocedural=use_interproc,
             cache=cache_obj,
         )
     except (FileNotFoundError, OSError) as exc:
@@ -876,6 +884,11 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         help="Include provenance explanation chains for resolved, ambiguous, and unresolved inferences",
     )
     analyze_p.add_argument(
+        "--interprocedural",
+        action="store_true",
+        help="Enable intra-module call-graph and function summary analysis across function calls",
+    )
+    analyze_p.add_argument(
         "--cache",
         action="store_true",
         help="Enable incremental persistent cache for unchanged files",
@@ -958,6 +971,11 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         "--explain",
         action="store_true",
         help="Include provenance explanations linking diagnostics to inference chains",
+    )
+    validate_p.add_argument(
+        "--interprocedural",
+        action="store_true",
+        help="Enable intra-module call-graph and function summary analysis across function calls",
     )
     validate_p.add_argument(
         "--cache",

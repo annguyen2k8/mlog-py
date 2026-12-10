@@ -42,6 +42,7 @@ from .content_cache import (
 from .content_dataflow import (
     AbstractVal,
     ContentInferenceRecord,
+    InferenceStatus,
     UNKNOWN_VAL,
     _ContentVal,
     _ScalarVal,
@@ -1300,6 +1301,22 @@ def _validate_from_dependency_report(
 
     if resolved_mode == "python":
         usage = _collect_python_usage_context(source, filename, dataflow=dataflow)
+        if dataflow:
+            seen_statuses = {(c.name, loc.line, loc.column) for c, loc in usage.applied_statuses}
+            seen_blocks = {(b.name, loc.line, loc.column) for b, loc in usage.built_blocks}
+            for rec in dep_report.inference_records:
+                if rec.status != InferenceStatus.RESOLVED or rec.resolved is None:
+                    continue
+                if rec.location.opcode == "status.apply" and isinstance(rec.resolved, StatusEffectDef):
+                    skey = (rec.resolved.name, rec.location.line, rec.location.column)
+                    if skey not in seen_statuses:
+                        seen_statuses.add(skey)
+                        usage.applied_statuses.append((rec.resolved, rec.location))
+                elif rec.location.opcode == "ucontrol.build" and isinstance(rec.resolved, BlockDef):
+                    bkey = (rec.resolved.name, rec.location.line, rec.location.column)
+                    if bkey not in seen_blocks:
+                        seen_blocks.add(bkey)
+                        usage.built_blocks.append((rec.resolved, rec.location))
     else:
         usage = _collect_mlog_usage_context(source, filename, dataflow=dataflow)
 
@@ -1322,6 +1339,7 @@ def validate_content(
     filename: str = "<stdin>",
     dataflow: bool = False,
     options: Optional[AnalysisOptions] = None,
+    interprocedural: bool = False,
 ) -> ContentValidationReport:
     """Validate a Python DSL or compiled ``.mlog`` program against Mindustry v160.7 rules.
 
@@ -1331,8 +1349,11 @@ def validate_content(
     if mode not in ("auto", "python", "mlog"):
         raise ValueError(f"Unsupported validation mode {mode!r}; expected 'auto', 'python', or 'mlog'.")
 
+    effective_interproc = options.interprocedural if options is not None else interprocedural
     effective_dataflow = (
-        (options.dataflow or options.explain) if options is not None else dataflow
+        (options.dataflow or options.explain or options.interprocedural)
+        if options is not None
+        else (dataflow or interprocedural)
     )
     resolved_mode = _detect_source_kind(source, filename) if mode == "auto" else mode
     dep_report = analyze_content(
@@ -1341,6 +1362,7 @@ def validate_content(
         filename=filename,
         dataflow=effective_dataflow,
         options=options,
+        interprocedural=effective_interproc,
     )
     return _validate_from_dependency_report(
         source,
@@ -1360,14 +1382,18 @@ def validate_project(
     dataflow: bool = False,
     options: Optional[AnalysisOptions] = None,
     cache: Optional[Union[bool, AnalysisCache, CacheOptions]] = None,
+    interprocedural: bool = False,
 ) -> ProjectValidationReport:
     """Validate all Python DSL and ``.mlog`` files in a project or file collection.
 
     Reuses :func:`analyze_project` and aggregates per-file and cross-file
     content diagnostics, optionally utilizing incremental :class:`AnalysisCache`.
     """
+    effective_interproc = options.interprocedural if options is not None else interprocedural
     effective_dataflow = (
-        (options.dataflow or options.explain) if options is not None else dataflow
+        (options.dataflow or options.explain or options.interprocedural)
+        if options is not None
+        else (dataflow or interprocedural)
     )
     effective_explain = options.explain if options is not None else False
     resolved_cache = resolve_cache_arg(cache)
@@ -1384,6 +1410,7 @@ def validate_project(
             dataflow=effective_dataflow,
             options=options,
             cache=resolved_cache,
+            interprocedural=effective_interproc,
         )
 
         file_reports: Dict[str, ContentValidationReport] = {}
@@ -1405,6 +1432,7 @@ def validate_project(
                     dataflow=effective_dataflow,
                     explain=effective_explain,
                     registry_fingerprint=reg_fp,
+                    interprocedural=effective_interproc,
                 )
                 val_rep = cache_obj.get_validation(
                     vkey,

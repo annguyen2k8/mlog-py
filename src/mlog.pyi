@@ -8,7 +8,7 @@ from enum import Enum, IntEnum as IntEnum
 from typing import Any, Dict, List, Literal, NamedTuple, Optional, Tuple, Union, overload
 from . import beta as beta
 from . import content as content
-from mlog.content_analyzer import (AnalysisOptions as AnalysisOptions, ContentDependency as ContentDependency, ContentDependencyReport as ContentDependencyReport, ContentInferenceRecord as ContentInferenceRecord, ContentReferenceLocation as ContentReferenceLocation, ExplanationStep as ExplanationStep, InferenceStatus as InferenceStatus, ProjectContentDependency as ProjectContentDependency, ProjectContentReport as ProjectContentReport, ProjectDependencyGraph as ProjectDependencyGraph, ProvenanceKind as ProvenanceKind, SkippedFile as SkippedFile, UnknownContentReference as UnknownContentReference, analyze_content as analyze_content, analyze_project as analyze_project)
+from mlog.content_analyzer import (AnalysisOptions as AnalysisOptions, CallEdge as CallEdge, CallGraph as CallGraph, ContentDependency as ContentDependency, ContentDependencyReport as ContentDependencyReport, ContentInferenceRecord as ContentInferenceRecord, ContentReferenceLocation as ContentReferenceLocation, ExplanationStep as ExplanationStep, InferenceStatus as InferenceStatus, InterproceduralStats as InterproceduralStats, ProjectContentDependency as ProjectContentDependency, ProjectContentReport as ProjectContentReport, ProjectDependencyGraph as ProjectDependencyGraph, ProvenanceKind as ProvenanceKind, SkippedFile as SkippedFile, UnknownContentReference as UnknownContentReference, analyze_content as analyze_content, analyze_project as analyze_project, build_call_graph as build_call_graph)
 from mlog.content_cache import (AnalysisCache as AnalysisCache, CacheOptions as CacheOptions, CacheStats as CacheStats)
 from mlog.content_explain import (AnalysisTrace as AnalysisTrace, DiagnosticExplanation as DiagnosticExplanation, InferenceExplanation as InferenceExplanation, build_analysis_trace as build_analysis_trace, explain_diagnostic as explain_diagnostic, explain_inference as explain_inference)
 from mlog.content_validator import (ContentDiagnostic as ContentDiagnostic, ContentValidationReport as ContentValidationReport, DiagnosticSeverity as DiagnosticSeverity, ProjectValidationReport as ProjectValidationReport, validate_content as validate_content, validate_project as validate_project)
@@ -2015,6 +2015,8 @@ __all__ = [
     "BuiltinVarToken",
     "CacheOptions",
     "CacheStats",
+    "CallEdge",
+    "CallGraph",
     "ColorChannels",
     "CompileResult",
     "Condition",
@@ -2035,6 +2037,7 @@ __all__ = [
     "InferenceExplanation",
     "InferenceStatus",
     "IntEnum",
+    "InterproceduralStats",
     "Items",
     "Liquids",
     "LocateResult",
@@ -2083,6 +2086,7 @@ __all__ = [
     "analyze_project",
     "beta",
     "build_analysis_trace",
+    "build_call_graph",
     "bullet",
     "clientdata",
     "compile_py",

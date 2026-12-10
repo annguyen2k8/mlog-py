@@ -2414,11 +2414,13 @@ class AnalysisCache:
         dataflow: bool,
         explain: bool,
         registry_fingerprint: str,
+        interprocedural: bool = False,
     ) -> str:
+        ip_suffix = "|1" if interprocedural else ""
         raw = (
             f"{CACHE_SCHEMA_VERSION}|{ANALYZER_CACHE_VERSION}|{MINDUSTRY_VERSION}|"
             f"{registry_fingerprint}|{kind}|{file_key}|{extension.lower()}|"
-            f"{mode}|{int(dataflow)}|{int(explain)}|{content_hash}"
+            f"{mode}|{int(dataflow)}|{int(explain)}|{content_hash}{ip_suffix}"
         )
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
