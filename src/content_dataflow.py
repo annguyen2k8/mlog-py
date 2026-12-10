@@ -432,6 +432,29 @@ def _with_prov(val: AbstractVal, prov: Optional[ExplanationStep]) -> AbstractVal
     return _UnknownVal(val.reason, prov=prov)
 
 
+def _abstract_val_sort_key(val: AbstractVal) -> Tuple[Any, ...]:
+    """Deterministic structural sort key for AbstractVal (ignoring provenance)."""
+    if isinstance(val, _BottomVal):
+        return (0,)
+    if isinstance(val, _UnknownVal):
+        return (1, val.reason)
+    if isinstance(val, _ParamVal):
+        return (2, val.param_idx)
+    if isinstance(val, _ContentVal):
+        return (3, val.cdef.content_type.value, val.cdef.name)
+    if isinstance(val, _AmbiguousVal):
+        return (4, tuple((c.content_type.value, c.name) for c in val.candidates))
+    if isinstance(val, _ScalarVal):
+        return (5, type(val.value).__qualname__, repr(val.value))
+    if isinstance(val, _SequenceVal):
+        return (6, val.kind, tuple(_abstract_val_sort_key(x) for x in val.items))
+    if isinstance(val, _DictVal):
+        return (7, tuple((type(k).__qualname__, repr(k), _abstract_val_sort_key(v)) for k, v in val.entries))
+    if isinstance(val, _SummaryBranchVal):
+        return (8, tuple(_abstract_val_sort_key(o) for o in val.options))
+    return (9,)
+
+
 def _same_semantic_value(v1: AbstractVal, v2: AbstractVal) -> bool:
     """Compare two AbstractVals ignoring provenance metadata."""
     if type(v1) is not type(v2):
@@ -581,8 +604,13 @@ def join_values(
                 opts.append(item)
         deduped_opts: List[AbstractVal] = []
         for cand in opts:
+            if isinstance(cand, _BottomVal):
+                continue
             if not any(_same_semantic_value(cand, prev) for prev in deduped_opts):
                 deduped_opts.append(cand)
+        deduped_opts.sort(key=_abstract_val_sort_key)
+        if not deduped_opts:
+            return BOTTOM_VAL
         if len(deduped_opts) == 1:
             return deduped_opts[0]
         if len(deduped_opts) > 16:
@@ -1504,6 +1532,47 @@ def _subscript_root_name(node: ast.AST) -> Optional[str]:
     return None
 
 
+def _collect_match_pattern_names(pattern: ast.AST, names: Set[str]) -> None:
+    """Collect variable names bound by a structural ``match`` pattern."""
+    stack: List[ast.AST] = [pattern]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, ast.MatchAs):
+            if cur.name:
+                names.add(cur.name)
+            if cur.pattern is not None:
+                stack.append(cur.pattern)
+        elif isinstance(cur, ast.MatchStar):
+            if cur.name:
+                names.add(cur.name)
+        elif isinstance(cur, ast.MatchMapping):
+            if cur.rest:
+                names.add(cur.rest)
+            stack.extend(cur.patterns)
+        elif isinstance(cur, ast.MatchSequence):
+            stack.extend(cur.patterns)
+        elif isinstance(cur, ast.MatchOr):
+            stack.extend(cur.patterns)
+        elif isinstance(cur, ast.MatchClass):
+            stack.extend(cur.patterns)
+            stack.extend(cur.kwd_patterns)
+
+
+def _is_irrefutable_match_case(case: ast.match_case) -> bool:
+    """Return True if *case* matches any subject unconditionally."""
+    if case.guard is not None:
+        return False
+
+    def _irrefutable_pat(pat: ast.AST) -> bool:
+        if isinstance(pat, ast.MatchAs):
+            return pat.pattern is None or _irrefutable_pat(pat.pattern)
+        if isinstance(pat, ast.MatchOr):
+            return any(_irrefutable_pat(p) for p in pat.patterns)
+        return False
+
+    return _irrefutable_pat(case.pattern)
+
+
 def collect_assigned_and_mutated_names(stmts: Iterable[ast.stmt]) -> Set[str]:
     """Collect all variable names assigned, augmented, deleted, or mutated in *stmts*."""
     names: Set[str] = set()
@@ -1530,13 +1599,32 @@ def collect_assigned_and_mutated_names(stmts: Iterable[ast.stmt]) -> Set[str]:
                 _collect_target(node.target)
             elif isinstance(node, ast.AnnAssign):
                 _collect_target(node.target)
-            elif isinstance(node, ast.For):
+            elif isinstance(node, (ast.For, ast.AsyncFor)):
                 _collect_target(node.target)
+            elif isinstance(node, (ast.With, ast.AsyncWith)):
+                for item in node.items:
+                    if item.optional_vars is not None:
+                        _collect_target(item.optional_vars)
+            elif isinstance(node, ast.NamedExpr):
+                names.add(node.target.id)
+            elif isinstance(node, ast.ExceptHandler) and node.name:
+                names.add(node.name)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                names.add(node.name)
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    names.add(alias.asname or alias.name.split(".")[0])
+            elif isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    if alias.name != "*":
+                        names.add(alias.asname or alias.name)
             elif isinstance(node, ast.Delete):
                 for t in node.targets:
                     _collect_target(t)
-            elif isinstance(node, ast.Global):
+            elif isinstance(node, (ast.Global, ast.Nonlocal)):
                 names.update(node.names)
+            elif isinstance(node, (ast.MatchAs, ast.MatchStar, ast.MatchMapping)):
+                _collect_match_pattern_names(node, names)
             elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
                 if isinstance(node.func.value, ast.Name) and node.func.attr in _MUTATING_METHODS:
                     names.add(node.func.value.id)
@@ -2233,16 +2321,30 @@ def _extract_local_module_static(
                 elif isinstance(cur, ast.Delete):
                     for t in cur.targets:
                         _collect_target_names_fast(t, writes_out)
-                elif isinstance(cur, ast.For):
+                elif isinstance(cur, (ast.For, ast.AsyncFor)):
                     _collect_target_names_fast(cur.target, writes_out)
-                elif isinstance(cur, ast.With):
+                elif isinstance(cur, (ast.With, ast.AsyncWith)):
                     for item in cur.items:
                         if item.optional_vars is not None:
                             _collect_target_names_fast(item.optional_vars, writes_out)
+                elif isinstance(cur, ast.NamedExpr):
+                    writes_out.add(cur.target.id)
                 elif isinstance(cur, ast.ExceptHandler) and cur.name:
                     writes_out.add(cur.name)
                 elif isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                     writes_out.add(cur.name)
+                elif isinstance(cur, ast.Import):
+                    for alias in cur.names:
+                        writes_out.add(alias.asname or alias.name.split(".")[0])
+                elif isinstance(cur, ast.ImportFrom):
+                    if cur.module not in ("mlog", "mlog.content", "src.mlog", "src.mlog.content"):
+                        for alias in cur.names:
+                            if alias.name != "*":
+                                writes_out.add(alias.asname or alias.name)
+                elif isinstance(cur, (ast.MatchAs, ast.MatchStar, ast.MatchMapping)):
+                    _collect_match_pattern_names(cur, writes_out)
+                elif isinstance(cur, ast.Nonlocal):
+                    writes_out.update(cur.names)
                 elif (
                     isinstance(cur, ast.Call)
                     and isinstance(cur.func, ast.Attribute)
@@ -2253,40 +2355,52 @@ def _extract_local_module_static(
             stack.extend(ast.iter_child_nodes(cur))
 
     top_fn_defs: List[ast.FunctionDef] = []
-    for stmt in tree.body:
-        if isinstance(stmt, ast.FunctionDef):
-            fn_counts[stmt.name] = fn_counts.get(stmt.name, 0) + 1
-            top_fn_defs.append(stmt)
-        elif isinstance(stmt, ast.Import):
-            for alias in stmt.names:
-                lname = alias.asname or alias.name.split(".")[0]
-                import_name_counts[lname] = import_name_counts.get(lname, 0) + 1
-        elif isinstance(stmt, ast.ImportFrom):
-            if stmt.level == 0 and stmt.module in ("typing", "typing_extensions"):
+    def _scan_top_stmts(stmts: Sequence[ast.stmt], *, top_level: bool) -> None:
+        nonlocal all_assign_expr
+        for stmt in stmts:
+            if top_level and isinstance(stmt, ast.FunctionDef):
+                fn_counts[stmt.name] = fn_counts.get(stmt.name, 0) + 1
+                top_fn_defs.append(stmt)
+            elif isinstance(stmt, ast.Import):
                 for alias in stmt.names:
-                    lname = alias.asname or alias.name
+                    lname = alias.asname or alias.name.split(".")[0]
                     import_name_counts[lname] = import_name_counts.get(lname, 0) + 1
-                    if alias.name == "TYPE_CHECKING":
-                        tc_candidates.add(lname)
-            elif stmt.module not in ("mlog", "mlog.content", "src.mlog", "src.mlog.content", "content"):
-                for alias in stmt.names:
-                    if alias.name != "*":
+            elif isinstance(stmt, ast.ImportFrom):
+                if stmt.level == 0 and stmt.module in ("typing", "typing_extensions"):
+                    for alias in stmt.names:
                         lname = alias.asname or alias.name
                         import_name_counts[lname] = import_name_counts.get(lname, 0) + 1
-        elif isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
-            tname = stmt.targets[0].id
-            assign_counts[tname] = assign_counts.get(tname, 0) + 1
-            if tname == "__all__":
-                all_assign_expr = stmt.value
-            _collect_writes_and_globals(stmt.value, globals_out=None, writes_out=non_simple_writes)
-        elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.value is not None:
-            tname = stmt.target.id
-            assign_counts[tname] = assign_counts.get(tname, 0) + 1
-            if tname == "__all__":
-                all_assign_expr = stmt.value
-            _collect_writes_and_globals(stmt.value, globals_out=None, writes_out=non_simple_writes)
-        else:
-            _collect_writes_and_globals(stmt, globals_out=None, writes_out=non_simple_writes)
+                        if alias.name == "TYPE_CHECKING":
+                            tc_candidates.add(lname)
+                elif stmt.module not in ("mlog", "mlog.content", "src.mlog", "src.mlog.content", "content"):
+                    for alias in stmt.names:
+                        if alias.name != "*":
+                            lname = alias.asname or alias.name
+                            import_name_counts[lname] = import_name_counts.get(lname, 0) + 1
+            elif top_level and isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+                tname = stmt.targets[0].id
+                assign_counts[tname] = assign_counts.get(tname, 0) + 1
+                if tname == "__all__":
+                    all_assign_expr = stmt.value
+                _collect_writes_and_globals(stmt.value, globals_out=None, writes_out=non_simple_writes)
+            elif top_level and isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.value is not None:
+                tname = stmt.target.id
+                assign_counts[tname] = assign_counts.get(tname, 0) + 1
+                if tname == "__all__":
+                    all_assign_expr = stmt.value
+                _collect_writes_and_globals(stmt.value, globals_out=None, writes_out=non_simple_writes)
+            elif isinstance(stmt, ast.If):
+                static_cond = _classify_if_test(stmt.test, frozenset(tc_candidates))
+                if static_cond is True:
+                    _scan_top_stmts(stmt.body, top_level=False)
+                elif static_cond is False:
+                    _scan_top_stmts(stmt.orelse, top_level=False)
+                else:
+                    _collect_writes_and_globals(stmt, globals_out=None, writes_out=non_simple_writes)
+            else:
+                _collect_writes_and_globals(stmt, globals_out=None, writes_out=non_simple_writes)
+
+    _scan_top_stmts(tree.body, top_level=True)
 
     raw_imports: List[_RawImportRecord] = []
 
@@ -2586,7 +2700,7 @@ def _extract_local_module_static(
                 )
                 ops.append(_BranchOp((b_ops, o_ops) if o_ops else (b_ops,)))
                 continue
-            if isinstance(stmt, ast.With):
+            if isinstance(stmt, (ast.With, ast.AsyncWith)):
                 wn = set()
                 for item in stmt.items:
                     _collect_expr_calls(item.context_expr, ops, fn_assigned_out)
@@ -2606,10 +2720,35 @@ def _extract_local_module_static(
                 )
                 ops.append(_BranchOp((b_ops,)))
                 continue
-            if isinstance(stmt, ast.Try):
+            if isinstance(stmt, ast.Match):
+                _collect_expr_calls(stmt.subject, ops, fn_assigned_out)
+                match_suites: List[Tuple[Any, ...]] = []
+                for case in stmt.cases:
+                    pat_names: Set[str] = set()
+                    _collect_match_pattern_names(case.pattern, pat_names)
+                    if pat_names:
+                        if fn_assigned_out is not None:
+                            fn_assigned_out.update(pat_names)
+                        ops.append(_AssignOp(tuple(sorted(pat_names))))
+                    if case.guard is not None:
+                        _collect_expr_calls(case.guard, ops, fn_assigned_out)
+                    match_suites.append(
+                        _scan_stmt_list(
+                            case.body,
+                            scope_fn=scope_fn,
+                            unconditional=False,
+                            fn_assigned_out=fn_assigned_out,
+                            fn_globals_out=fn_globals_out,
+                            fn_import_names_out=fn_import_names_out,
+                        )
+                    )
+                ops.append(_BranchOp(tuple(match_suites)))
+                continue
+            if isinstance(stmt, ast.Try) or type(stmt).__name__ == "TryStar":
+                try_stmt: Any = stmt
                 sub_suites: List[Tuple[Any, ...]] = [
                     _scan_stmt_list(
-                        stmt.body,
+                        try_stmt.body,
                         scope_fn=scope_fn,
                         unconditional=False,
                         fn_assigned_out=fn_assigned_out,
@@ -2617,7 +2756,7 @@ def _extract_local_module_static(
                         fn_import_names_out=fn_import_names_out,
                     )
                 ]
-                for h in stmt.handlers:
+                for h in try_stmt.handlers:
                     if h.name:
                         if fn_assigned_out is not None:
                             fn_assigned_out.add(h.name)
@@ -2632,10 +2771,10 @@ def _extract_local_module_static(
                             fn_import_names_out=fn_import_names_out,
                         )
                     )
-                if stmt.orelse:
+                if try_stmt.orelse:
                     sub_suites.append(
                         _scan_stmt_list(
-                            stmt.orelse,
+                            try_stmt.orelse,
                             scope_fn=scope_fn,
                             unconditional=False,
                             fn_assigned_out=fn_assigned_out,
@@ -2643,10 +2782,10 @@ def _extract_local_module_static(
                             fn_import_names_out=fn_import_names_out,
                         )
                     )
-                if stmt.finalbody:
+                if try_stmt.finalbody:
                     sub_suites.append(
                         _scan_stmt_list(
-                            stmt.finalbody,
+                            try_stmt.finalbody,
                             scope_fn=scope_fn,
                             unconditional=False,
                             fn_assigned_out=fn_assigned_out,
@@ -4586,6 +4725,50 @@ class _PythonDataflowWalker:
             self._handle_call(node, env)
             return
 
+        if isinstance(node, ast.NamedExpr):
+            self._visit_expr_for_side_effects(node.value, env)
+            rhs_val = self._eval_expr(node.value, env)
+            stmt_loc = _node_loc(self.filename, node)
+            assign_target(node.target, rhs_val, env, rhs_node=node.value, stmt_loc=stmt_loc)
+            if self._in_module_top_level or self.module_info is not None:
+                self._flow_imports.pop(node.target.id, None)
+                if self._in_module_top_level:
+                    self._dynamic_shadowed.add(node.target.id)
+            return
+
+        if isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            comp_env = dict(env)
+            for gen in node.generators:
+                self._visit_expr_for_side_effects(gen.iter, comp_env)
+                assign_target(gen.target, UNKNOWN_VAL, comp_env)
+                for if_clause in gen.ifs:
+                    self._visit_expr_for_side_effects(if_clause, comp_env)
+            if isinstance(node, ast.DictComp):
+                self._visit_expr_for_side_effects(node.key, comp_env)
+                self._visit_expr_for_side_effects(node.value, comp_env)
+            else:
+                self._visit_expr_for_side_effects(node.elt, comp_env)
+            # Propagate any walrus (:=) bindings out of the comprehension conservatively
+            comp_loc = _node_loc(self.filename, node)
+            for sub in ast.walk(node):
+                if isinstance(sub, ast.NamedExpr):
+                    walrus_kill = _UnknownVal(
+                        reason="comprehension_walrus",
+                        prov=ExplanationStep(
+                            kind=ProvenanceKind.MUTATION_KILL,
+                            location=comp_loc,
+                            expression=sub.target.id,
+                            detail=f"Variable '{sub.target.id}' assigned via walrus operator inside comprehension.",
+                            output="unresolved",
+                            reason_code="comprehension_walrus",
+                        ),
+                    )
+                    env[sub.target.id] = walrus_kill
+                    self._flow_imports.pop(sub.target.id, None)
+                    if self._in_module_top_level:
+                        self._dynamic_shadowed.add(sub.target.id)
+            return
+
         for child in ast.iter_child_nodes(node):
             self._visit_expr_for_side_effects(child, env)
 
@@ -4907,6 +5090,103 @@ class _PythonDataflowWalker:
         for kw in node.keywords:
             self._visit_expr_for_side_effects(kw.value, env)
 
+    def _kill_nonlocals_in_nested(self, fn_node: ast.AST, env: Dict[str, AbstractVal]) -> None:
+        """Conservatively kill outer variables declared ``nonlocal`` inside a nested function."""
+        fn_loc = _node_loc(self.filename, fn_node)
+        for inner in ast.walk(fn_node):
+            if isinstance(inner, ast.Nonlocal):
+                for nname in inner.names:
+                    prev = env.get(nname)
+                    prev_prov = extract_prov(prev) if prev is not None else None
+                    env[nname] = _UnknownVal(
+                        reason="nonlocal_mutation",
+                        prov=ExplanationStep(
+                            kind=ProvenanceKind.MUTATION_KILL,
+                            location=fn_loc,
+                            expression=nname,
+                            detail=f"Variable '{nname}' may be modified via 'nonlocal' in nested function.",
+                            output="unresolved",
+                            reason_code="nonlocal_mutation",
+                            inputs=(prev_prov,) if prev_prov is not None else (),
+                        ),
+                    )
+
+    @staticmethod
+    def _merge_two_flow_maps(
+        m1: Dict[str, Any],
+        s1: Set[str],
+        m2: Dict[str, Any],
+        s2: Set[str],
+    ) -> Dict[str, Any]:
+        merged: Dict[str, Any] = {}
+        for k in m1.keys() | m2.keys():
+            if k in s1 or k in s2 or k not in m1 or k not in m2:
+                merged[k] = _CONDITIONAL_UNBOUND
+                continue
+            v1, v2 = m1[k], m2[k]
+            if v1 is _CONDITIONAL_UNBOUND or v2 is _CONDITIONAL_UNBOUND:
+                merged[k] = _CONDITIONAL_UNBOUND
+                continue
+            c1 = v1.bindings if isinstance(v1, _ConditionalBinding) else (v1,)
+            c2 = v2.bindings if isinstance(v2, _ConditionalBinding) else (v2,)
+            by_tgt: Dict[Tuple[str, str, Optional[str]], _ResolvedBinding] = {}
+            for b in (*c1, *c2):
+                by_tgt.setdefault((b.kind, b.target_module, b.target_symbol), b)
+            uniq = tuple(by_tgt.values())
+            merged[k] = uniq[0] if len(uniq) == 1 else _ConditionalBinding(uniq[0].local_name, uniq)
+        return merged
+
+    @staticmethod
+    def _merge_two_prefix_maps(
+        p1: Dict[Tuple[str, ...], Any],
+        s1: Set[str],
+        p2: Dict[Tuple[str, ...], Any],
+        s2: Set[str],
+    ) -> Dict[Tuple[str, ...], Any]:
+        merged: Dict[Tuple[str, ...], Any] = {}
+        for kp in p1.keys() | p2.keys():
+            if kp[0] in s1 or kp[0] in s2 or kp not in p1 or kp not in p2:
+                merged[kp] = _CONDITIONAL_UNBOUND
+                continue
+            v1p, v2p = p1[kp], p2[kp]
+            if v1p is _CONDITIONAL_UNBOUND or v2p is _CONDITIONAL_UNBOUND:
+                merged[kp] = _CONDITIONAL_UNBOUND
+                continue
+            c1p = v1p.bindings if isinstance(v1p, _ConditionalBinding) else (v1p,)
+            c2p = v2p.bindings if isinstance(v2p, _ConditionalBinding) else (v2p,)
+            by_tgt_p: Dict[Tuple[str, str, Optional[str]], _ResolvedBinding] = {}
+            for bp in (*c1p, *c2p):
+                by_tgt_p.setdefault((bp.kind, bp.target_module, bp.target_symbol), bp)
+            uniq_p = tuple(by_tgt_p.values())
+            merged[kp] = uniq_p[0] if len(uniq_p) == 1 else _ConditionalBinding(kp[0], uniq_p)
+        return merged
+
+    def _apply_merged_branches(
+        self,
+        branches: Sequence[Tuple[Dict[str, AbstractVal], Dict[str, Any], Dict[Tuple[str, ...], Any], Set[str]]],
+        env: Dict[str, AbstractVal],
+        join_loc: ContentReferenceLocation,
+    ) -> bool:
+        """Merge falling-through control-flow branch states into *env* and flow imports."""
+        if not branches:
+            return False
+        cur_env, cur_imp, cur_pref, cur_shad = branches[0]
+        for b_env, b_imp, b_pref, b_shad in branches[1:]:
+            cur_env = join_envs(cur_env, b_env, join_loc=join_loc)
+            merged_imp = self._merge_two_flow_maps(cur_imp, cur_shad, b_imp, b_shad)
+            merged_pref = self._merge_two_prefix_maps(cur_pref, cur_shad, b_pref, b_shad)
+            cur_shad = (cur_shad | b_shad) - {
+                k for k, v in merged_imp.items() if v is not _CONDITIONAL_UNBOUND
+            }
+            cur_imp = merged_imp
+            cur_pref = merged_pref
+        env.clear()
+        env.update(cur_env)
+        self._flow_imports = cur_imp
+        self._flow_prefixes = cur_pref
+        self._dynamic_shadowed = cur_shad
+        return True
+
     def walk_stmts(
         self,
         stmts: Sequence[ast.stmt],
@@ -4914,8 +5194,12 @@ class _PythonDataflowWalker:
     ) -> None:
         """Walk statements sequentially, updating *env* and provenance in lexical order."""
         for stmt in stmts:
-            if isinstance(stmt, ast.FunctionDef):
-                self.functions[stmt.name] = stmt
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if not self.active_functions and isinstance(stmt, ast.FunctionDef):
+                    self.functions[stmt.name] = stmt
+                else:
+                    self._kill_nonlocals_in_nested(stmt, env)
+                    self.walk_stmts(stmt.body, {})
                 continue
 
             if isinstance(stmt, (ast.Import, ast.ImportFrom)):
@@ -5038,7 +5322,7 @@ class _PythonDataflowWalker:
                     self.walk_stmts(stmt.orelse, env)
                 continue
 
-            if isinstance(stmt, ast.For):
+            if isinstance(stmt, (ast.For, ast.AsyncFor)):
                 loop_loc = _node_loc(self.filename, stmt)
                 self._visit_expr_for_side_effects(stmt.iter, env)
                 iter_val = self._eval_expr(stmt.iter, env)
@@ -5099,6 +5383,90 @@ class _PythonDataflowWalker:
                     )
                 if stmt.orelse:
                     self.walk_stmts(stmt.orelse, env)
+                continue
+
+            if isinstance(stmt, (ast.With, ast.AsyncWith)):
+                with_loc = _node_loc(self.filename, stmt)
+                for witem in stmt.items:
+                    self._visit_expr_for_side_effects(witem.context_expr, env)
+                    if witem.optional_vars is not None:
+                        assign_target(witem.optional_vars, UNKNOWN_VAL, env, stmt_loc=with_loc)
+                self.walk_stmts(stmt.body, env)
+                continue
+
+            if isinstance(stmt, ast.Match):
+                match_loc = _node_loc(self.filename, stmt)
+                self._visit_expr_for_side_effects(stmt.subject, env)
+                pre_env = dict(env)
+                branch_envs: List[Dict[str, AbstractVal]] = []
+                for case in stmt.cases:
+                    c_env = dict(pre_env)
+                    pat_names: Set[str] = set()
+                    _collect_match_pattern_names(case.pattern, pat_names)
+                    for pname in pat_names:
+                        c_env[pname] = _UnknownVal(
+                            reason="match_pattern_binding",
+                            prov=ExplanationStep(
+                                kind=ProvenanceKind.ASSIGNMENT,
+                                location=match_loc,
+                                expression=pname,
+                                detail=f"Variable '{pname}' bound by 'match' pattern at line {match_loc.line}.",
+                                output="unresolved",
+                                reason_code="match_pattern_binding",
+                            ),
+                        )
+                    if case.guard is not None:
+                        self._visit_expr_for_side_effects(case.guard, c_env)
+                    self.walk_stmts(case.body, c_env)
+                    branch_envs.append(c_env)
+                if not any(_is_irrefutable_match_case(c) for c in stmt.cases):
+                    branch_envs.append(pre_env)
+                if branch_envs:
+                    cur_env = branch_envs[0]
+                    for b_env in branch_envs[1:]:
+                        cur_env = join_envs(cur_env, b_env, join_loc=match_loc)
+                    env.clear()
+                    env.update(cur_env)
+                continue
+
+            if isinstance(stmt, ast.Try) or type(stmt).__name__ == "TryStar":
+                try_stmt_w: Any = stmt
+                try_loc = _node_loc(self.filename, stmt)
+                pre_env = dict(env)
+                try_written = collect_assigned_and_mutated_names(try_stmt_w.body)
+                try_env = dict(pre_env)
+                self.walk_stmts(try_stmt_w.body, try_env)
+                if try_stmt_w.orelse:
+                    self.walk_stmts(try_stmt_w.orelse, try_env)
+                branch_envs = [try_env]
+                for h in try_stmt_w.handlers:
+                    h_env = dict(pre_env)
+                    for wname in try_written:
+                        prev = h_env.get(wname)
+                        prev_prov = extract_prov(prev) if prev is not None else None
+                        h_env[wname] = _UnknownVal(
+                            reason="try_except_kill",
+                            prov=ExplanationStep(
+                                kind=ProvenanceKind.DYNAMIC_EXPRESSION,
+                                location=try_loc,
+                                expression=wname,
+                                detail=f"Variable '{wname}' may or may not have been modified before exception at line {try_loc.line}.",
+                                output="unresolved",
+                                reason_code="try_except_kill",
+                                inputs=(prev_prov,) if prev_prov is not None else (),
+                            ),
+                        )
+                    if h.name:
+                        h_env[h.name] = UNKNOWN_VAL
+                    self.walk_stmts(h.body, h_env)
+                    branch_envs.append(h_env)
+                cur_env = branch_envs[0]
+                for b_env in branch_envs[1:]:
+                    cur_env = join_envs(cur_env, b_env, join_loc=try_loc)
+                env.clear()
+                env.update(cur_env)
+                if try_stmt_w.finalbody:
+                    self.walk_stmts(try_stmt_w.finalbody, env)
                 continue
 
             if isinstance(stmt, ast.Expr):
@@ -5689,10 +6057,11 @@ class _PythonDataflowWalker:
     ) -> bool:
         """Walk statements with early-return control flow; return True if control falls through."""
         for stmt in stmts:
-            if isinstance(stmt, ast.FunctionDef):
-                if is_module_top:
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if is_module_top and isinstance(stmt, ast.FunctionDef):
                     continue
                 # Nested closure/local function: shadows outer names and is scanned once conservatively
+                self._kill_nonlocals_in_nested(stmt, env)
                 self._local_shadow_names.add(stmt.name)
                 ckey = (getattr(stmt, "lineno", 0), getattr(stmt, "col_offset", 0))
                 if ckey not in self._visited_closures:
@@ -5893,63 +6262,14 @@ class _PythonDataflowWalker:
                 else_pref = dict(self._flow_prefixes)
                 else_shad = set(self._dynamic_shadowed)
 
-                if then_falls and else_falls:
-                    merged = join_envs(then_env, else_env, join_loc=_node_loc(self.filename, stmt))
-                    env.clear()
-                    env.update(merged)
-                    merged_imp: Dict[str, Any] = {}
-                    for k in then_imp.keys() | else_imp.keys():
-                        if k in then_shad or k in else_shad or k not in then_imp or k not in else_imp:
-                            merged_imp[k] = _CONDITIONAL_UNBOUND
-                            continue
-                        v1, v2 = then_imp[k], else_imp[k]
-                        if v1 is _CONDITIONAL_UNBOUND or v2 is _CONDITIONAL_UNBOUND:
-                            merged_imp[k] = _CONDITIONAL_UNBOUND
-                            continue
-                        c1 = v1.bindings if isinstance(v1, _ConditionalBinding) else (v1,)
-                        c2 = v2.bindings if isinstance(v2, _ConditionalBinding) else (v2,)
-                        by_tgt: Dict[Tuple[str, str, Optional[str]], _ResolvedBinding] = {}
-                        for b in (*c1, *c2):
-                            by_tgt.setdefault((b.kind, b.target_module, b.target_symbol), b)
-                        uniq = tuple(by_tgt.values())
-                        merged_imp[k] = uniq[0] if len(uniq) == 1 else _ConditionalBinding(uniq[0].local_name, uniq)
-                    merged_pref: Dict[Tuple[str, ...], Any] = {}
-                    for kp in then_pref.keys() | else_pref.keys():
-                        if kp[0] in then_shad or kp[0] in else_shad or kp not in then_pref or kp not in else_pref:
-                            merged_pref[kp] = _CONDITIONAL_UNBOUND
-                            continue
-                        v1p, v2p = then_pref[kp], else_pref[kp]
-                        if v1p is _CONDITIONAL_UNBOUND or v2p is _CONDITIONAL_UNBOUND:
-                            merged_pref[kp] = _CONDITIONAL_UNBOUND
-                            continue
-                        c1p = v1p.bindings if isinstance(v1p, _ConditionalBinding) else (v1p,)
-                        c2p = v2p.bindings if isinstance(v2p, _ConditionalBinding) else (v2p,)
-                        by_tgt_p: Dict[Tuple[str, str, Optional[str]], _ResolvedBinding] = {}
-                        for bp in (*c1p, *c2p):
-                            by_tgt_p.setdefault((bp.kind, bp.target_module, bp.target_symbol), bp)
-                        uniq_p = tuple(by_tgt_p.values())
-                        merged_pref[kp] = uniq_p[0] if len(uniq_p) == 1 else _ConditionalBinding(kp[0], uniq_p)
-                    self._flow_imports = merged_imp
-                    self._flow_prefixes = merged_pref
-                    self._dynamic_shadowed = (then_shad | else_shad) - {
-                        k for k, v in merged_imp.items() if v is not _CONDITIONAL_UNBOUND
-                    }
-                    continue
+                falling: List[Tuple[Dict[str, AbstractVal], Dict[str, Any], Dict[Tuple[str, ...], Any], Set[str]]] = []
                 if then_falls:
-                    env.clear()
-                    env.update(then_env)
-                    self._flow_imports = then_imp
-                    self._flow_prefixes = then_pref
-                    self._dynamic_shadowed = then_shad
-                    continue
+                    falling.append((then_env, then_imp, then_pref, then_shad))
                 if else_falls:
-                    env.clear()
-                    env.update(else_env)
-                    self._flow_imports = else_imp
-                    self._flow_prefixes = else_pref
-                    self._dynamic_shadowed = else_shad
-                    continue
-                return False
+                    falling.append((else_env, else_imp, else_pref, else_shad))
+                if not self._apply_merged_branches(falling, env, _node_loc(self.filename, stmt)):
+                    return False
+                continue
 
             if isinstance(stmt, ast.While):
                 loop_loc = _node_loc(self.filename, stmt)
@@ -5988,7 +6308,7 @@ class _PythonDataflowWalker:
                     self._walk_stmts_flow(stmt.orelse, env, return_vals, is_module_top=False)
                 continue
 
-            if isinstance(stmt, ast.For):
+            if isinstance(stmt, (ast.For, ast.AsyncFor)):
                 loop_loc = _node_loc(self.filename, stmt)
                 self._visit_expr_for_side_effects(stmt.iter, env)
                 iter_val = self._eval_expr(stmt.iter, env)
@@ -6049,13 +6369,147 @@ class _PythonDataflowWalker:
                     self._walk_stmts_flow(stmt.orelse, env, return_vals, is_module_top=False)
                 continue
 
+            if isinstance(stmt, (ast.With, ast.AsyncWith)):
+                with_loc = _node_loc(self.filename, stmt)
+                for witem in stmt.items:
+                    self._visit_expr_for_side_effects(witem.context_expr, env)
+                    if witem.optional_vars is not None:
+                        assign_target(witem.optional_vars, UNKNOWN_VAL, env, stmt_loc=with_loc)
+                        if is_module_top or self.module_info is not None:
+                            wn = set()
+                            _collect_target_names_fast(witem.optional_vars, wn)
+                            for name_w in wn:
+                                self._flow_imports.pop(name_w, None)
+                                if is_module_top:
+                                    self._dynamic_shadowed.add(name_w)
+                if not self._walk_stmts_flow(stmt.body, env, return_vals, is_module_top=is_module_top):
+                    return False
+                continue
+
+            if isinstance(stmt, ast.Match):
+                match_loc = _node_loc(self.filename, stmt)
+                self._visit_expr_for_side_effects(stmt.subject, env)
+                pre_env = dict(env)
+                saved_flow_imp = dict(self._flow_imports)
+                saved_flow_pref = dict(self._flow_prefixes)
+                saved_dyn_shad = set(self._dynamic_shadowed)
+                match_falling: List[Tuple[Dict[str, AbstractVal], Dict[str, Any], Dict[Tuple[str, ...], Any], Set[str]]] = []
+                for case in stmt.cases:
+                    self._flow_imports = dict(saved_flow_imp)
+                    self._flow_prefixes = dict(saved_flow_pref)
+                    self._dynamic_shadowed = set(saved_dyn_shad)
+                    c_env = dict(pre_env)
+                    pat_names: Set[str] = set()
+                    _collect_match_pattern_names(case.pattern, pat_names)
+                    for pname in pat_names:
+                        c_env[pname] = _UnknownVal(
+                            reason="match_pattern_binding",
+                            prov=ExplanationStep(
+                                kind=ProvenanceKind.ASSIGNMENT,
+                                location=match_loc,
+                                expression=pname,
+                                detail=f"Variable '{pname}' bound by 'match' pattern at line {match_loc.line}.",
+                                output="unresolved",
+                                reason_code="match_pattern_binding",
+                            ),
+                        )
+                        self._flow_imports.pop(pname, None)
+                        if is_module_top:
+                            self._dynamic_shadowed.add(pname)
+                    if case.guard is not None:
+                        self._visit_expr_for_side_effects(case.guard, c_env)
+                    if self._walk_stmts_flow(case.body, c_env, return_vals, is_module_top=is_module_top):
+                        match_falling.append(
+                            (c_env, dict(self._flow_imports), dict(self._flow_prefixes), set(self._dynamic_shadowed))
+                        )
+                if not any(_is_irrefutable_match_case(c) for c in stmt.cases):
+                    match_falling.append((pre_env, saved_flow_imp, saved_flow_pref, saved_dyn_shad))
+                if not self._apply_merged_branches(match_falling, env, match_loc):
+                    return False
+                continue
+
+            if isinstance(stmt, ast.Try) or type(stmt).__name__ == "TryStar":
+                try_stmt_f: Any = stmt
+                try_loc = _node_loc(self.filename, stmt)
+                pre_env = dict(env)
+                saved_flow_imp = dict(self._flow_imports)
+                saved_flow_pref = dict(self._flow_prefixes)
+                saved_dyn_shad = set(self._dynamic_shadowed)
+                try_written = collect_assigned_and_mutated_names(try_stmt_f.body)
+
+                try_env = dict(pre_env)
+                try_falls = self._walk_stmts_flow(
+                    try_stmt_f.body, try_env, return_vals, is_module_top=is_module_top
+                )
+                if try_falls and try_stmt_f.orelse:
+                    try_falls = self._walk_stmts_flow(
+                        try_stmt_f.orelse, try_env, return_vals, is_module_top=is_module_top
+                    )
+                try_falling: List[Tuple[Dict[str, AbstractVal], Dict[str, Any], Dict[Tuple[str, ...], Any], Set[str]]] = []
+                if try_falls:
+                    try_falling.append(
+                        (try_env, dict(self._flow_imports), dict(self._flow_prefixes), set(self._dynamic_shadowed))
+                    )
+
+                for h in try_stmt_f.handlers:
+                    self._flow_imports = dict(saved_flow_imp)
+                    self._flow_prefixes = dict(saved_flow_pref)
+                    self._dynamic_shadowed = set(saved_dyn_shad)
+                    h_env = dict(pre_env)
+                    for wname in try_written:
+                        prev = h_env.get(wname)
+                        prev_prov = extract_prov(prev) if prev is not None else None
+                        h_env[wname] = _UnknownVal(
+                            reason="try_except_kill",
+                            prov=ExplanationStep(
+                                kind=ProvenanceKind.DYNAMIC_EXPRESSION,
+                                location=try_loc,
+                                expression=wname,
+                                detail=f"Variable '{wname}' may or may not have been modified before exception at line {try_loc.line}.",
+                                output="unresolved",
+                                reason_code="try_except_kill",
+                                inputs=(prev_prov,) if prev_prov is not None else (),
+                            ),
+                        )
+                        self._flow_imports.pop(wname, None)
+                        if is_module_top:
+                            self._dynamic_shadowed.add(wname)
+                    if h.name:
+                        h_env[h.name] = UNKNOWN_VAL
+                        self._flow_imports.pop(h.name, None)
+                        if is_module_top:
+                            self._dynamic_shadowed.add(h.name)
+                    if self._walk_stmts_flow(h.body, h_env, return_vals, is_module_top=is_module_top):
+                        try_falling.append(
+                            (h_env, dict(self._flow_imports), dict(self._flow_prefixes), set(self._dynamic_shadowed))
+                        )
+
+                merged_falls = self._apply_merged_branches(try_falling, env, try_loc)
+                if try_stmt_f.finalbody:
+                    if merged_falls:
+                        if not self._walk_stmts_flow(try_stmt_f.finalbody, env, return_vals, is_module_top=is_module_top):
+                            return False
+                    else:
+                        fin_env = dict(pre_env)
+                        all_written = try_written | collect_assigned_and_mutated_names(
+                            [s for h in try_stmt_f.handlers for s in h.body]
+                        )
+                        for wname in all_written:
+                            fin_env[wname] = UNKNOWN_VAL
+                            self._flow_imports.pop(wname, None)
+                        self._walk_stmts_flow(try_stmt_f.finalbody, fin_env, return_vals, is_module_top=is_module_top)
+                        return False
+                elif not merged_falls:
+                    return False
+                continue
+
             if isinstance(stmt, ast.Expr):
                 self._visit_expr_for_side_effects(stmt.value, env)
                 continue
 
             for child in ast.iter_child_nodes(stmt):
                 if isinstance(child, ast.stmt):
-                    if not self._walk_stmts_flow([child], env, return_vals, is_module_top=False):
+                    if not self._walk_stmts_flow([child], env, return_vals, is_module_top=is_module_top):
                         return False
                 else:
                     self._visit_expr_for_side_effects(child, env)
@@ -6308,6 +6762,8 @@ class _PythonDataflowWalker:
                         if (not converged or self._contains_bottom(s.arg_val))
                         else s.arg_val
                     )
+                    if not converged and _depends_on_params(sval):
+                        sval = _UnknownVal(reason=widen_reason, prov=extract_prov(sval))
                     widen_sinks.append(
                         _ParamSink(
                             opcode=s.opcode,
@@ -6763,6 +7219,8 @@ def analyze_python_project_interprocedural(
                         if (not converged or _PythonDataflowWalker._contains_bottom(s.arg_val))
                         else s.arg_val
                     )
+                    if not converged and _depends_on_params(sval):
+                        sval = _UnknownVal(reason=widen_reason, prov=extract_prov(sval))
                     widen_sinks.append(
                         _ParamSink(
                             opcode=s.opcode,

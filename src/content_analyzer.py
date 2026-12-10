@@ -398,6 +398,16 @@ class _ReportAccumulator:
     def add_inference(self, record: ContentInferenceRecord) -> None:
         self._inferences.append(record)
 
+    @staticmethod
+    def _loc_sort_key(loc: ContentReferenceLocation) -> Tuple[Any, ...]:
+        return (
+            loc.filename,
+            loc.line,
+            loc.column,
+            loc.address if loc.address is not None else -1,
+            loc.opcode or "",
+        )
+
     def build(
         self,
         source_kind: str,
@@ -411,7 +421,7 @@ class _ReportAccumulator:
                 name=cdef.name,
                 logic_id=cdef.logic_id,
                 token=cdef.mlog_token,
-                locations=tuple(locs),
+                locations=tuple(sorted(locs, key=self._loc_sort_key)),
                 count=len(locs),
             )
             for (_ct, _name), (cdef, locs) in sorted(
@@ -424,7 +434,7 @@ class _ReportAccumulator:
                 token=tok,
                 reason=reason,
                 message=msg,
-                locations=tuple(locs),
+                locations=tuple(sorted(locs, key=self._loc_sort_key)),
                 count=len(locs),
                 candidates=cands,
             )
@@ -433,12 +443,24 @@ class _ReportAccumulator:
                 key=lambda item: (item[0][1], item[0][0]),
             )
         )
+        sorted_inferences = tuple(
+            sorted(
+                self._inferences,
+                key=lambda r: (
+                    *self._loc_sort_key(r.location),
+                    r.expression,
+                    r.status.value,
+                    r.reason,
+                    r.resolved.name if r.resolved is not None else "",
+                ),
+            )
+        )
         return ContentDependencyReport(
             source_kind=source_kind,
             mindustry_version=MINDUSTRY_VERSION,
             dependencies=deps,
             unknown_references=unks,
-            inference_records=tuple(self._inferences),
+            inference_records=sorted_inferences,
             dataflow_enabled=dataflow_enabled,
             interprocedural_stats=self.interprocedural_stats,
         )

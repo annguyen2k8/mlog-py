@@ -278,6 +278,19 @@ _RULE_REASON_BY_CODE: Dict[str, str] = {
 }
 
 
+def _record_labels(rec: ContentInferenceRecord) -> Set[str]:
+    labels: Set[str] = set()
+    if rec.resolved is not None:
+        labels.add(rec.resolved.name)
+        if rec.resolved.mlog_token:
+            labels.add(rec.resolved.mlog_token)
+    for c in rec.candidates:
+        labels.add(c.name)
+        if c.mlog_token:
+            labels.add(c.mlog_token)
+    return labels
+
+
 def _match_inferences_for_diagnostic(
     diag: "ContentDiagnostic",
     records: Sequence[ContentInferenceRecord],
@@ -288,6 +301,7 @@ def _match_inferences_for_diagnostic(
         return ()
 
     diag_loc = diag.location
+    related_set = set(diag.related_contents)
     exact_matches: List[ContentInferenceRecord] = []
     seen: Set[int] = set()
 
@@ -302,24 +316,20 @@ def _match_inferences_for_diagnostic(
                     seen.add(id(rec))
                     exact_matches.append(rec)
         if exact_matches:
-            return tuple(exact_matches)
+            col_matches = [r for r in exact_matches if r.location.column == diag_loc.column]
+            candidates = col_matches if col_matches else exact_matches
+            if related_set:
+                rel_matches = [r for r in candidates if _record_labels(r) & related_set]
+                if rel_matches:
+                    return tuple(rel_matches)
+            return tuple(candidates)
 
-    related_set = set(diag.related_contents)
     if not related_set:
         return ()
 
     matched: List[ContentInferenceRecord] = []
     for rec in records:
-        rec_labels: Set[str] = set()
-        if rec.resolved is not None:
-            rec_labels.add(rec.resolved.name)
-            if rec.resolved.mlog_token:
-                rec_labels.add(rec.resolved.mlog_token)
-        for c in rec.candidates:
-            rec_labels.add(c.name)
-            if c.mlog_token:
-                rec_labels.add(c.mlog_token)
-        if rec_labels & related_set and rec.location.filename == diag.file:
+        if _record_labels(rec) & related_set and rec.location.filename == diag.file:
             if id(rec) not in seen:
                 seen.add(id(rec))
                 matched.append(rec)

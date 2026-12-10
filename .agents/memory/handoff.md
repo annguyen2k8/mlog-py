@@ -1,65 +1,90 @@
 # Task handoff
 
 - **Updated**: 2026-12-10
-- **Agent**: Antigravity / Gemini 4 Hydrogen (High)
+- **Agent**: Antigravity / Gemini
 - **Status**: done
-- **Goal**: Harden Cross-module Interprocedural Analysis (`interprocedural=True` / `--interprocedural`) across static import resolution, dependency fingerprint soundness, incremental invalidation, cache consistency, and runtime/memory overhead without changing default semantics.
+- **Goal**: Audit and verify Static Content Analysis soundness, determinism, incremental equivalence, and explainability/provenance integrity across intra-procedural, inter-procedural, cross-module, validation, explanation, and cache subsystems, and fix discovered defects.
 
-## Done
+## Verification Architecture
 
-- **Static Import Resolution Hardening (`mlog/content_dataflow.py`, synced to `src/content_dataflow.py`)**:
-  - Normalized `./` and `..` path segments cleanly in `_rel_path_to_module_id()`, fixed top-level package escape check (`up >= len(caller_info.pkg_parts)` -> `out_of_project`), and prevented `from content import ...` from being skipped as framework shorthand when a project module `content.py` exists.
-  - Added intermediate package prefix binding & dependency edges for dotted `import a.b.c` and PEP 420 implicit namespace package support (`from ns import sub` when `ns/sub.py` exists without `ns/__init__.py`).
-  - Added **static `__all__`** extraction (single top-level list/tuple of string literals without mutation/rebind) and sound wildcard resolution (`from mod import *` resolves exported symbols and multi-level wildcard re-exports when `mod` defines static `__all__`, while leaving missing/dynamic `__all__` conservatively unresolved as `wildcard_import`).
-  - Added **flow-sensitive conditional `if` imports & sequential rebinding** (`_ConditionalBinding`, `_CONDITIONAL_UNBOUND`, `_classify_if_test`): handles `if True:` / `if False:` / `if TYPE_CHECKING:` (`type_checking_import` unresolved in `CallGraph`, not bound at runtime), branch-local imports inside `if`, merged two-branch conditional imports (convergent or joined `AmbiguousVal`), one-branch conditional imports (`conditional_import` after merge), function-local imports shadowing module-level definitions/constants, and sequential `x = ...; from m import x` / `from m import x; x = ...` rebinding in both `CallGraph` and `_PythonDataflowWalker`.
-  - Fixed mutating-method detection in `_extract_local_module_static` (`inner.func.attr in _MUTATING_METHODS`), function caller labels in local `ImportFrom` edges, and `content_db` calls inside sink arguments.
-- **Dependency Fingerprint Soundness & Incremental Invalidation (`mlog/content_dataflow.py`, `mlog/content_analyzer.py`, `mlog/content_cache.py`, synced to `src/`)**:
-  - Updated `compute_project_dependency_fingerprints()` and `get_interprocedural_active_modules()` to compute **sink-aware transitive reverse caller closures** (`modules_with_sinks`) plus transitive forward closures (`resolved_import_deps`), fixing multi-hop cross-module sink invalidation (`entry -> mid -> sinks`) while keeping pure non-sink helpers (`pure_helper.py`, `m00..m19`) cached when only callers change.
-  - Included per-module structural edge signatures (`D:` forward deps, `C:` callers within affecting subgraph, `U:` unresolved/missing specs) in fingerprints so graph-topology changes without file-content edits (e.g., creating colliding `pkg.py` or missing `ghost.py`) invalidate accurately.
-  - Fixed topological constant propagation in `analyze_python_project_interprocedural()` (replacing the fixed 3-pass limit with topological dependency order + value-change tracking).
-- **Runtime & Memory Optimizations (`mlog/content_dataflow.py`, `mlog/content_analyzer.py`, `mlog/content_cache.py`)**:
-  - Replaced redundant AST walks (`_extract_module_static_info`, `_scan_dynamic_import_calls`, `_collect_direct_calls_in_stmts`, repeated `collect_assigned_and_mutated_names` / `ast.Global` walks in SCC iterations) with single-pass AST-free `_LocalModuleStaticData` extraction and `_StmtOp` IR (`_ImportOp`, `_AssignOp`, `_CallOp`, `_IfOp`, `_BranchOp`).
-  - Added bounded, lifecycle-managed `AnalysisCache._module_static_mem` LRU keyed by `(rel_path, mod_rel, content_hash)` (cleared on `clear()` / `invalidate()`), skipping `ast.parse` and AST extraction on warm/unchanged files and lazily parsing only `active_mods` on incremental misses.
-  - Eliminated eager `ast.unparse` calls in `eval_python_expr` / `_resolve_interprocedural_call` / `_collect_immutable_module_consts` via `_fast_expr_str` and `_format_import_stmt`, precomputed `call_edges_by_caller` (`O(V+E)` vs `O(F*E)`), precomputed fingerprint per-module chunks, and used `root_prefix` slicing instead of repeated `Path.relative_to`.
-- **Tests & Docs (`tests/test_cross_module_interprocedural.py`, `README.md`)**:
-  - Added 6 comprehensive test suites covering static `__all__` & wildcards, `if` / `TYPE_CHECKING` conditional imports, nested/namespace/circular package re-exports, `./` path normalization, collisions/shadowing/sequential rebinding, multi-hop caller closure (`entry -> mid -> sinks`), 4-hop constant chains, shared non-sink vs sink caller isolation, graph-only invalidation, persistent reload, and corrupt JSON/SQLite cache recovery.
+- **Independent differential harness (`tests/content_verification_harness.py`)**:
+  - Canonical result normalization (`normalize_analysis_report`, `normalize_validation_report`, `normalize_inference_record`, `normalize_diagnostic`, `normalize_explanation_steps`) stripping non-semantic ephemeral metadata (wall-clock cache timings) while checking semantic equality across dependencies, inferences, diagnostics, structural call-graph/dependency edges, and provenance DAG chains.
+  - Differential runner (`verify_differential_step`) comparing cache-disabled full rebuilds against memory, persistent JSON, and persistent SQLite incremental caches across multi-step mutation sequences.
+  - Provenance DAG auditor (`verify_provenance_dag_integrity`) checking step index ordering, parent-child index validity, DAG acyclicity, valid source origin kinds, and presence of step provenance when `explain=True`.
+  - Deterministic seeded project generator + delta-debugging shrinker (`generate_random_project`, `mutate_random_project`, `shrink_failing_project`) for reproducible counterexample minimization without adding non-deterministic CI tests.
+- **Verification suites**:
+  - `tests/test_differential_and_metamorphic.py`: 10-step differential mutation chain (edit, rename, delete, create, import alias change, package re-export, `__all__` edit, caller/callee change, missing/colliding modules, unrelated edits, package structure changes) + 9 metamorphic invariance tests.
+  - `tests/test_lattice_diagnostic_provenance.py`: abstract-value lattice audit (`_BottomVal`, `_UnknownVal`, `_ParamVal`, `_SummaryBranchVal`, `_AmbiguousVal`, `join_values`, `_same_semantic_value`, `_instantiate_val`), SCC non-convergent widening, 18-rule diagnostic matrix (`MLOG-C001..C005`, `C010..C013`, `C015..C016`, `C020..C025`), unknown/unresolved non-false-positive guards, and deep shared-ancestor provenance DAG tests.
+  - `tests/test_property_and_cache_verification.py`: 12 deterministic seeds x 4 mutations differential soundness checks, delta-debugging shrinker verification, structural graph invalidation, unrelated module cache preservation, concurrent warm readers, and corrupt JSON/SQLite recovery.
 
-## Import Resolution Semantics
+## Done (Fixes Applied & Synced to `src/`)
 
-- **Resolved**: `import mod [as a]`, `import pkg.sub[.deep] [as a]` (including intermediate packages present in project), `from mod import sym [as a]`, `from pkg import sub` (explicit `__init__.py` or PEP 420 namespace dir), relative `.` / `..` imports within package depth, multi-level `__init__.py` & circular package re-exports, `from mod import *` with static `__all__`, `if True:` / `if False:`, two-branch `if/else` conditional imports (convergent or joined candidates), and branch-local `if cond:` imports inside the branch.
-- **Unresolved (Conservative, Zero-Guessing)**: `external_module` (stdlib), `missing_or_external_module` / `missing_module`, `out_of_project` (`up >= len(pkg_parts)`), `ambiguous_module` (e.g., `pkg.py` + `pkg/__init__.py`), `missing_symbol`, `rebound_symbol`, `wildcard_import` (missing/dynamic `__all__`), `type_checking_import` (`if TYPE_CHECKING:`), `conditional_import` (single-branch `if` import read after merge), `shadowed`, `dynamic_import` (`__import__` / `importlib.import_module`), and `dynamic_call`.
+1. **Control-flow & binding soundness (`mlog/content_dataflow.py`, synced `src/content_dataflow.py`)**:
+   - `walk_stmts`, `_walk_stmts_flow`, `_scan_stmt_list`, `_extract_local_module_static`, `collect_assigned_and_mutated_names`: fixed early-return inside `try` dropping `except`/`else`/`finally` and post-`try` reachability (`ast.Try` / `ast.TryStar`), `with`/`async with` `optional_vars` kill, `async for` targets, `match`/`case` pattern bindings & irrefutable arm detection, walrus `:=` (`ast.NamedExpr`), `nonlocal` writes in nested scopes, and conditional `Import`/`ImportFrom` rebinding while keeping `if True:` / `if False:` / `if TYPE_CHECKING:` flattening.
+2. **Non-convergent SCC parameter sink widening (`mlog/content_dataflow.py`, synced `src/content_dataflow.py`)**:
+   - `_summarize_scc` & `analyze_python_project_interprocedural`: when an SCC exceeds `_MAX_SCC_ITERATIONS = 8` without converging, parameter-dependent `param_sinks` now widen to `_UnknownVal(reason="recursion_iteration_limit")`, preventing false concrete conclusions on cyclic rotations such as 9-argument `rot9`.
+3. **Lattice `join_values` commutativity (`mlog/content_dataflow.py`, synced `src/content_dataflow.py`)**:
+   - Added canonical sorting via `_abstract_val_sort_key` for `_SummaryBranchVal.options` and filtered `_BottomVal`, making `join_values(a, b)` commutative under `_same_semantic_value()`.
+4. **Deterministic inference & location ordering (`mlog/content_analyzer.py`, synced `src/content_analyzer.py`)**:
+   - Sorted `DependencyRecord.locations` and `ReportAccumulator._inferences` by source location (`filename`, `line`, `column`, opcode, expression, status, reason, resolved name) in `_ReportAccumulator.build()`, fixing a real cache-vs-uncached order discrepancy exposed by the differential harness.
+5. **Explain diagnostic-to-inference matching precision (`mlog/content_explain.py`, synced `src/content_explain.py`)**:
+   - Narrowed `_match_inferences_for_diagnostic` by `column` and `related_contents`, preventing cross-matching on same-line sinks and multi-caller cross-module sinks.
+6. **Validator usage-context completeness (`mlog/content_validator.py`, synced `src/content_validator.py`)**:
+   - Added `AsyncFor`, `AsyncWith`, `With`, `Match`, `Try`/`TryStar`, and `Return` traversal in `_collect_python_usage_context`.
+7. **Stubs & compatibility**:
+   - Regenerated stubs (`python3 -m mlog.metadata`); verified defaults `dataflow=False, interprocedural=False` across `analyze_content`, `analyze_project`, `validate_content`, and `validate_project`.
 
-## Benchmarks (Termux, Python 3.14.10)
+## Properties Checked & Guarantees
 
-Baseline (`c778326`, same-harness `tracemalloc` run) vs After (same-harness `tracemalloc` run + clean wall-clock run without `tracemalloc` overhead):
+- **Soundness**:
+  - Unknown/unresolved imports, dynamic calls, non-convergent SCCs (`>8` iterations), `try/except/with/async for/match` kills, `:=` walrus rebindings, and conditional imports do not emit false-positive compatibility errors (`MLOG-C001`..`MLOG-C005`) or false resolved dependencies when static evidence is insufficient.
+  - `join_values()` preserves all distinct candidates in `_AmbiguousVal`, never narrows `_UnknownVal` back to concrete values, and is idempotent, commutative under `_same_semantic_value()`, and has `_BottomVal` as identity and `_UnknownVal` as absorbing top.
+- **Determinism**: Same source and `AnalysisOptions` yield byte-for-byte identical JSON outputs across repeated runs (`to_json(include_explanations=True)`).
+- **Incremental Equivalence**: Across full rebuilds vs memory, JSON, and SQLite incremental caches (including multi-step mutations, re-export/package collisions, concurrent warm readers, and corrupt cache recovery), normalized reports, diagnostics, inference records, and explanations match.
+- **Explainability Integrity**: Provenance DAGs preserve valid step indices, acyclic parent pointers, accurate call-site/return/import origins, and bounded lazy reconstruction without mixing callers or same-line sinks.
 
-- `proj_5_modules` (`6` files, `4` fns):
-  - Phases: `mod_res 7.26ms -> 2.33ms` (`3.12x`), `fp 0.18ms -> 0.23ms`, `scc_prop 6.07ms -> 6.44ms`.
-  - Wall-clock (`no-tracemalloc`): `off=10.31ms`, `on=46.47ms` (tracemalloc) / **`10.83ms`** (wall), `json_warm_mem=6.09ms`, `json_warm_disk=15.86ms`, `sqlite_warm_disk=31.58ms`, `inc_edit=17.77ms` (`1` hit, `5` miss), RAM `168.9 KB`.
-- `proj_25_modules` (`30` files, `20` fns):
-  - Phases: `mod_res 10.53ms -> 9.56ms`, `scc_prop 23.15ms -> 11.61ms` (**`1.99x`**).
-  - `inc_edit` (`g0/leaf_0.py`): `297.50ms -> 142.22ms` (`tracemalloc`) / **`23.24ms`** (wall, `25` hits, `5` misses); `json_warm_mem` **`12.54ms`**.
-- `proj_100_modules` (`120` files, `80` fns):
-  - Phases: `mod_res 39.92ms -> 32.69ms` (`tracemalloc`) / **`27.65ms`** (wall vs `61.92ms` in `c778326` handoff), `scc_prop 93.25ms -> 48.77ms` (**`1.91x`**; **`42.62ms`** wall vs `121.58ms` in `c778326` handoff).
-  - End-to-end: `on_ms 1012.55ms -> 780.35ms` (`tracemalloc`) / **`118.33ms`** (wall vs `244.93ms` in `c778326` handoff), `json_warm_mem` **`46.01ms`** (vs `131.19ms` in `c778326` handoff), `inc_edit` **`100.28ms`** (`115` hits, `5` misses), RAM `2563.9 KB`.
-- `deep_cross_chain_20` (`21` files, `20` fns): `scc_prop 24.31ms -> 17.36ms`, `json_warm_mem 118.35ms -> 84.07ms` (`13.31ms` wall), RAM `654.9 KB`.
-- `many_imports_shared_25` (`28` files, `3` shared fns): `scc_prop 22.66ms -> 17.38ms`, `json_warm_mem 139.14ms -> 96.81ms` (`15.76ms` wall), `inc_edit` on `caller_00.py` improved from `25/3 -> 26/2` hits/misses (`50.83ms` wall), RAM `714.0 KB`.
-- `cyclic_cross_5x3` (`15` files, `10` recursive fns): `scc_prop 41.94ms -> 37.52ms` (`29.45ms` wall), `inc_edit` `151.75ms -> 110.29ms` (`26.38ms` wall, `12` hits, `3` misses), RAM `438.7 KB`.
-- `reexport_pkg_4x10` (`60` files, `20` fns, 4-level `__init__.py` re-exports): `mod_res=17.23ms`, `scc_prop 25.17ms -> 12.24ms` (**`2.06x`**), `json_warm_mem=40.28ms` (wall), `inc_edit=28.28ms` (`57` hits, `3` misses), RAM `973.3 KB`.
-- `edit_breakdown_deep20_plus_20unrel` (20-deep chain + 20 unrelated files):
-  - `root_leaf_m00`: `20` hits, `21` misses (`62.99ms` wall)
-  - `middle_m10`: `30` hits, `11` misses (`63.99ms` wall; improved from `29/12`)
-  - `top_caller_entry`: `40` hits, `1` miss (`106.14ms` wall; improved from `39/2`)
-  - `unrelated_00`: `40` hits, `1` miss (`53.27ms` wall)
+## Unverified Semantics & Known Limits
 
-## Known Limitations
+- **Finite-height widening bounds (documented, not complete)**:
+  - `join_values()` widens `_SummaryBranchVal.options` to `UNKNOWN_VAL` once distinct options exceed 16; this over-approximates soundly but breaks strict mathematical associativity across grouping orders at `>16` options.
+  - `_MAX_SCC_ITERATIONS = 8` caps cyclic SCC iteration; non-convergent loops widen both return values and parameter sinks to `UNKNOWN_VAL`.
+- **Conservatively unresolved constructs (no guessing)**: `sys.path` mutations, `importlib.import_module()`, `__import__()`, `from ... import *` without static `__all__`, `if TYPE_CHECKING:` blocks, closures/`*args`/`**kwargs`, evaluated arithmetic inside `eval_python_expr`, and standalone `analyze_content()` cross-file resolution.
+- **Tooling / Environment limits**:
+  - `pyright` CLI and `hypothesis` are not installed in this environment (property checks use a deterministic seeded generator + shrinker instead).
+  - `mypy` on Termux requires `--no-native-parser` (and `--explicit-package-bases` when typechecking `tests/` alongside `mlog/`).
+  - Mindustry JVM test tier (`243` tests) skipped because the Mindustry JVM runtime data/engine checks skip when configured without full mod/engine fixtures (harness compiled; `243` tests skipped in `--all`).
 
-- Cross-module resolution only applies inside project-level `analyze_project()` / `validate_project()` over discovered project `.py` files; standalone `analyze_content()` does not search the filesystem for external modules.
-- Dynamic `sys.path` mutations, `importlib.import_module()`, `__import__()`, `from ... import *` without static `__all__`, `if TYPE_CHECKING:` blocks, external third-party/stdlib modules, closures, `*args`/`**kwargs`, colliding module paths, and cyclic chains exceeding `_MAX_SCC_ITERATIONS = 8` stay conservative (`UNRESOLVED`).
-- `try/except ImportError` conditional imports remain conservatively unresolved across merges (bindings stay branch-local only).
-- `mypy` on Termux requires `--no-native-parser`; `pyright` CLI is not installed in this environment.
-- Mindustry JVM test tier skipped (`243` skipped) because the Mindustry JVM harness is not present in this environment.
-- Full test suite retains the exact 4 pre-existing unrelated baseline failures (`test_p5_remediation.py:98`, `test_decompiler_control_flow_realworld.py:182`, `test_decompiler_examples.py:75` on `content_aware_decompile.py`).
+## Minimized Regression Fixtures
+
+- `test_lattice_diagnostic_provenance.py`:
+  - `test_scc_non_convergent_param_sink_widens_soundly` (`rot9` 9-arg cyclic sink widening regression).
+  - `test_try_except_with_match_walrus_nonlocal_and_cond_import_soundness` (try/except early return, with/async with kill, match/case, walrus `:=`, `nonlocal`, conditional import).
+  - `test_lattice_bottom_identity_unknown_absorption_idempotence_and_commutativity` (`_SummaryBranchVal` commutativity + `1` vs `True` distinction).
+  - `test_cross_module_provenance_origins_and_multi_caller_matching` (same-line sink + multi-caller `_match_inferences_for_diagnostic` regression).
+  - `test_deep_dag_and_shared_ancestor_identity_preservation` (350-step shared-ancestor DAG across cold and warm lazy caches).
+- `test_differential_and_metamorphic.py`:
+  - `test_multi_step_mutation_sequence_differential_equivalence` (10-step end-to-end differential mutation suite, catching inference ordering drift across incremental runs).
+  - Metamorphic tests for local var rename, comments/blank lines, import alias, immutable const alias, intermediate helper extraction, function reordering, unrelated module insertion, and package re-export conversion.
+- `test_property_and_cache_verification.py`:
+  - `test_seeded_random_projects_and_mutations_differential_soundness` (12 deterministic seeds x 4 mutations) & `test_delta_debugging_shrinker_minimizes_counterexample` & `test_structural_graph_changes_and_unrelated_preservation`.
+
+## Performance Baseline
+
+- **Environment**: Python `3.14.10` on `Linux 6.12.30` (`Android-16-aarch64-64bit-ELF`), `AnalysisOptions(interprocedural=True, explain=True)` unless noted; `wall` (`time.perf_counter`) measured cleanly vs `tracemalloc` peak heap (`peak_ram`):
+  - `single_file (dataflow=False)`: `wall=1.11ms`, `peak_ram=39.5 KB`
+  - `single_file (dataflow=True)`: `wall=1.25ms`, `peak_ram=39.5 KB`
+  - `intra_interproc (interprocedural=True)`: `wall=2.85ms`, `peak_ram=39.5 KB`
+  - `large_prov_dag_500 (explain=True)`: `wall=37.81ms`, `peak_ram=1307.6 KB`
+  - `cross_5_modules`: `cold=6.96ms`, `mem_warm=5.55ms`, `json_disk=10.88ms`, `sqlite_disk=22.35ms`, `inc_edit=24.39ms (1H/4M)`, `ram=143.1 KB`
+  - `cross_25_modules`: `cold=23.15ms`, `mem_warm=11.58ms`, `json_disk=29.05ms`, `sqlite_disk=46.77ms`, `inc_edit=21.32ms (21H/4M)`, `ram=502.0 KB`
+  - `cross_100_modules`: `cold=103.12ms`, `mem_warm=35.97ms`, `json_disk=102.25ms`, `sqlite_disk=139.16ms`, `inc_edit=50.15ms (96H/4M)`, `ram=1844.1 KB`
+  - `deep_chain_20`: `cold=31.05ms`, `mem_warm=11.30ms`, `json_disk=26.64ms`, `sqlite_disk=38.43ms`, `inc_edit=72.67ms (0H/21M)`, `ram=579.2 KB`
+  - `cyclic_5x3`: `cold=35.70ms`, `mem_warm=10.21ms`, `json_disk=30.30ms`, `sqlite_disk=40.43ms`, `inc_edit=41.24ms (12H/4M)`, `ram=478.3 KB`
+- Comparison note: post-fix `cross_100_modules` (`cold=103.12ms`, `mem_warm=35.97ms`, `ram=1844.1 KB`) remains faster/leaner than the `502353d` baseline handoff (`118.33ms`, `46.01ms`, `2563.9 KB` on 120 files), with no regression from soundness hardening.
+
+## Remaining Issues
+
+- Full test suite retains the exact 4 pre-existing unrelated baseline failures recorded before this milestone (`test_p5_remediation.py:98`, `test_decompiler_control_flow_realworld.py:182`, and two `content_aware_decompile.py` checks in `test_decompiler_examples.py:75` and `test_decompiler_examples.py:115`).
 
 ## Next
 
@@ -71,9 +96,9 @@ Baseline (`c778326`, same-harness `tracemalloc` run) vs After (same-harness `tra
 
 ## Verification
 
-- `python3 -m mlog.metadata` + `diff -q mlog.pyi mlog/__init__.pyi` + `diff -q mlog.pyi src/mlog.pyi` -> **stubs regenerated and synced**.
-- `python3 -m unittest tests.test_cross_module_interprocedural tests.test_interprocedural_dataflow tests.test_project_analyzer tests.test_content_dataflow tests.test_content_explain tests.test_content_validator tests.test_content_cache tests.test_imports_and_stub` -> **103/103 OK** (`61.241s`).
-- `PYTHONPATH=. python3 examples/cross_module_interprocedural_analysis.py` -> **exited 0**.
-- `python3 -m mypy --no-native-parser --follow-imports=silent mlog/content_dataflow.py mlog/content_analyzer.py mlog/content_validator.py mlog/content_cache.py mlog/__init__.py tests/test_cross_module_interprocedural.py` -> **Success: no issues found in 6 source files**.
-- `python3 -m pip wheel . --no-build-isolation --no-deps -w <scratch>/dist` -> **built `mlog_py-0.9.0-py3-none-any.whl` (`401321` bytes)**.
-- `python3 run_tests.py --all` -> `Ran: 1802 | Passed: 1555 | Skipped: 243 | Failures: 2 | Errors: 2` (exact 4 pre-existing baseline failures; 0 regressions).
+- `python3 -m mlog.metadata` + `diff -q` across `mlog/content_*.py` vs `src/content_*.py` and `mlog.pyi` vs `src/mlog.pyi` / `mlog/__init__.pyi` -> **all synced, exit 0**.
+- `python3 -m mypy --no-native-parser --follow-imports=silent --explicit-package-bases mlog/content_dataflow.py mlog/content_analyzer.py mlog/content_validator.py mlog/content_explain.py mlog/content_cache.py mlog/__init__.py tests/content_verification_harness.py tests/test_differential_and_metamorphic.py tests/test_lattice_diagnostic_provenance.py tests/test_property_and_cache_verification.py` -> **Success: no issues found in 10 source files**.
+- `PYTHONPATH=. python3 examples/<content_*.py, incremental_analysis.py, ...>` (all 9 content analysis examples) -> **all exited 0**.
+- `python3 -m pip wheel . --no-build-isolation --no-deps -w <scratch>/dist` -> **built `mlog_py-0.9.0-py3-none-any.whl` (`405715` bytes)**.
+- Targeted content verification suites (12 modules including 3 new verification suites) -> **117/117 OK (`48.124s`)**.
+- `python3 run_tests.py --all` -> **`Ran: 1819 | Passed: 1572 | Skipped: 243 | Failures: 2 | Errors: 2`** (`111.07s`; exact 4 pre-existing baseline failures, 0 regressions).

@@ -46,6 +46,8 @@ from .content_dataflow import (
     UNKNOWN_VAL,
     _ContentVal,
     _ScalarVal,
+    _collect_match_pattern_names,
+    _is_irrefutable_match_case,
     assign_target,
     collect_assigned_and_mutated_names,
     eval_python_expr,
@@ -798,17 +800,72 @@ def _collect_python_usage_context(
                 merged = join_envs(then_env, else_env)
                 env.clear()
                 env.update(merged)
-            elif isinstance(stmt, (ast.While, ast.For)):
+            elif isinstance(stmt, (ast.While, ast.For, ast.AsyncFor)):
                 killed = collect_assigned_and_mutated_names(stmt.body)
                 for name in killed:
                     env.pop(name, None)
-                if isinstance(stmt, ast.For):
+                if isinstance(stmt, (ast.For, ast.AsyncFor)):
+                    _scan_expr(stmt.iter, env)
                     assign_target(stmt.target, UNKNOWN_VAL, env)
+                else:
+                    _scan_expr(stmt.test, env)
                 _walk_stmts(stmt.body, dict(env))
                 for name in killed:
                     env.pop(name, None)
-                if isinstance(stmt, ast.For):
+                if isinstance(stmt, (ast.For, ast.AsyncFor)):
                     assign_target(stmt.target, UNKNOWN_VAL, env)
+                if stmt.orelse:
+                    _walk_stmts(stmt.orelse, env)
+            elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+                for item in stmt.items:
+                    _scan_expr(item.context_expr, env)
+                    if item.optional_vars is not None:
+                        assign_target(item.optional_vars, UNKNOWN_VAL, env)
+                _walk_stmts(stmt.body, env)
+            elif isinstance(stmt, ast.Match):
+                _scan_expr(stmt.subject, env)
+                pre_env = dict(env)
+                branch_envs: List[Dict[str, AbstractVal]] = []
+                for case in stmt.cases:
+                    c_env = dict(pre_env)
+                    pat_names: Set[str] = set()
+                    _collect_match_pattern_names(case.pattern, pat_names)
+                    for pname in pat_names:
+                        c_env[pname] = UNKNOWN_VAL
+                    if case.guard is not None:
+                        _scan_expr(case.guard, c_env)
+                    _walk_stmts(case.body, c_env)
+                    branch_envs.append(c_env)
+                if not any(_is_irrefutable_match_case(c) for c in stmt.cases):
+                    branch_envs.append(pre_env)
+                if branch_envs:
+                    cur = branch_envs[0]
+                    for b in branch_envs[1:]:
+                        cur = join_envs(cur, b)
+                    env.clear()
+                    env.update(cur)
+            elif isinstance(stmt, (ast.Try, ast.TryStar) if hasattr(ast, "TryStar") else (ast.Try,)):
+                pre_env = dict(env)
+                try_written = collect_assigned_and_mutated_names(stmt.body)
+                try_env = dict(pre_env)
+                _walk_stmts(stmt.body, try_env)
+                if stmt.orelse:
+                    _walk_stmts(stmt.orelse, try_env)
+                cur = try_env
+                for h in stmt.handlers:
+                    h_env = dict(pre_env)
+                    for wn in try_written:
+                        h_env.pop(wn, None)
+                    if h.name:
+                        h_env.pop(h.name, None)
+                    _walk_stmts(h.body, h_env)
+                    cur = join_envs(cur, h_env)
+                env.clear()
+                env.update(cur)
+                if stmt.finalbody:
+                    _walk_stmts(stmt.finalbody, env)
+            elif isinstance(stmt, ast.Return) and stmt.value is not None:
+                _scan_expr(stmt.value, env)
             elif isinstance(stmt, ast.Expr):
                 _scan_expr(stmt.value, env)
 
