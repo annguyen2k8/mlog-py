@@ -102,6 +102,7 @@ mlog decompile
 **Common Decompiler Flags**:
 - `-o, --output <file>`: Output Python file path (`.py`). Prints to stdout if omitted (or prompts interactively in paste mode).
 - `--debug`: Include instruction provenance comments (`# mlog[<addr>]`).
+- `--content-aware`: Resolve recognized content tokens to `mlog.content` references (opt-in; off by default).
 - **Dataflow Simplification** *(built-in)*: Expression inlining, constant folding, and alias elimination are performed automatically by default.
 
 Or via Python API:
@@ -330,6 +331,22 @@ For intra-module and cross-module interprocedural analysis (tracing content para
 For provenance chains and human-readable explanations of why a reference was resolved, unresolved, or ambiguous (or why a diagnostic was emitted), use `explain_inference(...)`, `explain_diagnostic(...)`, `build_analysis_trace(...)` (or `.trace()` / `include_explanations=True` / `--explain` in CLI). See [`examples/explainable_analysis.py`](examples/explainable_analysis.py).
 
 For incremental project analysis and validation across runs, pass `cache=AnalysisCache(...)` or `CacheOptions(persist=True)` to `analyze_project()` / `validate_project()` (or `--cache` / `--no-cache` / `--clear-cache` / `--cache-backend {json,sqlite}` / `--cache-stats` in CLI). Unchanged files are reused securely by content SHA-256, mode, `AnalysisOptions`, and Mindustry registry fingerprint without relying on mtime/size alone. See [`examples/incremental_analysis.py`](examples/incremental_analysis.py).
+
+### Static Analysis Defaults, Diagnostic Codes, Limits & CLI Exit Codes
+
+- **Defaults & Opt-in Flags**: `analyze_content()`, `analyze_project()`, `validate_content()`, and `validate_project()` default to `dataflow=False`, `interprocedural=False`, and `options=None` (`explain=False`). Enabling `explain=True` or `interprocedural=True` automatically enables `dataflow=True`. `cache=None` disables caching by default (`cache=True` uses an in-memory LRU cache with `persist=False`).
+- **Diagnostic Codes (`validate_content` / `validate_project`)**:
+  - `error`: `MLOG-C001` (category mismatch), `MLOG-C002` (unknown content collection or invalid `lookup` category), `MLOG-C003` (unknown collection/enum member), `MLOG-C004` (ambiguous `@token` matching multiple categories), `MLOG-C005` (unreadable or unparseable project file; `info` for unsupported file extension).
+  - `warning`: `MLOG-C010` (unknown/modded `@token`), `MLOG-C011` (`ucontrol.build` on non-buildable/environment/privileged block), `MLOG-C012` (opposite status effects applied in same file), `MLOG-C013` (single-file mixed-planet references), `MLOG-C015` (project-wide mixed-planet references), `MLOG-C016` (ambiguous branch value with incompatible candidate).
+  - `info`: `MLOG-C020` (reactive status affinities), `MLOG-C021` (liquid/weather and status co-reference), `MLOG-C022` (block construction requirement items co-referenced), `MLOG-C023` (tech-tree parent/child co-reference), `MLOG-C024` (privileged World Processor block reference), `MLOG-C025` (ambiguous branch values where all candidates are compatible).
+- **Widening, Recursion & Unresolved Limits**:
+  - Recursive SCC fixpoint iteration is bounded at `_MAX_SCC_ITERATIONS = 8`; non-convergent SCCs soundly widen return values and parameter sinks to `UNKNOWN_VAL` (`recursion_iteration_limit`).
+  - Abstract-value branch joins widen `_SummaryBranchVal` to `UNKNOWN_VAL` once distinct candidates exceed `16`.
+  - Dynamic constructs (`sys.path` edits, `importlib.import_module()`, `__import__()`, wildcard imports without static `__all__`, `if TYPE_CHECKING:` blocks, closures, `*args`/`**kwargs`, unevaluated arithmetic in `eval_python_expr`, and standalone `analyze_content()` cross-file imports) remain conservatively unresolved (`InferenceStatus.UNRESOLVED`, distinct from `AMBIGUOUS` and `None`).
+- **CLI Subcommands & Exit Codes**:
+  - Subcommands: `mlog compile`, `mlog decompile`, `mlog analyze`, `mlog validate` (plus `mlog-py` / `python -m mlog`).
+  - `analyze` / `validate` flags: `--format {markdown,json}` (default `markdown`), `-o/--output`, `--no-recursive`, `--dataflow`, `--explain`, `--interprocedural`, `--cache`, `--no-cache`, `--clear-cache`, `--cache-dir`, `--cache-backend {json,sqlite}` (default `json`), `--cache-stats`; `analyze` adds `--fail-on-unknown`, `validate` adds `--severity {info,warning,error}`, `--code`, `--fail-on {none,error,warning,info}` (default `error`).
+  - Exit codes: `0` success, `1` I/O / parse / compile / validation / CLI error, `2` failure threshold met (`--fail-on-unknown` or `--fail-on`), `130` `KeyboardInterrupt`.
 
 ### Incremental Cache Lifecycle, Process Safety & Backends
 

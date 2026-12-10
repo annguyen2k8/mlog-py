@@ -83,8 +83,8 @@ Python DSL Source (.py) / SourceMap (.json)
   1. The variable is defined exactly once.
   2. The variable is used exactly once.
   3. The use occurs within the same structured scope without intervening redefinitions or side-effects.
-- **Alias Simplification & Constant Folding (`--simplify-expressions`)**:
-  Eliminates redundant variable-to-variable aliases (`b = g`) and folds constant operations while strictly respecting Mindustry arithmetic semantics and IEEE-754 limits.
+- **Alias Simplification & Constant Folding**:
+  Eliminates redundant variable-to-variable aliases (`b = g`) and folds constant operations automatically while strictly respecting Mindustry arithmetic semantics and IEEE-754 limits.
 - **Expression IR (`src/decompiler/expression.py`)**:
   Builds nested `BinaryOpNode`, `UnaryOpNode`, and `CallNode` expression trees with proper operator precedence and minimal parenthesization.
 - **Safe Multi-Use Preservation**:
@@ -145,11 +145,11 @@ jump 4 lessThanEq heat 0.5
 control enabled reactor1 0 0 0 0
 """
 
-# Basic decompilation
+# Basic decompilation (expression recovery & alias simplification run automatically)
 python_code = decompile(mlog_text)
 
-# Decompilation with advanced dataflow expression & alias simplification
-simplified_code = decompile(mlog_text, recover_expressions=True)
+# Decompilation resolving unambiguous @tokens to mlog.content references
+content_aware_code = decompile(mlog_text, content_aware=True)
 
 # Decompilation with provenance comments (# mlog[<addr>])
 debug_code = decompile(mlog_text, debug=True)

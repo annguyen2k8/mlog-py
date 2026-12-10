@@ -139,10 +139,8 @@ UNSUPPORTED_NAMES = {
     ast.AsyncFor: "async for loop",
     ast.With: "with statement",
     ast.AsyncWith: "async with statement",
-    ast.Match: "match statement",
     ast.Raise: "raise statement",
     ast.Try: "try/except statement",
-    ast.TryStar: "try/except* statement",
     ast.Assert: "assert statement",
     ast.Global: "global statement",
     ast.Nonlocal: "nonlocal statement",
@@ -163,6 +161,10 @@ UNSUPPORTED_NAMES = {
     ast.Starred: "starred expression (*args)",
     ast.Slice: "slice",
 }
+if hasattr(ast, "Match"):
+    UNSUPPORTED_NAMES[ast.Match] = "match statement"
+if hasattr(ast, "TryStar"):
+    UNSUPPORTED_NAMES[ast.TryStar] = "try/except* statement"
 
 UNSUPPORTED_HINTS = {
     ast.List: " (Mindustry processors have no heap; use Array('cell1', size, dtype=...) for hardware memory cells/banks instead)",

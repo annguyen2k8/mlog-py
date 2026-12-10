@@ -1532,41 +1532,52 @@ def _subscript_root_name(node: ast.AST) -> Optional[str]:
     return None
 
 
+_AST_MATCH_TYPES: Tuple[type, ...] = (ast.Match,) if hasattr(ast, "Match") else ()
+_AST_MATCH_BINDING_TYPES: Tuple[type, ...] = tuple(
+    t for t in (
+        getattr(ast, "MatchAs", None),
+        getattr(ast, "MatchStar", None),
+        getattr(ast, "MatchMapping", None),
+    )
+    if t is not None
+)
+
+
 def _collect_match_pattern_names(pattern: ast.AST, names: Set[str]) -> None:
     """Collect variable names bound by a structural ``match`` pattern."""
     stack: List[ast.AST] = [pattern]
     while stack:
-        cur = stack.pop()
-        if isinstance(cur, ast.MatchAs):
+        cur: Any = stack.pop()
+        cname = type(cur).__name__
+        if cname == "MatchAs":
             if cur.name:
                 names.add(cur.name)
             if cur.pattern is not None:
                 stack.append(cur.pattern)
-        elif isinstance(cur, ast.MatchStar):
+        elif cname == "MatchStar":
             if cur.name:
                 names.add(cur.name)
-        elif isinstance(cur, ast.MatchMapping):
+        elif cname == "MatchMapping":
             if cur.rest:
                 names.add(cur.rest)
             stack.extend(cur.patterns)
-        elif isinstance(cur, ast.MatchSequence):
+        elif cname in ("MatchSequence", "MatchOr"):
             stack.extend(cur.patterns)
-        elif isinstance(cur, ast.MatchOr):
-            stack.extend(cur.patterns)
-        elif isinstance(cur, ast.MatchClass):
+        elif cname == "MatchClass":
             stack.extend(cur.patterns)
             stack.extend(cur.kwd_patterns)
 
 
-def _is_irrefutable_match_case(case: ast.match_case) -> bool:
+def _is_irrefutable_match_case(case: Any) -> bool:
     """Return True if *case* matches any subject unconditionally."""
     if case.guard is not None:
         return False
 
-    def _irrefutable_pat(pat: ast.AST) -> bool:
-        if isinstance(pat, ast.MatchAs):
+    def _irrefutable_pat(pat: Any) -> bool:
+        pname = type(pat).__name__
+        if pname == "MatchAs":
             return pat.pattern is None or _irrefutable_pat(pat.pattern)
-        if isinstance(pat, ast.MatchOr):
+        if pname == "MatchOr":
             return any(_irrefutable_pat(p) for p in pat.patterns)
         return False
 
@@ -1623,7 +1634,7 @@ def collect_assigned_and_mutated_names(stmts: Iterable[ast.stmt]) -> Set[str]:
                     _collect_target(t)
             elif isinstance(node, (ast.Global, ast.Nonlocal)):
                 names.update(node.names)
-            elif isinstance(node, (ast.MatchAs, ast.MatchStar, ast.MatchMapping)):
+            elif _AST_MATCH_BINDING_TYPES and isinstance(node, _AST_MATCH_BINDING_TYPES):
                 _collect_match_pattern_names(node, names)
             elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
                 if isinstance(node.func.value, ast.Name) and node.func.attr in _MUTATING_METHODS:
@@ -2341,7 +2352,7 @@ def _extract_local_module_static(
                         for alias in cur.names:
                             if alias.name != "*":
                                 writes_out.add(alias.asname or alias.name)
-                elif isinstance(cur, (ast.MatchAs, ast.MatchStar, ast.MatchMapping)):
+                elif _AST_MATCH_BINDING_TYPES and isinstance(cur, _AST_MATCH_BINDING_TYPES):
                     _collect_match_pattern_names(cur, writes_out)
                 elif isinstance(cur, ast.Nonlocal):
                     writes_out.update(cur.names)
@@ -2720,10 +2731,11 @@ def _extract_local_module_static(
                 )
                 ops.append(_BranchOp((b_ops,)))
                 continue
-            if isinstance(stmt, ast.Match):
-                _collect_expr_calls(stmt.subject, ops, fn_assigned_out)
+            if _AST_MATCH_TYPES and isinstance(stmt, _AST_MATCH_TYPES):
+                match_stmt_s: Any = stmt
+                _collect_expr_calls(match_stmt_s.subject, ops, fn_assigned_out)
                 match_suites: List[Tuple[Any, ...]] = []
-                for case in stmt.cases:
+                for case in match_stmt_s.cases:
                     pat_names: Set[str] = set()
                     _collect_match_pattern_names(case.pattern, pat_names)
                     if pat_names:
@@ -5394,12 +5406,13 @@ class _PythonDataflowWalker:
                 self.walk_stmts(stmt.body, env)
                 continue
 
-            if isinstance(stmt, ast.Match):
+            if _AST_MATCH_TYPES and isinstance(stmt, _AST_MATCH_TYPES):
+                match_stmt_w: Any = stmt
                 match_loc = _node_loc(self.filename, stmt)
-                self._visit_expr_for_side_effects(stmt.subject, env)
+                self._visit_expr_for_side_effects(match_stmt_w.subject, env)
                 pre_env = dict(env)
                 branch_envs: List[Dict[str, AbstractVal]] = []
-                for case in stmt.cases:
+                for case in match_stmt_w.cases:
                     c_env = dict(pre_env)
                     pat_names: Set[str] = set()
                     _collect_match_pattern_names(case.pattern, pat_names)
@@ -5419,7 +5432,7 @@ class _PythonDataflowWalker:
                         self._visit_expr_for_side_effects(case.guard, c_env)
                     self.walk_stmts(case.body, c_env)
                     branch_envs.append(c_env)
-                if not any(_is_irrefutable_match_case(c) for c in stmt.cases):
+                if not any(_is_irrefutable_match_case(c) for c in match_stmt_w.cases):
                     branch_envs.append(pre_env)
                 if branch_envs:
                     cur_env = branch_envs[0]
@@ -6386,15 +6399,16 @@ class _PythonDataflowWalker:
                     return False
                 continue
 
-            if isinstance(stmt, ast.Match):
+            if _AST_MATCH_TYPES and isinstance(stmt, _AST_MATCH_TYPES):
+                match_stmt_f: Any = stmt
                 match_loc = _node_loc(self.filename, stmt)
-                self._visit_expr_for_side_effects(stmt.subject, env)
+                self._visit_expr_for_side_effects(match_stmt_f.subject, env)
                 pre_env = dict(env)
                 saved_flow_imp = dict(self._flow_imports)
                 saved_flow_pref = dict(self._flow_prefixes)
                 saved_dyn_shad = set(self._dynamic_shadowed)
                 match_falling: List[Tuple[Dict[str, AbstractVal], Dict[str, Any], Dict[Tuple[str, ...], Any], Set[str]]] = []
-                for case in stmt.cases:
+                for case in match_stmt_f.cases:
                     self._flow_imports = dict(saved_flow_imp)
                     self._flow_prefixes = dict(saved_flow_pref)
                     self._dynamic_shadowed = set(saved_dyn_shad)
@@ -6422,7 +6436,7 @@ class _PythonDataflowWalker:
                         match_falling.append(
                             (c_env, dict(self._flow_imports), dict(self._flow_prefixes), set(self._dynamic_shadowed))
                         )
-                if not any(_is_irrefutable_match_case(c) for c in stmt.cases):
+                if not any(_is_irrefutable_match_case(c) for c in match_stmt_f.cases):
                     match_falling.append((pre_env, saved_flow_imp, saved_flow_pref, saved_dyn_shad))
                 if not self._apply_merged_branches(match_falling, env, match_loc):
                     return False

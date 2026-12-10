@@ -822,11 +822,12 @@ def _collect_python_usage_context(
                     if item.optional_vars is not None:
                         assign_target(item.optional_vars, UNKNOWN_VAL, env)
                 _walk_stmts(stmt.body, env)
-            elif isinstance(stmt, ast.Match):
-                _scan_expr(stmt.subject, env)
+            elif type(stmt).__name__ == "Match":
+                match_stmt: Any = stmt
+                _scan_expr(match_stmt.subject, env)
                 pre_env = dict(env)
                 branch_envs: List[Dict[str, AbstractVal]] = []
-                for case in stmt.cases:
+                for case in match_stmt.cases:
                     c_env = dict(pre_env)
                     pat_names: Set[str] = set()
                     _collect_match_pattern_names(case.pattern, pat_names)
@@ -836,7 +837,7 @@ def _collect_python_usage_context(
                         _scan_expr(case.guard, c_env)
                     _walk_stmts(case.body, c_env)
                     branch_envs.append(c_env)
-                if not any(_is_irrefutable_match_case(c) for c in stmt.cases):
+                if not any(_is_irrefutable_match_case(c) for c in match_stmt.cases):
                     branch_envs.append(pre_env)
                 if branch_envs:
                     cur = branch_envs[0]
@@ -844,15 +845,16 @@ def _collect_python_usage_context(
                         cur = join_envs(cur, b)
                     env.clear()
                     env.update(cur)
-            elif isinstance(stmt, (ast.Try, ast.TryStar) if hasattr(ast, "TryStar") else (ast.Try,)):
+            elif isinstance(stmt, ast.Try) or type(stmt).__name__ == "TryStar":
+                try_stmt_v: Any = stmt
                 pre_env = dict(env)
-                try_written = collect_assigned_and_mutated_names(stmt.body)
+                try_written = collect_assigned_and_mutated_names(try_stmt_v.body)
                 try_env = dict(pre_env)
-                _walk_stmts(stmt.body, try_env)
-                if stmt.orelse:
-                    _walk_stmts(stmt.orelse, try_env)
+                _walk_stmts(try_stmt_v.body, try_env)
+                if try_stmt_v.orelse:
+                    _walk_stmts(try_stmt_v.orelse, try_env)
                 cur = try_env
-                for h in stmt.handlers:
+                for h in try_stmt_v.handlers:
                     h_env = dict(pre_env)
                     for wn in try_written:
                         h_env.pop(wn, None)
@@ -862,8 +864,8 @@ def _collect_python_usage_context(
                     cur = join_envs(cur, h_env)
                 env.clear()
                 env.update(cur)
-                if stmt.finalbody:
-                    _walk_stmts(stmt.finalbody, env)
+                if try_stmt_v.finalbody:
+                    _walk_stmts(try_stmt_v.finalbody, env)
             elif isinstance(stmt, ast.Return) and stmt.value is not None:
                 _scan_expr(stmt.value, env)
             elif isinstance(stmt, ast.Expr):

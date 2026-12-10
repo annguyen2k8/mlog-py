@@ -59,6 +59,11 @@ from .metadata import (
     _SoundCallable,
     _MusicCallable,
     _MarkerCallable,
+    _StatusCallable,
+    _FetchCallable,
+    _LookupCallable,
+    _QueryCallable,
+    _MessageCallable,
     sound,
     music,
     marker,
@@ -123,6 +128,51 @@ from .optimizer import PassThroughOptimizer
 from .parser import parse_and_validate
 from .validator import MlogValidator, ValidationError
 from .comments import transform_comments_to_print
+from . import beta
+from . import content
+from .content_analyzer import (
+    AnalysisOptions,
+    CallEdge,
+    CallGraph,
+    ContentDependency,
+    ContentDependencyReport,
+    ContentInferenceRecord,
+    ContentReferenceLocation,
+    ExplanationStep,
+    InferenceStatus,
+    InterproceduralStats,
+    ProjectContentDependency,
+    ProjectContentReport,
+    ProjectDependencyGraph,
+    ProvenanceKind,
+    SkippedFile,
+    UnknownContentReference,
+    analyze_content,
+    analyze_project,
+    build_call_graph,
+    build_project_call_graph,
+)
+from .content_cache import (
+    AnalysisCache,
+    CacheOptions,
+    CacheStats,
+)
+from .content_explain import (
+    AnalysisTrace,
+    DiagnosticExplanation,
+    InferenceExplanation,
+    build_analysis_trace,
+    explain_diagnostic,
+    explain_inference,
+)
+from .content_validator import (
+    ContentDiagnostic,
+    ContentValidationReport,
+    DiagnosticSeverity,
+    ProjectValidationReport,
+    validate_content,
+    validate_project,
+)
 from .decompiler import decompile, decompile_with_source_map
 
 # Null constant representing null in Mindustry Logic
@@ -478,6 +528,7 @@ def _cli_decompile(args: argparse.Namespace) -> int:
             mlog_source,
             filename=filename,
             debug=args.debug,
+            content_aware=getattr(args, "content_aware", False),
         )
     except DecompileError as e:
         _cli_print(f"Decompilation error: {e}", file=sys.stderr)
@@ -522,8 +573,177 @@ def _cli_decompile(args: argparse.Namespace) -> int:
 
 
 
+def _prepare_cli_cache(args: argparse.Namespace) -> Optional[AnalysisCache]:
+    from pathlib import Path as _Path
+
+    target_p = _Path(args.target)
+    default_root = target_p if target_p.is_dir() else (target_p.parent if target_p.exists() else _Path.cwd())
+    backend = getattr(args, "cache_backend", "json")
+    if getattr(args, "clear_cache", False):
+        tmp_cache = AnalysisCache(
+            CacheOptions(
+                enabled=True,
+                persist=True,
+                cache_dir=getattr(args, "cache_dir", None),
+                backend=backend,
+            )
+        )
+        tmp_cache.clear(default_root=default_root)
+    if getattr(args, "no_cache", False):
+        return None
+    if getattr(args, "cache", False) or getattr(args, "cache_dir", None) is not None:
+        return AnalysisCache(
+            CacheOptions(
+                enabled=True,
+                persist=True,
+                cache_dir=getattr(args, "cache_dir", None),
+                backend=backend,
+            )
+        )
+    return None
+
+
+def _print_cli_cache_stats(stats: Optional[CacheStats]) -> None:
+    if stats is None:
+        return
+    _cli_print(
+        (
+            f"Cache stats ({stats.backend}): hits={stats.hits} misses={stats.misses} "
+            f"val_hits={stats.validation_hits} val_misses={stats.validation_misses} "
+            f"added={len(stats.added_files)} modified={len(stats.modified_files)} "
+            f"removed={len(stats.removed_files)} unchanged={len(stats.unchanged_files)} "
+            f"corrupt_ignored={stats.corrupt_entries_ignored} disk_errors={stats.disk_errors}"
+        ),
+        file=sys.stderr,
+    )
+
+
+def _cli_analyze(args: argparse.Namespace) -> int:
+    """Handle analyze subcommand: project/file content dependency analysis."""
+    use_explain = bool(args.explain)
+    use_interproc = bool(getattr(args, "interprocedural", False))
+    use_dataflow = bool(args.dataflow or use_explain or use_interproc)
+    opts = AnalysisOptions(
+        dataflow=use_dataflow,
+        explain=use_explain,
+        interprocedural=use_interproc,
+    )
+    cache_obj = _prepare_cli_cache(args)
+    try:
+        report = analyze_project(
+            args.target,
+            recursive=not args.no_recursive,
+            options=opts,
+            cache=cache_obj,
+        )
+    except FileNotFoundError as exc:
+        _cli_print(f"Analysis error: {exc}", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        _cli_print(f"Analysis error: {exc}", file=sys.stderr)
+        return 1
+
+    output_text = (
+        report.to_json(include_explanations=use_explain)
+        if args.format == "json"
+        else report.to_markdown(include_explanations=use_explain)
+    )
+    if args.output_file:
+        try:
+            parent_dir = os.path.dirname(args.output_file)
+            if parent_dir and not os.path.exists(parent_dir):
+                os.makedirs(parent_dir, exist_ok=True)
+            with open(args.output_file, "w", encoding="utf-8") as f:
+                f.write(output_text)
+                if not output_text.endswith("\n"):
+                    f.write("\n")
+        except OSError as exc:
+            _cli_print(f"Error writing output file '{args.output_file}': {exc}", file=sys.stderr)
+            return 1
+    else:
+        sys.stdout.write(output_text)
+        if not output_text.endswith("\n"):
+            sys.stdout.write("\n")
+        sys.stdout.flush()
+
+    if getattr(args, "cache_stats", False):
+        _print_cli_cache_stats(report.cache_stats)
+
+    if args.fail_on_unknown and report.total_unknown > 0:
+        return 2
+    return 0
+
+
+def _cli_validate(args: argparse.Namespace) -> int:
+    """Handle validate subcommand: static Mindustry content intelligence & validation."""
+    use_explain = bool(args.explain)
+    use_interproc = bool(getattr(args, "interprocedural", False))
+    use_dataflow = bool(args.dataflow or use_explain or use_interproc)
+    opts = AnalysisOptions(
+        dataflow=use_dataflow,
+        explain=use_explain,
+        interprocedural=use_interproc,
+    )
+    cache_obj = _prepare_cli_cache(args)
+    try:
+        report = validate_project(
+            args.target,
+            recursive=not args.no_recursive,
+            options=opts,
+            cache=cache_obj,
+        )
+    except (FileNotFoundError, OSError) as exc:
+        _cli_print(f"Validation error: {exc}", file=sys.stderr)
+        return 1
+
+    min_sev = args.severity
+    code_filter = args.code
+    output_text = (
+        report.to_json(
+            min_severity=min_sev,
+            code=code_filter,
+            include_explanations=use_explain,
+        )
+        if args.format == "json"
+        else report.to_markdown(
+            min_severity=min_sev,
+            code=code_filter,
+            include_explanations=use_explain,
+        )
+    )
+    if args.output_file:
+        try:
+            parent_dir = os.path.dirname(args.output_file)
+            if parent_dir and not os.path.exists(parent_dir):
+                os.makedirs(parent_dir, exist_ok=True)
+            with open(args.output_file, "w", encoding="utf-8") as f:
+                f.write(output_text)
+                if not output_text.endswith("\n"):
+                    f.write("\n")
+        except OSError as exc:
+            _cli_print(f"Error writing output file '{args.output_file}': {exc}", file=sys.stderr)
+            return 1
+    else:
+        sys.stdout.write(output_text)
+        if not output_text.endswith("\n"):
+            sys.stdout.write("\n")
+        sys.stdout.flush()
+
+    if getattr(args, "cache_stats", False):
+        _print_cli_cache_stats(report.cache_stats)
+
+    fail_on = args.fail_on
+    if fail_on == "error" and report.errors:
+        return 2
+    if fail_on == "warning" and (report.errors or report.warnings):
+        return 2
+    if fail_on == "info" and report.diagnostics:
+        return 2
+    return 0
+
+
 def _build_cli_parser() -> argparse.ArgumentParser:
-    """Build the argument parser supporting 'compile' and 'decompile' subcommands."""
+    """Build the argument parser supporting compile, decompile, analyze, and validate subcommands."""
     prog = "mlog"
     if sys.argv and os.path.basename(sys.argv[0]) in ("mlog", "mlog-py"):
         prog = os.path.basename(sys.argv[0])
@@ -541,8 +761,8 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(
         dest="command",
         title="subcommands",
-        metavar="{compile, decompile}",
-        help="Subcommands (compile, decompile)",
+        metavar="{compile, decompile, analyze, validate}",
+        help="Subcommands (compile, decompile, analyze, validate)",
     )
 
     # Subcommand: compile (Python DSL -> MLog)
@@ -626,6 +846,177 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Include mlog instruction provenance comments (# mlog[<addr>])",
     )
+    decompile_p.add_argument(
+        "--content-aware",
+        action="store_true",
+        help="Resolve recognized content tokens to mlog.content references",
+    )
+
+    analyze_p = subparsers.add_parser(
+        "analyze",
+        help="Analyze Mindustry content dependencies across a project or file",
+        description="Analyze Python DSL and compiled .mlog files for Mindustry content dependencies.",
+    )
+    analyze_p.add_argument(
+        "target",
+        nargs="?",
+        default=".",
+        help="Project directory or file path to analyze (default: '.')",
+    )
+    analyze_p.add_argument(
+        "--no-recursive",
+        action="store_true",
+        help="Do not scan subdirectories recursively",
+    )
+    analyze_p.add_argument(
+        "--format",
+        choices=("markdown", "json"),
+        default="markdown",
+        help="Output format: markdown (default) or json",
+    )
+    analyze_p.add_argument(
+        "-o", "--output", dest="output_file", help="Write report to output file path"
+    )
+    analyze_p.add_argument(
+        "--fail-on-unknown",
+        action="store_true",
+        help="Exit with code 2 if unknown or incompatible content references are found",
+    )
+    analyze_p.add_argument(
+        "--dataflow",
+        action="store_true",
+        help="Enable flow-sensitive dataflow inference for variables, aliases, and literal lookups",
+    )
+    analyze_p.add_argument(
+        "--explain",
+        action="store_true",
+        help="Include provenance explanation chains for resolved, ambiguous, and unresolved inferences",
+    )
+    analyze_p.add_argument(
+        "--interprocedural",
+        action="store_true",
+        help="Enable intra-module call-graph and function summary analysis across function calls",
+    )
+    analyze_p.add_argument(
+        "--cache",
+        action="store_true",
+        help="Enable incremental persistent cache for unchanged files",
+    )
+    analyze_p.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Disable caching even if --cache or --cache-dir is set",
+    )
+    analyze_p.add_argument(
+        "--clear-cache",
+        action="store_true",
+        help="Clear existing persistent cache before running",
+    )
+    analyze_p.add_argument(
+        "--cache-dir",
+        default=None,
+        help="Directory path for persistent analysis cache (default: <target>/.mlog_cache)",
+    )
+    analyze_p.add_argument(
+        "--cache-backend",
+        choices=("json", "sqlite"),
+        default="json",
+        help="Persistent cache storage backend: json (default) or sqlite (opt-in)",
+    )
+    analyze_p.add_argument(
+        "--cache-stats",
+        action="store_true",
+        help="Print cache hit/miss and file-change statistics to stderr",
+    )
+
+    validate_p = subparsers.add_parser(
+        "validate",
+        help="Validate Mindustry content usage and relationships across a project or file",
+        description="Run static Content Intelligence and Validation on Python DSL and .mlog files.",
+    )
+    validate_p.add_argument(
+        "target",
+        nargs="?",
+        default=".",
+        help="Project directory or file path to validate (default: '.')",
+    )
+    validate_p.add_argument(
+        "--no-recursive",
+        action="store_true",
+        help="Do not scan subdirectories recursively",
+    )
+    validate_p.add_argument(
+        "--format",
+        choices=("markdown", "json"),
+        default="markdown",
+        help="Output format: markdown (default) or json",
+    )
+    validate_p.add_argument(
+        "-o", "--output", dest="output_file", help="Write report to output file path"
+    )
+    validate_p.add_argument(
+        "--severity",
+        choices=("info", "warning", "error"),
+        default="info",
+        help="Minimum diagnostic severity to include in output (default: info)",
+    )
+    validate_p.add_argument(
+        "--code",
+        default=None,
+        help="Filter diagnostics to a specific diagnostic code (e.g. MLOG-C001)",
+    )
+    validate_p.add_argument(
+        "--fail-on",
+        choices=("none", "error", "warning", "info"),
+        default="error",
+        help="Minimum severity level that triggers exit code 2 (default: error)",
+    )
+    validate_p.add_argument(
+        "--dataflow",
+        action="store_true",
+        help="Enable flow-sensitive dataflow inference for variables, aliases, and literal lookups",
+    )
+    validate_p.add_argument(
+        "--explain",
+        action="store_true",
+        help="Include provenance explanations linking diagnostics to inference chains",
+    )
+    validate_p.add_argument(
+        "--interprocedural",
+        action="store_true",
+        help="Enable intra-module call-graph and function summary analysis across function calls",
+    )
+    validate_p.add_argument(
+        "--cache",
+        action="store_true",
+        help="Enable incremental persistent cache for unchanged files",
+    )
+    validate_p.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Disable caching even if --cache or --cache-dir is set",
+    )
+    validate_p.add_argument(
+        "--clear-cache",
+        action="store_true",
+        help="Clear existing persistent cache before running",
+    )
+    validate_p.add_argument(
+        "--cache-dir",
+        default=None,
+        help="Directory path for persistent analysis cache (default: <target>/.mlog_cache)",
+    )
+    validate_p.add_argument(
+        "--cache-backend",
+        choices=("json", "sqlite"),
+        default="json",
+        help="Persistent cache storage backend: json (default) or sqlite (opt-in)",
+    )
+    validate_p.add_argument(
+        "--cache-stats",
+        action="store_true",
+        help="Print cache hit/miss and file-change statistics to stderr",
+    )
 
     return parser
 
@@ -646,7 +1037,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     # Backward compatibility:
     # If first argument is not a known subcommand ('compile', 'decompile', '-h', '--help', empty),
     # default to the 'compile' command (e.g. `mlog-py script.py -o script.mlog` or `mlog -`).
-    if raw_args and raw_args[0] not in ("compile", "decompile", "-h", "--help", "-V", "--version"):
+    if raw_args and raw_args[0] not in ("compile", "decompile", "analyze", "validate", "-h", "--help", "-V", "--version"):
         raw_args = ["compile"] + raw_args
 
     args = parser.parse_args(raw_args)
@@ -655,6 +1046,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         return _cli_compile(args)
     elif args.command == "decompile":
         return _cli_decompile(args)
+    elif args.command == "analyze":
+        return _cli_analyze(args)
+    elif args.command == "validate":
+        return _cli_validate(args)
     else:
         parser.print_help(sys.stderr)
         return 1

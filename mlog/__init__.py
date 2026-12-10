@@ -623,13 +623,17 @@ def _cli_analyze(args: argparse.Namespace) -> int:
     use_explain = bool(args.explain)
     use_interproc = bool(getattr(args, "interprocedural", False))
     use_dataflow = bool(args.dataflow or use_explain or use_interproc)
+    opts = AnalysisOptions(
+        dataflow=use_dataflow,
+        explain=use_explain,
+        interprocedural=use_interproc,
+    )
     cache_obj = _prepare_cli_cache(args)
     try:
         report = analyze_project(
             args.target,
             recursive=not args.no_recursive,
-            dataflow=use_dataflow,
-            interprocedural=use_interproc,
+            options=opts,
             cache=cache_obj,
         )
     except FileNotFoundError as exc:
@@ -675,13 +679,17 @@ def _cli_validate(args: argparse.Namespace) -> int:
     use_explain = bool(args.explain)
     use_interproc = bool(getattr(args, "interprocedural", False))
     use_dataflow = bool(args.dataflow or use_explain or use_interproc)
+    opts = AnalysisOptions(
+        dataflow=use_dataflow,
+        explain=use_explain,
+        interprocedural=use_interproc,
+    )
     cache_obj = _prepare_cli_cache(args)
     try:
         report = validate_project(
             args.target,
             recursive=not args.no_recursive,
-            dataflow=use_dataflow,
-            interprocedural=use_interproc,
+            options=opts,
             cache=cache_obj,
         )
     except (FileNotFoundError, OSError) as exc:
@@ -735,7 +743,7 @@ def _cli_validate(args: argparse.Namespace) -> int:
 
 
 def _build_cli_parser() -> argparse.ArgumentParser:
-    """Build the argument parser supporting 'compile' and 'decompile' subcommands."""
+    """Build the argument parser supporting compile, decompile, analyze, and validate subcommands."""
     prog = "mlog"
     if sys.argv and os.path.basename(sys.argv[0]) in ("mlog", "mlog-py"):
         prog = os.path.basename(sys.argv[0])
@@ -753,8 +761,8 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(
         dest="command",
         title="subcommands",
-        metavar="{compile, decompile}",
-        help="Subcommands (compile, decompile)",
+        metavar="{compile, decompile, analyze, validate}",
+        help="Subcommands (compile, decompile, analyze, validate)",
     )
 
     # Subcommand: compile (Python DSL -> MLog)

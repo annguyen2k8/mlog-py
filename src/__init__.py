@@ -19,6 +19,10 @@ _SUBMODULES = (
     "constants",
     "content",
     "content_analyzer",
+    "content_cache",
+    "content_dataflow",
+    "content_explain",
+    "content_validator",
     "emitter",
     "errors",
     "extract_content",
@@ -46,6 +50,7 @@ for _mod in _SUBMODULES:
 # Also forward all decompiler submodules so exception classes and types match identity
 _DECOMP_SUBMODULES = (
     "cfg",
+    "content_resolver",
     "dataflow",
     "dsl_symbols",
     "errors",
