@@ -12,10 +12,11 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import posixpath
 import sys
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple, Union
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Set, Tuple, Union
 
 from .content import ContentDef, ContentType, TeamDef, content as _content_db
 from .decompiler.content_resolver import (
@@ -962,6 +963,24 @@ def _resolve_content_db_call(
     )
 
 
+def _fast_expr_str(node: ast.AST) -> str:
+    """Fast expression formatter avoiding ast.unparse for common Names, Constants, and Attr chains."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Constant):
+        v = node.value
+        if isinstance(v, (bool, int)):
+            return repr(v)
+        if isinstance(v, str) and "'" not in v and "\\" not in v and "\n" not in v and "\r" not in v:
+            return f"'{v}'"
+        return ast.unparse(node)
+    if isinstance(node, ast.Attribute):
+        parts = _extract_attr_chain(node)
+        if parts is not None:
+            return ".".join(parts)
+    return _unparse_expr(node)
+
+
 def eval_python_expr(
     node: ast.AST,
     env: Dict[str, AbstractVal],
@@ -974,9 +993,6 @@ def eval_python_expr(
     attr_resolver: Optional[Callable[[ast.Attribute, Dict[str, AbstractVal]], Optional[AbstractVal]]] = None,
 ) -> AbstractVal:
     """Safely evaluate a static Python DSL expression into an AbstractVal with provenance."""
-    loc = _node_loc(filename, node)
-    expr_str = _unparse_expr(node)
-
     if isinstance(node, ast.Name):
         if node.id in env:
             return env[node.id]
@@ -984,6 +1000,7 @@ def eval_python_expr(
             resolved_name = name_resolver(node.id, node, env)
             if resolved_name is not None:
                 return resolved_name
+        loc = _node_loc(filename, node)
         return _UnknownVal(
             reason="uninitialized",
             prov=ExplanationStep(
@@ -996,7 +1013,10 @@ def eval_python_expr(
             ),
         )
 
+    loc = _node_loc(filename, node)
+
     if isinstance(node, ast.Constant):
+        expr_str = _fast_expr_str(node)
         if isinstance(node.value, (bool, int, str)):
             return _ScalarVal(
                 node.value,
@@ -1033,6 +1053,7 @@ def eval_python_expr(
             name_resolver=name_resolver,
             attr_resolver=attr_resolver,
         )
+        expr_str = _fast_expr_str(node)
         if isinstance(inner, _ScalarVal) and isinstance(inner.value, int) and not isinstance(inner.value, bool):
             val_int = -inner.value if isinstance(node.op, ast.USub) else inner.value
             inp = (inner.prov,) if inner.prov is not None else ()
@@ -1083,7 +1104,7 @@ def eval_python_expr(
             name_resolver=name_resolver,
             attr_resolver=attr_resolver,
         )
-        return join_values(b_val, o_val, join_loc=loc, var_name=expr_str)
+        return join_values(b_val, o_val, join_loc=loc, var_name=_fast_expr_str(node))
 
     if isinstance(node, ast.Attribute):
         try:
@@ -1095,6 +1116,7 @@ def eval_python_expr(
         if resolved is not None:
             kind, _coll, cdef, prop_name = resolved
             if kind == "def" and cdef is not None:
+                expr_str = _fast_expr_str(node)
                 return _ContentVal(
                     cdef,
                     prov=ExplanationStep(
@@ -1109,6 +1131,7 @@ def eval_python_expr(
             if kind == "prop" and cdef is not None and prop_name is not None:
                 val = getattr(cdef, prop_name, None)
                 if isinstance(val, (bool, int, str)):
+                    expr_str = _fast_expr_str(node)
                     return _ScalarVal(
                         val,
                         prov=ExplanationStep(
@@ -1130,6 +1153,7 @@ def eval_python_expr(
                 if entry is not None:
                     res = resolve_at_token_value(entry.mlog_token, token_index_fn)
                     if isinstance(res, _ContentVal):
+                        expr_str = _fast_expr_str(node)
                         return _ContentVal(
                             res.cdef,
                             prov=ExplanationStep(
@@ -1146,6 +1170,7 @@ def eval_python_expr(
             resolved_attr = attr_resolver(node, env)
             if resolved_attr is not None:
                 return resolved_attr
+        expr_str = _fast_expr_str(node)
         return _UnknownVal(
             reason="dynamic_attribute",
             prov=ExplanationStep(
@@ -1180,7 +1205,7 @@ def eval_python_expr(
             prov=ExplanationStep(
                 kind=ProvenanceKind.CONTAINER_LITERAL,
                 location=loc,
-                expression=expr_str,
+                expression=_fast_expr_str(node),
                 detail=f"Static tuple literal of length {len(items)}.",
                 output=f"tuple[{len(items)}]",
                 reason_code="static_tuple",
@@ -1210,7 +1235,7 @@ def eval_python_expr(
             prov=ExplanationStep(
                 kind=ProvenanceKind.CONTAINER_LITERAL,
                 location=loc,
-                expression=expr_str,
+                expression=_fast_expr_str(node),
                 detail=f"Static list literal of length {len(items)}.",
                 output=f"list[{len(items)}]",
                 reason_code="static_list",
@@ -1257,7 +1282,7 @@ def eval_python_expr(
             prov=ExplanationStep(
                 kind=ProvenanceKind.CONTAINER_LITERAL,
                 location=loc,
-                expression=expr_str,
+                expression=_fast_expr_str(node),
                 detail=f"Static dict literal with {len(entries)} entries.",
                 output=f"dict[{len(entries)}]",
                 reason_code="static_dict",
@@ -1291,6 +1316,7 @@ def eval_python_expr(
         c_prov = extract_prov(container)
         i_prov = extract_prov(index_val)
         sub_inputs = tuple(p for p in (c_prov, i_prov) if p is not None)
+        expr_str = _fast_expr_str(node)
 
         if isinstance(container, _SequenceVal) and isinstance(index_val, _ScalarVal):
             if isinstance(index_val.value, int) and not isinstance(index_val.value, bool):
@@ -1303,7 +1329,7 @@ def eval_python_expr(
                         kind=ProvenanceKind.INDEXING,
                         location=loc,
                         expression=expr_str,
-                        detail=f"Static {container.kind} index [{idx}] on '{_unparse_expr(node.value)}'.",
+                        detail=f"Static {container.kind} index [{idx}] on '{_fast_expr_str(node.value)}'.",
                         output=_format_cdef(elem.cdef) if isinstance(elem, _ContentVal) else expr_str,
                         reason_code="static_sequence_index",
                         inputs=all_inps,
@@ -1330,7 +1356,7 @@ def eval_python_expr(
                         kind=ProvenanceKind.INDEXING,
                         location=loc,
                         expression=expr_str,
-                        detail=f"Static dict lookup [{index_val.value!r}] on '{_unparse_expr(node.value)}'.",
+                        detail=f"Static dict lookup [{index_val.value!r}] on '{_fast_expr_str(node.value)}'.",
                         output=_format_cdef(v.cdef) if isinstance(v, _ContentVal) else expr_str,
                         reason_code="static_dict_index",
                         inputs=all_inps,
@@ -1384,6 +1410,7 @@ def eval_python_expr(
             )
             idx_prov = extract_prov(idx_val)
             inputs = (idx_prov,) if idx_prov is not None else ()
+            expr_str = _fast_expr_str(node)
             if isinstance(idx_val, _ScalarVal) and isinstance(idx_val.value, int) and not isinstance(idx_val.value, bool):
                 found = resolve_lookup_by_id(node.func.attr, idx_val.value)
                 if found is not None:
@@ -1417,7 +1444,7 @@ def eval_python_expr(
                     kind=ProvenanceKind.LOOKUP,
                     location=loc,
                     expression=expr_str,
-                    detail=f"Lookup index '{_unparse_expr(node.args[0])}' is dynamic/unresolved.",
+                    detail=f"Lookup index '{_fast_expr_str(node.args[0])}' is dynamic/unresolved.",
                     output="unresolved",
                     reason_code="dynamic_lookup_index",
                     inputs=inputs,
@@ -1441,6 +1468,7 @@ def eval_python_expr(
             resolved_call = call_resolver(node, env)
             if resolved_call is not None:
                 return resolved_call
+        expr_str = _fast_expr_str(node)
         return _UnknownVal(
             reason="dynamic_call",
             prov=ExplanationStep(
@@ -1453,6 +1481,7 @@ def eval_python_expr(
             ),
         )
 
+    expr_str = _fast_expr_str(node)
     return _UnknownVal(
         reason="dynamic_expression",
         prov=ExplanationStep(
@@ -1907,13 +1936,104 @@ class _ResolvedBinding:
     reason: str = ""
 
 
+@dataclass(frozen=True)
+class _ConditionalBinding:
+    """Merged conditional binding with multiple static target candidates."""
+
+    local_name: str
+    bindings: Tuple[_ResolvedBinding, ...]
+
+
+_CONDITIONAL_UNBOUND = object()
+
+
+@dataclass(frozen=True)
+class _RawImportRecord:
+    """AST-free representation of a static import statement."""
+
+    stmt_key: Tuple[int, int]
+    is_from: bool
+    module: Optional[str]
+    level: int
+    names: Tuple[Tuple[str, Optional[str]], ...]
+    line: int
+    col: int
+    end_line: Optional[int]
+    end_col: Optional[int]
+    scope_fn: Optional[str]
+    unconditional: bool
+    is_type_checking: bool
+    expr_text: str
+
+
+@dataclass(frozen=True)
+class _RawCallRecord:
+    """AST-free representation of a static call expression."""
+
+    parts: Optional[Tuple[str, ...]]
+    call_name: Optional[str]
+    n_args: int
+    is_lookup_attr: bool
+    is_mutating_attr: bool
+    is_dynamic_import: bool
+    line: int
+
+
+@dataclass(frozen=True)
+class _ImportOp:
+    import_idx: int
+
+
+@dataclass(frozen=True)
+class _AssignOp:
+    names: Tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class _CallOp:
+    call: _RawCallRecord
+
+
+@dataclass(frozen=True)
+class _IfOp:
+    then_ops: Tuple[Any, ...]
+    else_ops: Tuple[Any, ...]
+
+
+@dataclass(frozen=True)
+class _BranchOp:
+    sub_ops: Tuple[Tuple[Any, ...], ...]
+
+
+@dataclass(frozen=True)
+class _LocalModuleStaticData:
+    """AST-free purely local static summary of a single Python file."""
+
+    rel_path: str
+    module_id: str
+    is_package: bool
+    pkg_parts: Tuple[str, ...]
+    fn_names: Tuple[str, ...]
+    const_candidates: Tuple[str, ...]
+    rebound_names: Tuple[str, ...]
+    static_all: Optional[Tuple[str, ...]]
+    type_checking_names: Tuple[str, ...]
+    raw_imports: Tuple[_RawImportRecord, ...]
+    top_ops: Tuple[Any, ...]
+    fn_ops: Tuple[Tuple[str, Tuple[Any, ...]], ...]
+    fn_assigned: Tuple[Tuple[str, Tuple[str, ...]], ...]
+    fn_globals: Tuple[Tuple[str, Tuple[str, ...]], ...]
+    fn_local_import_names: Tuple[Tuple[str, Tuple[str, ...]], ...]
+    fn_params: Tuple[Tuple[str, Tuple[str, ...]], ...] = ()
+
+
 @dataclass
 class _ModuleStaticInfo:
     """Static module inventory built strictly from AST and project paths."""
 
     module_id: str
     rel_path: str
-    tree: ast.Module
+    tree: Optional[ast.Module]
     is_package: bool
     pkg_parts: Tuple[str, ...]
     unique_fns: Dict[str, ast.FunctionDef]
@@ -1923,6 +2043,17 @@ class _ModuleStaticInfo:
     prefix_bindings: Dict[Tuple[str, ...], _ResolvedBinding]
     import_edges: List[CallEdge]
     local_import_scopes: Dict[str, Tuple[Dict[str, _ResolvedBinding], Dict[Tuple[str, ...], _ResolvedBinding]]]
+    fn_names: FrozenSet[str] = frozenset()
+    static_all: Optional[Tuple[str, ...]] = None
+    type_checking_names: FrozenSet[str] = frozenset()
+    stmt_imports: Dict[Tuple[int, int], List[_ResolvedBinding]] = field(default_factory=dict)
+    stmt_prefix_imports: Dict[Tuple[int, int], Dict[Tuple[str, ...], _ResolvedBinding]] = field(default_factory=dict)
+    stmt_unbound_names: Dict[Tuple[int, int], Set[str]] = field(default_factory=dict)
+    fn_assigned_map: Dict[str, FrozenSet[str]] = field(default_factory=dict)
+    fn_globals_map: Dict[str, FrozenSet[str]] = field(default_factory=dict)
+    fn_local_import_names_map: Dict[str, FrozenSet[str]] = field(default_factory=dict)
+    fn_params_map: Dict[str, FrozenSet[str]] = field(default_factory=dict)
+    static_data: Optional[_LocalModuleStaticData] = None
 
 
 @dataclass
@@ -1937,14 +2068,34 @@ class _ProjectModuleResolution:
     resolved_import_deps: Dict[str, Set[str]]  # caller_mod_id -> set of imported/called project mod_ids
     missing_import_specs: Dict[str, Tuple[Tuple[str, str], ...]]  # caller_mod_id -> sorted (target, reason)
     incoming_callers: Dict[str, Set[str]]  # callee_mod_id -> set of caller_mod_ids
+    call_edges_by_caller: Dict[str, Tuple[str, ...]] = field(default_factory=dict)
+    modules_with_sinks: FrozenSet[str] = frozenset()
+
+
+def _attach_module_tree(info: _ModuleStaticInfo, tree: ast.Module) -> None:
+    """Attach an AST module to *info* and index its unique top-level functions."""
+    info.tree = tree
+    if info.fn_names:
+        fns: Dict[str, ast.FunctionDef] = {}
+        for stmt in tree.body:
+            if isinstance(stmt, ast.FunctionDef) and stmt.name in info.fn_names:
+                fns[stmt.name] = stmt
+        info.unique_fns = fns
 
 
 def _rel_path_to_module_id(rel_path: str) -> Tuple[str, bool, Tuple[str, ...]]:
-    clean = rel_path.replace("\\", "/").strip("/")
-    if clean.endswith(".py"):
-        clean = clean[:-3]
-    parts = [p for p in clean.split("/") if p]
+    clean = rel_path.replace("\\", "/")
+    if ".." in clean:
+        clean = posixpath.normpath(clean)
+    parts = [p for p in clean.split("/") if p and p != "."]
     if not parts:
+        return ("<module>", False, ())
+    if parts[-1] == "__init__.py" and len(parts) > 1:
+        mod_parts = tuple(parts[:-1])
+        return (".".join(mod_parts), True, mod_parts)
+    if parts[-1].endswith(".py"):
+        parts[-1] = parts[-1][:-3]
+    if not parts[-1]:
         return ("<module>", False, ())
     if parts[-1] == "__init__" and len(parts) > 1:
         mod_parts = tuple(parts[:-1])
@@ -1958,11 +2109,12 @@ def _classify_import_target(
     level: int,
     modules_by_id: Mapping[str, _ModuleStaticInfo],
     ambiguous_modules: Set[str],
+    namespace_pkgs: FrozenSet[str] = frozenset(),
 ) -> Tuple[str, str]:
     """Return ``(resolved_mod_name, status)`` without executing code or accessing sys.path outside project."""
     if level > 0:
         up = level - 1
-        if up > len(caller_info.pkg_parts):
+        if up >= len(caller_info.pkg_parts):
             raw = ("." * level) + (mod_name or "")
             return (raw, "out_of_project")
         base = caller_info.pkg_parts[: len(caller_info.pkg_parts) - up]
@@ -1974,6 +2126,8 @@ def _classify_import_target(
             return (full, "ambiguous_module")
         if full in modules_by_id:
             return (full, "resolved")
+        if full in namespace_pkgs:
+            return (full, "namespace_package")
         return (full, "missing_module")
 
     target = mod_name or ""
@@ -1983,39 +2137,138 @@ def _classify_import_target(
         return (target, "ambiguous_module")
     if target in modules_by_id:
         return (target, "resolved")
+    if target in namespace_pkgs:
+        return (target, "namespace_package")
     top = target.split(".")[0] if target else ""
     if top in _STDLIB_MODULES:
         return (target, "external_module")
     return (target, "missing_or_external_module")
 
 
-def _extract_module_static_info(
+def _format_import_stmt(stmt: Union[ast.Import, ast.ImportFrom]) -> str:
+    names = ", ".join(f"{a.name} as {a.asname}" if a.asname else a.name for a in stmt.names)
+    if isinstance(stmt, ast.Import):
+        return f"import {names}"
+    return f"from {'.' * stmt.level}{stmt.module or ''} import {names}"
+
+
+def _classify_if_test(
+    test: ast.expr,
+    type_checking_names: FrozenSet[str],
+) -> Optional[bool]:
+    if isinstance(test, ast.Constant) and isinstance(test.value, bool):
+        return test.value
+    if isinstance(test, ast.Name) and test.id in type_checking_names:
+        return False
+    if (
+        isinstance(test, ast.Attribute)
+        and isinstance(test.value, ast.Name)
+        and test.value.id in ("typing", "typing_extensions")
+        and test.attr == "TYPE_CHECKING"
+    ):
+        return False
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        inner = _classify_if_test(test.operand, type_checking_names)
+        return (not inner) if inner is not None else None
+    return None
+
+
+def _extract_static_all_list(val: ast.expr) -> Optional[Tuple[str, ...]]:
+    if not isinstance(val, (ast.List, ast.Tuple)):
+        return None
+    items: List[str] = []
+    for elt in val.elts:
+        if not isinstance(elt, ast.Constant) or not isinstance(elt.value, str):
+            return None
+        items.append(elt.value)
+    return tuple(dict.fromkeys(items))
+
+
+def _collect_target_names_fast(target: ast.AST, out: Set[str]) -> None:
+    if isinstance(target, ast.Name):
+        out.add(target.id)
+    elif isinstance(target, (ast.Tuple, ast.List)):
+        for elt in target.elts:
+            _collect_target_names_fast(elt, out)
+    elif isinstance(target, ast.Starred):
+        _collect_target_names_fast(target.value, out)
+    elif isinstance(target, ast.Subscript):
+        root = _subscript_root_name(target.value)
+        if root is not None:
+            out.add(root)
+
+
+def _extract_local_module_static(
     rel_path: str,
-    mod_id: str,
-    is_pkg: bool,
-    pkg_parts: Tuple[str, ...],
+    mod_rel: str,
     tree: ast.Module,
-) -> _ModuleStaticInfo:
+) -> _LocalModuleStaticData:
+    """Single-pass AST extraction of local symbols, static ``__all__``, imports, and calls."""
+    mod_id, is_pkg, pkg_parts = _rel_path_to_module_id(mod_rel)
+
     fn_counts: Dict[str, int] = {}
-    fn_defs: Dict[str, ast.FunctionDef] = {}
     assign_counts: Dict[str, int] = {}
+    all_assign_expr: Optional[ast.expr] = None
     non_simple_writes: Set[str] = set()
     global_writes: Set[str] = set()
     import_name_counts: Dict[str, int] = {}
+    tc_candidates: Set[str] = set()
 
+    def _collect_writes_and_globals(node: ast.AST, *, globals_out: Optional[Set[str]], writes_out: Optional[Set[str]]) -> None:
+        stack: List[ast.AST] = [node]
+        while stack:
+            cur = stack.pop()
+            if isinstance(cur, (ast.Name, ast.Constant, ast.Load, ast.Store, ast.Del)):
+                continue
+            if isinstance(cur, ast.Global) and globals_out is not None:
+                globals_out.update(cur.names)
+            elif writes_out is not None:
+                if isinstance(cur, ast.Assign):
+                    for t in cur.targets:
+                        _collect_target_names_fast(t, writes_out)
+                elif isinstance(cur, ast.AnnAssign):
+                    _collect_target_names_fast(cur.target, writes_out)
+                elif isinstance(cur, ast.AugAssign):
+                    _collect_target_names_fast(cur.target, writes_out)
+                elif isinstance(cur, ast.Delete):
+                    for t in cur.targets:
+                        _collect_target_names_fast(t, writes_out)
+                elif isinstance(cur, ast.For):
+                    _collect_target_names_fast(cur.target, writes_out)
+                elif isinstance(cur, ast.With):
+                    for item in cur.items:
+                        if item.optional_vars is not None:
+                            _collect_target_names_fast(item.optional_vars, writes_out)
+                elif isinstance(cur, ast.ExceptHandler) and cur.name:
+                    writes_out.add(cur.name)
+                elif isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    writes_out.add(cur.name)
+                elif (
+                    isinstance(cur, ast.Call)
+                    and isinstance(cur.func, ast.Attribute)
+                    and isinstance(cur.func.value, ast.Name)
+                    and cur.func.attr in _MUTATING_METHODS
+                ):
+                    writes_out.add(cur.func.value.id)
+            stack.extend(ast.iter_child_nodes(cur))
+
+    top_fn_defs: List[ast.FunctionDef] = []
     for stmt in tree.body:
         if isinstance(stmt, ast.FunctionDef):
             fn_counts[stmt.name] = fn_counts.get(stmt.name, 0) + 1
-            fn_defs[stmt.name] = stmt
-            for inner in ast.walk(stmt):
-                if isinstance(inner, ast.Global):
-                    global_writes.update(inner.names)
+            top_fn_defs.append(stmt)
         elif isinstance(stmt, ast.Import):
             for alias in stmt.names:
                 lname = alias.asname or alias.name.split(".")[0]
                 import_name_counts[lname] = import_name_counts.get(lname, 0) + 1
         elif isinstance(stmt, ast.ImportFrom):
-            if stmt.module not in ("mlog", "mlog.content", "src.mlog", "src.mlog.content", "content"):
+            if stmt.level == 0 and stmt.module in ("typing", "typing_extensions"):
+                for alias in stmt.names:
+                    lname = alias.asname or alias.name
+                    import_name_counts[lname] = import_name_counts.get(lname, 0) + 1
+                    if alias.name == "TYPE_CHECKING":
+                        tc_candidates.add(lname)
+            elif stmt.module not in ("mlog", "mlog.content", "src.mlog", "src.mlog.content", "content"):
                 for alias in stmt.names:
                     if alias.name != "*":
                         lname = alias.asname or alias.name
@@ -2023,19 +2276,430 @@ def _extract_module_static_info(
         elif isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
             tname = stmt.targets[0].id
             assign_counts[tname] = assign_counts.get(tname, 0) + 1
-            for inner in ast.walk(stmt.value):
-                if (
-                    isinstance(inner, ast.Call)
-                    and isinstance(inner.func, ast.Attribute)
-                    and isinstance(inner.func.value, ast.Name)
-                    and inner.func.value.id in _MUTATING_METHODS
-                ):
-                    pass
+            if tname == "__all__":
+                all_assign_expr = stmt.value
+            _collect_writes_and_globals(stmt.value, globals_out=None, writes_out=non_simple_writes)
         elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.value is not None:
             tname = stmt.target.id
             assign_counts[tname] = assign_counts.get(tname, 0) + 1
+            if tname == "__all__":
+                all_assign_expr = stmt.value
+            _collect_writes_and_globals(stmt.value, globals_out=None, writes_out=non_simple_writes)
         else:
-            non_simple_writes.update(collect_assigned_and_mutated_names([stmt]))
+            _collect_writes_and_globals(stmt, globals_out=None, writes_out=non_simple_writes)
+
+    raw_imports: List[_RawImportRecord] = []
+
+    def _collect_expr_calls(
+        expr: Optional[ast.AST],
+        ops_out: List[Any],
+        assigned_out: Optional[Set[str]] = None,
+    ) -> None:
+        if expr is None or isinstance(expr, (ast.Name, ast.Constant)):
+            return
+        # Pre-order DFS collecting ast.Call nodes while skipping nested defs
+        stack: List[ast.AST] = [expr]
+        calls: List[ast.Call] = []
+        while stack:
+            cur = stack.pop()
+            if isinstance(cur, (ast.Name, ast.Constant, ast.Load, ast.Store, ast.Del, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            if isinstance(cur, ast.Call):
+                calls.append(cur)
+            elif assigned_out is not None and isinstance(cur, ast.NamedExpr):
+                assigned_out.add(cur.target.id)
+            children = list(ast.iter_child_nodes(cur))
+            if children:
+                stack.extend(reversed(children))
+        for call in calls:
+            parts_list = _extract_attr_chain(call.func)
+            cname = _call_name(call.func)
+            is_lookup = (
+                isinstance(call.func, ast.Attribute)
+                and isinstance(call.func.value, ast.Name)
+                and call.func.value.id == "lookup"
+            )
+            is_mut = (
+                isinstance(call.func, ast.Attribute)
+                and isinstance(call.func.value, ast.Name)
+                and call.func.attr in _MUTATING_METHODS
+            )
+            if is_mut and assigned_out is not None and isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Name):
+                assigned_out.add(call.func.value.id)
+            is_dyn_imp = cname in ("__import__", "importlib.import_module", "import_module")
+            ops_out.append(
+                _CallOp(
+                    _RawCallRecord(
+                        parts=tuple(parts_list) if parts_list is not None else None,
+                        call_name=cname,
+                        n_args=len(call.args),
+                        is_lookup_attr=is_lookup,
+                        is_mutating_attr=is_mut,
+                        is_dynamic_import=is_dyn_imp,
+                        line=getattr(call, "lineno", 1),
+                    )
+                )
+            )
+
+    def _scan_stmt_list(
+        stmts: Sequence[ast.stmt],
+        *,
+        scope_fn: Optional[str],
+        unconditional: bool,
+        fn_assigned_out: Optional[Set[str]],
+        fn_globals_out: Optional[Set[str]],
+        fn_import_names_out: Optional[Set[str]],
+    ) -> Tuple[Any, ...]:
+        ops: List[Any] = []
+        for stmt in stmts:
+            if isinstance(stmt, ast.FunctionDef):
+                if scope_fn is not None:
+                    if fn_assigned_out is not None:
+                        fn_assigned_out.add(stmt.name)
+                    ops.append(_AssignOp((stmt.name,)))
+                continue
+            if isinstance(stmt, (ast.AsyncFunctionDef, ast.ClassDef)):
+                if fn_assigned_out is not None:
+                    fn_assigned_out.add(stmt.name)
+                ops.append(_AssignOp((stmt.name,)))
+                continue
+            if isinstance(stmt, ast.Global):
+                if fn_globals_out is not None:
+                    fn_globals_out.update(stmt.names)
+                continue
+            if isinstance(stmt, ast.Import):
+                names_t = tuple((a.name, a.asname) for a in stmt.names)
+                if fn_import_names_out is not None:
+                    for a in stmt.names:
+                        if a.name != "*":
+                            fn_import_names_out.add(a.asname or a.name.split(".")[0])
+                idx = len(raw_imports)
+                raw_imports.append(
+                    _RawImportRecord(
+                        stmt_key=(getattr(stmt, "lineno", 0), getattr(stmt, "col_offset", 0)),
+                        is_from=False,
+                        module=None,
+                        level=0,
+                        names=names_t,
+                        line=getattr(stmt, "lineno", 1),
+                        col=getattr(stmt, "col_offset", 0),
+                        end_line=getattr(stmt, "end_lineno", None),
+                        end_col=getattr(stmt, "end_col_offset", None),
+                        scope_fn=scope_fn,
+                        unconditional=unconditional,
+                        is_type_checking=False,
+                        expr_text=_format_import_stmt(stmt),
+                    )
+                )
+                ops.append(_ImportOp(idx))
+                continue
+            if isinstance(stmt, ast.ImportFrom):
+                names_t = tuple((a.name, a.asname) for a in stmt.names)
+                if fn_import_names_out is not None:
+                    for a in stmt.names:
+                        if a.name != "*":
+                            fn_import_names_out.add(a.asname or a.name)
+                idx = len(raw_imports)
+                raw_imports.append(
+                    _RawImportRecord(
+                        stmt_key=(getattr(stmt, "lineno", 0), getattr(stmt, "col_offset", 0)),
+                        is_from=True,
+                        module=stmt.module,
+                        level=stmt.level,
+                        names=names_t,
+                        line=getattr(stmt, "lineno", 1),
+                        col=getattr(stmt, "col_offset", 0),
+                        end_line=getattr(stmt, "end_lineno", None),
+                        end_col=getattr(stmt, "end_col_offset", None),
+                        scope_fn=scope_fn,
+                        unconditional=unconditional,
+                        is_type_checking=False,
+                        expr_text=_format_import_stmt(stmt),
+                    )
+                )
+                ops.append(_ImportOp(idx))
+                continue
+            if isinstance(stmt, ast.If):
+                _collect_expr_calls(stmt.test, ops, fn_assigned_out)
+                static_cond = _classify_if_test(stmt.test, type_checking_names)
+                if static_cond is True:
+                    ops.extend(
+                        _scan_stmt_list(
+                            stmt.body,
+                            scope_fn=scope_fn,
+                            unconditional=unconditional,
+                            fn_assigned_out=fn_assigned_out,
+                            fn_globals_out=fn_globals_out,
+                            fn_import_names_out=fn_import_names_out,
+                        )
+                    )
+                elif static_cond is False:
+                    # Record dead-branch imports inside `if TYPE_CHECKING:` for CallGraph visibility only
+                    for dead_s in stmt.body:
+                        if isinstance(dead_s, ast.Import):
+                            raw_imports.append(
+                                _RawImportRecord(
+                                    stmt_key=(getattr(dead_s, "lineno", 0), getattr(dead_s, "col_offset", 0)),
+                                    is_from=False,
+                                    module=None,
+                                    level=0,
+                                    names=tuple((a.name, a.asname) for a in dead_s.names),
+                                    line=getattr(dead_s, "lineno", 1),
+                                    col=getattr(dead_s, "col_offset", 0),
+                                    end_line=getattr(dead_s, "end_lineno", None),
+                                    end_col=getattr(dead_s, "end_col_offset", None),
+                                    scope_fn=scope_fn,
+                                    unconditional=False,
+                                    is_type_checking=True,
+                                    expr_text=_format_import_stmt(dead_s),
+                                )
+                            )
+                        elif isinstance(dead_s, ast.ImportFrom):
+                            raw_imports.append(
+                                _RawImportRecord(
+                                    stmt_key=(getattr(dead_s, "lineno", 0), getattr(dead_s, "col_offset", 0)),
+                                    is_from=True,
+                                    module=dead_s.module,
+                                    level=dead_s.level,
+                                    names=tuple((a.name, a.asname) for a in dead_s.names),
+                                    line=getattr(dead_s, "lineno", 1),
+                                    col=getattr(dead_s, "col_offset", 0),
+                                    end_line=getattr(dead_s, "end_lineno", None),
+                                    end_col=getattr(dead_s, "end_col_offset", None),
+                                    scope_fn=scope_fn,
+                                    unconditional=False,
+                                    is_type_checking=True,
+                                    expr_text=_format_import_stmt(dead_s),
+                                )
+                            )
+                    ops.extend(
+                        _scan_stmt_list(
+                            stmt.orelse,
+                            scope_fn=scope_fn,
+                            unconditional=unconditional,
+                            fn_assigned_out=fn_assigned_out,
+                            fn_globals_out=fn_globals_out,
+                            fn_import_names_out=fn_import_names_out,
+                        )
+                    )
+                else:
+                    then_ops = _scan_stmt_list(
+                        stmt.body,
+                        scope_fn=scope_fn,
+                        unconditional=False,
+                        fn_assigned_out=fn_assigned_out,
+                        fn_globals_out=fn_globals_out,
+                        fn_import_names_out=fn_import_names_out,
+                    )
+                    else_ops = _scan_stmt_list(
+                        stmt.orelse,
+                        scope_fn=scope_fn,
+                        unconditional=False,
+                        fn_assigned_out=fn_assigned_out,
+                        fn_globals_out=fn_globals_out,
+                        fn_import_names_out=fn_import_names_out,
+                    )
+                    ops.append(_IfOp(then_ops, else_ops))
+                continue
+            if isinstance(stmt, ast.Assign):
+                _collect_expr_calls(stmt.value, ops, fn_assigned_out)
+                wn: Set[str] = set()
+                for t in stmt.targets:
+                    _collect_target_names_fast(t, wn)
+                _collect_writes_and_globals(stmt.value, globals_out=fn_globals_out, writes_out=wn if fn_assigned_out is not None else None)
+                if fn_assigned_out is not None:
+                    fn_assigned_out.update(wn)
+                if wn:
+                    ops.append(_AssignOp(tuple(sorted(wn))))
+                continue
+            if isinstance(stmt, ast.AnnAssign):
+                if stmt.value is not None:
+                    _collect_expr_calls(stmt.value, ops, fn_assigned_out)
+                wn = set()
+                _collect_target_names_fast(stmt.target, wn)
+                if fn_assigned_out is not None:
+                    fn_assigned_out.update(wn)
+                if wn:
+                    ops.append(_AssignOp(tuple(sorted(wn))))
+                continue
+            if isinstance(stmt, ast.AugAssign):
+                _collect_expr_calls(stmt.value, ops, fn_assigned_out)
+                wn = set()
+                _collect_target_names_fast(stmt.target, wn)
+                if fn_assigned_out is not None:
+                    fn_assigned_out.update(wn)
+                if wn:
+                    ops.append(_AssignOp(tuple(sorted(wn))))
+                continue
+            if isinstance(stmt, ast.Delete):
+                wn = set()
+                for t in stmt.targets:
+                    _collect_target_names_fast(t, wn)
+                if fn_assigned_out is not None:
+                    fn_assigned_out.update(wn)
+                if wn:
+                    ops.append(_AssignOp(tuple(sorted(wn))))
+                continue
+            if isinstance(stmt, (ast.For, ast.AsyncFor)):
+                _collect_expr_calls(stmt.iter, ops, fn_assigned_out)
+                wn = set()
+                _collect_target_names_fast(stmt.target, wn)
+                if fn_assigned_out is not None:
+                    fn_assigned_out.update(wn)
+                if wn:
+                    ops.append(_AssignOp(tuple(sorted(wn))))
+                b_ops = _scan_stmt_list(
+                    stmt.body,
+                    scope_fn=scope_fn,
+                    unconditional=False,
+                    fn_assigned_out=fn_assigned_out,
+                    fn_globals_out=fn_globals_out,
+                    fn_import_names_out=fn_import_names_out,
+                )
+                o_ops = _scan_stmt_list(
+                    stmt.orelse,
+                    scope_fn=scope_fn,
+                    unconditional=False,
+                    fn_assigned_out=fn_assigned_out,
+                    fn_globals_out=fn_globals_out,
+                    fn_import_names_out=fn_import_names_out,
+                )
+                ops.append(_BranchOp((b_ops, o_ops) if o_ops else (b_ops,)))
+                continue
+            if isinstance(stmt, ast.While):
+                _collect_expr_calls(stmt.test, ops, fn_assigned_out)
+                b_ops = _scan_stmt_list(
+                    stmt.body,
+                    scope_fn=scope_fn,
+                    unconditional=False,
+                    fn_assigned_out=fn_assigned_out,
+                    fn_globals_out=fn_globals_out,
+                    fn_import_names_out=fn_import_names_out,
+                )
+                o_ops = _scan_stmt_list(
+                    stmt.orelse,
+                    scope_fn=scope_fn,
+                    unconditional=False,
+                    fn_assigned_out=fn_assigned_out,
+                    fn_globals_out=fn_globals_out,
+                    fn_import_names_out=fn_import_names_out,
+                )
+                ops.append(_BranchOp((b_ops, o_ops) if o_ops else (b_ops,)))
+                continue
+            if isinstance(stmt, ast.With):
+                wn = set()
+                for item in stmt.items:
+                    _collect_expr_calls(item.context_expr, ops, fn_assigned_out)
+                    if item.optional_vars is not None:
+                        _collect_target_names_fast(item.optional_vars, wn)
+                if fn_assigned_out is not None:
+                    fn_assigned_out.update(wn)
+                if wn:
+                    ops.append(_AssignOp(tuple(sorted(wn))))
+                b_ops = _scan_stmt_list(
+                    stmt.body,
+                    scope_fn=scope_fn,
+                    unconditional=False,
+                    fn_assigned_out=fn_assigned_out,
+                    fn_globals_out=fn_globals_out,
+                    fn_import_names_out=fn_import_names_out,
+                )
+                ops.append(_BranchOp((b_ops,)))
+                continue
+            if isinstance(stmt, ast.Try):
+                sub_suites: List[Tuple[Any, ...]] = [
+                    _scan_stmt_list(
+                        stmt.body,
+                        scope_fn=scope_fn,
+                        unconditional=False,
+                        fn_assigned_out=fn_assigned_out,
+                        fn_globals_out=fn_globals_out,
+                        fn_import_names_out=fn_import_names_out,
+                    )
+                ]
+                for h in stmt.handlers:
+                    if h.name:
+                        if fn_assigned_out is not None:
+                            fn_assigned_out.add(h.name)
+                        ops.append(_AssignOp((h.name,)))
+                    sub_suites.append(
+                        _scan_stmt_list(
+                            h.body,
+                            scope_fn=scope_fn,
+                            unconditional=False,
+                            fn_assigned_out=fn_assigned_out,
+                            fn_globals_out=fn_globals_out,
+                            fn_import_names_out=fn_import_names_out,
+                        )
+                    )
+                if stmt.orelse:
+                    sub_suites.append(
+                        _scan_stmt_list(
+                            stmt.orelse,
+                            scope_fn=scope_fn,
+                            unconditional=False,
+                            fn_assigned_out=fn_assigned_out,
+                            fn_globals_out=fn_globals_out,
+                            fn_import_names_out=fn_import_names_out,
+                        )
+                    )
+                if stmt.finalbody:
+                    sub_suites.append(
+                        _scan_stmt_list(
+                            stmt.finalbody,
+                            scope_fn=scope_fn,
+                            unconditional=False,
+                            fn_assigned_out=fn_assigned_out,
+                            fn_globals_out=fn_globals_out,
+                            fn_import_names_out=fn_import_names_out,
+                        )
+                    )
+                ops.append(_BranchOp(tuple(sub_suites)))
+                continue
+
+            # Leaf statements (Expr, Return, Raise, Assert, etc.)
+            _collect_expr_calls(stmt, ops, fn_assigned_out)
+            if fn_assigned_out is not None or fn_globals_out is not None:
+                _collect_writes_and_globals(stmt, globals_out=fn_globals_out, writes_out=fn_assigned_out)
+
+        return tuple(ops)
+
+    type_checking_names: FrozenSet[str] = frozenset(
+        n for n in tc_candidates if n not in assign_counts and n not in non_simple_writes and n not in fn_counts
+    )
+
+    fn_ops_list: List[Tuple[str, Tuple[Any, ...]]] = []
+    fn_assigned_list: List[Tuple[str, Tuple[str, ...]]] = []
+    fn_globals_list: List[Tuple[str, Tuple[str, ...]]] = []
+    fn_imp_list: List[Tuple[str, Tuple[str, ...]]] = []
+    fn_params_list: List[Tuple[str, Tuple[str, ...]]] = []
+
+    for stmt in top_fn_defs:
+        if fn_counts.get(stmt.name, 0) != 1:
+            _collect_writes_and_globals(stmt, globals_out=global_writes, writes_out=None)
+            continue
+        f_assigned: Set[str] = set()
+        f_globals: Set[str] = set()
+        f_imps: Set[str] = set()
+        f_ops = _scan_stmt_list(
+            stmt.body,
+            scope_fn=stmt.name,
+            unconditional=True,
+            fn_assigned_out=f_assigned,
+            fn_globals_out=f_globals,
+            fn_import_names_out=f_imps,
+        )
+        global_writes.update(f_globals)
+        f_pnames: List[str] = [a.arg for a in (*stmt.args.posonlyargs, *stmt.args.args, *stmt.args.kwonlyargs)]
+        if stmt.args.vararg is not None:
+            f_pnames.append(stmt.args.vararg.arg)
+        if stmt.args.kwarg is not None:
+            f_pnames.append(stmt.args.kwarg.arg)
+        fn_ops_list.append((stmt.name, f_ops))
+        fn_assigned_list.append((stmt.name, tuple(sorted(f_assigned))))
+        fn_globals_list.append((stmt.name, tuple(sorted(f_globals))))
+        fn_imp_list.append((stmt.name, tuple(sorted(f_imps))))
+        fn_params_list.append((stmt.name, tuple(sorted(f_pnames))))
 
     rebound_names: Set[str] = set(non_simple_writes) | global_writes
     for name, cnt in assign_counts.items():
@@ -2048,322 +2712,484 @@ def _extract_module_static_info(
         if cnt > 1:
             rebound_names.add(name)
 
-    unique_fns = {
-        name: fdef
-        for name, fdef in fn_defs.items()
-        if fn_counts.get(name, 0) == 1 and name not in rebound_names
+    unique_fn_names = {
+        name for name, cnt in fn_counts.items() if cnt == 1 and name not in rebound_names
     }
     const_candidates = {
         name
         for name, cnt in assign_counts.items()
-        if cnt == 1 and name not in rebound_names and name not in unique_fns
+        if cnt == 1 and name != "__all__" and name not in rebound_names and name not in unique_fn_names
     }
-    return _ModuleStaticInfo(
+    static_all: Optional[Tuple[str, ...]] = None
+    if (
+        all_assign_expr is not None
+        and assign_counts.get("__all__", 0) == 1
+        and "__all__" not in non_simple_writes
+        and "__all__" not in global_writes
+        and "__all__" not in fn_counts
+        and "__all__" not in import_name_counts
+    ):
+        static_all = _extract_static_all_list(all_assign_expr)
+
+    # Keep raw_imports indices stable for _ImportOp references; Pass 1 skips non-unique scope_fns
+    fn_ops_list = [x for x in fn_ops_list if x[0] in unique_fn_names]
+    fn_assigned_list = [x for x in fn_assigned_list if x[0] in unique_fn_names]
+    fn_globals_list = [x for x in fn_globals_list if x[0] in unique_fn_names]
+    fn_imp_list = [x for x in fn_imp_list if x[0] in unique_fn_names]
+    fn_params_list = [x for x in fn_params_list if x[0] in unique_fn_names]
+
+    top_ops = _scan_stmt_list(
+        tree.body,
+        scope_fn=None,
+        unconditional=True,
+        fn_assigned_out=None,
+        fn_globals_out=None,
+        fn_import_names_out=None,
+    )
+
+    return _LocalModuleStaticData(
+        rel_path=rel_path,
+        module_id=mod_id,
+        is_package=is_pkg,
+        pkg_parts=pkg_parts,
+        fn_names=tuple(sorted(unique_fn_names)),
+        const_candidates=tuple(sorted(const_candidates)),
+        rebound_names=tuple(sorted(rebound_names)),
+        static_all=static_all,
+        type_checking_names=tuple(sorted(type_checking_names)),
+        raw_imports=tuple(raw_imports),
+        top_ops=top_ops,
+        fn_ops=tuple(fn_ops_list),
+        fn_assigned=tuple(fn_assigned_list),
+        fn_globals=tuple(fn_globals_list),
+        fn_local_import_names=tuple(fn_imp_list),
+        fn_params=tuple(fn_params_list),
+    )
+
+
+def _extract_module_static_info(
+    rel_path: str,
+    mod_id: str,
+    is_pkg: bool,
+    pkg_parts: Tuple[str, ...],
+    tree: ast.Module,
+) -> _ModuleStaticInfo:
+    sdata = _extract_local_module_static(rel_path, rel_path, tree)
+    info = _ModuleStaticInfo(
         module_id=mod_id,
         rel_path=rel_path,
         tree=tree,
         is_package=is_pkg,
         pkg_parts=pkg_parts,
-        unique_fns=unique_fns,
-        const_candidates=const_candidates,
-        rebound_names=rebound_names,
+        unique_fns={},
+        const_candidates=set(sdata.const_candidates),
+        rebound_names=set(sdata.rebound_names),
         name_bindings={},
         prefix_bindings={},
         import_edges=[],
         local_import_scopes={},
+        fn_names=frozenset(sdata.fn_names),
+        static_all=sdata.static_all,
+        type_checking_names=frozenset(sdata.type_checking_names),
+        fn_assigned_map={fn: frozenset(ns) for fn, ns in sdata.fn_assigned},
+        fn_globals_map={fn: frozenset(ns) for fn, ns in sdata.fn_globals},
+        fn_local_import_names_map={fn: frozenset(ns) for fn, ns in sdata.fn_local_import_names},
+        fn_params_map={fn: frozenset(ns) for fn, ns in sdata.fn_params},
+        static_data=sdata,
     )
-
-
-def _scan_dynamic_import_calls(
-    stmts: Sequence[ast.stmt],
-    caller_label: str,
-    caller_mod: str,
-    out_edges: List[CallEdge],
-) -> None:
-    for call in _collect_direct_calls_in_stmts(stmts, skip_nested_defs=True):
-        cname = _call_name(call.func)
-        if cname in ("__import__", "importlib.import_module", "import_module"):
-            out_edges.append(
-                CallEdge(
-                    caller=caller_label,
-                    callee=cname,
-                    line=getattr(call, "lineno", 1),
-                    resolved=False,
-                    caller_module=caller_mod,
-                    callee_module=None,
-                    kind="import",
-                    reason="dynamic_import",
-                )
-            )
+    _attach_module_tree(info, tree)
+    return info
 
 
 def resolve_project_modules(
-    files_by_rel: Mapping[str, ast.Module],
+    files_by_rel: Mapping[str, Union[ast.Module, _LocalModuleStaticData]],
     *,
     module_path_aliases: Optional[Mapping[str, str]] = None,
 ) -> _ProjectModuleResolution:
     """Resolve intra-project static imports and build the unified cross-module CallGraph."""
-    raw_entries: List[Tuple[str, str, bool, Tuple[str, ...], ast.Module]] = []
+    raw_entries: List[Tuple[str, str, bool, Tuple[str, ...], Optional[ast.Module], _LocalModuleStaticData]] = []
     mod_id_counts: Dict[str, int] = {}
     for rel_path in sorted(files_by_rel.keys()):
         mod_rel = module_path_aliases.get(rel_path, rel_path) if module_path_aliases else rel_path
-        mod_id, is_pkg, pkg_parts = _rel_path_to_module_id(mod_rel)
+        item = files_by_rel[rel_path]
+        if isinstance(item, _LocalModuleStaticData):
+            sdata = item
+            tree: Optional[ast.Module] = None
+            mod_id, is_pkg, pkg_parts = sdata.module_id, sdata.is_package, sdata.pkg_parts
+        else:
+            tree = item
+            sdata = _extract_local_module_static(rel_path, mod_rel, tree)
+            mod_id, is_pkg, pkg_parts = sdata.module_id, sdata.is_package, sdata.pkg_parts
         mod_id_counts[mod_id] = mod_id_counts.get(mod_id, 0) + 1
-        raw_entries.append((rel_path, mod_id, is_pkg, pkg_parts, files_by_rel[rel_path]))
+        raw_entries.append((rel_path, mod_id, is_pkg, pkg_parts, tree, sdata))
 
     ambiguous_modules: Set[str] = {mid for mid, cnt in mod_id_counts.items() if cnt > 1}
     modules_by_id: Dict[str, _ModuleStaticInfo] = {}
     mod_by_rel_path: Dict[str, str] = {}
+    namespace_pkgs_set: Set[str] = set()
 
-    for rel_path, mod_id, is_pkg, pkg_parts, tree in raw_entries:
+    for rel_path, mod_id, is_pkg, pkg_parts, tree, sdata in raw_entries:
         if mod_id in ambiguous_modules:
             # Disambiguate colliding paths safely using synthetic file-scoped ID so analysis stays valid
             unique_mid = f"<collision:{rel_path}>"
         else:
             unique_mid = mod_id
-        info = _extract_module_static_info(rel_path, unique_mid, is_pkg, pkg_parts, tree)
+            for i in range(1, len(pkg_parts) + 1):
+                prefix_pkg = ".".join(pkg_parts[:i])
+                namespace_pkgs_set.add(prefix_pkg)
+        info = _ModuleStaticInfo(
+            module_id=unique_mid,
+            rel_path=rel_path,
+            tree=tree,
+            is_package=is_pkg,
+            pkg_parts=pkg_parts,
+            unique_fns={},
+            const_candidates=set(sdata.const_candidates),
+            rebound_names=set(sdata.rebound_names),
+            name_bindings={},
+            prefix_bindings={},
+            import_edges=[],
+            local_import_scopes={},
+            fn_names=frozenset(sdata.fn_names),
+            static_all=sdata.static_all,
+            type_checking_names=frozenset(sdata.type_checking_names),
+            fn_assigned_map={fn: frozenset(ns) for fn, ns in sdata.fn_assigned},
+            fn_globals_map={fn: frozenset(ns) for fn, ns in sdata.fn_globals},
+            fn_local_import_names_map={fn: frozenset(ns) for fn, ns in sdata.fn_local_import_names},
+            fn_params_map={fn: frozenset(ns) for fn, ns in sdata.fn_params},
+            static_data=sdata,
+        )
+        if tree is not None:
+            _attach_module_tree(info, tree)
         modules_by_id[unique_mid] = info
         mod_by_rel_path[rel_path] = unique_mid
 
-    # Pass 1: Scan Import & ImportFrom module/package bindings
-    raw_from_imports: Dict[
-        str,
-        List[Tuple[str, ast.ImportFrom, str, str, Optional[Dict[str, _ResolvedBinding]]]],
-    ] = {mid: [] for mid in modules_by_id}
+    namespace_pkgs: FrozenSet[str] = frozenset(
+        p for p in namespace_pkgs_set if p not in modules_by_id and p not in ambiguous_modules
+    )
 
-    def _process_import_stmt(
-        info: _ModuleStaticInfo,
-        stmt: Union[ast.Import, ast.ImportFrom],
-        caller_label: str,
-        name_map: Dict[str, _ResolvedBinding],
-        prefix_map: Dict[Tuple[str, ...], _ResolvedBinding],
-        edges_out: List[CallEdge],
-        pending_from: List[Tuple[str, ast.ImportFrom, str, str, Optional[Dict[str, _ResolvedBinding]]]],
-        is_local_scope: bool,
-    ) -> None:
-        line = getattr(stmt, "lineno", 1)
-        loc = _node_loc(info.rel_path, stmt, opcode="import")
-        if isinstance(stmt, ast.Import):
-            for alias in stmt.names:
-                tmod, status = _classify_import_target(
-                    info, alias.name, 0, modules_by_id, ambiguous_modules
-                )
-                if status == "framework_mlog":
-                    continue
-                if status == "resolved":
-                    edges_out.append(
+    # Pass 1: Process Import & ImportFrom module/package bindings & queue symbol resolution
+    # Queue tuples: (import_idx, rec, target_mod, sym_name, local_name, is_wildcard_all)
+    pending_from_by_mod: Dict[
+        str,
+        List[Tuple[int, _RawImportRecord, str, str, str, bool]],
+    ] = {mid: [] for mid in modules_by_id}
+    raw_reexport_index: Dict[str, Dict[str, Tuple[str, _RawImportRecord, str]]] = {
+        mid: {} for mid in modules_by_id
+    }
+    wildcard_reexport_sources: Dict[str, List[Tuple[str, _RawImportRecord]]] = {
+        mid: [] for mid in modules_by_id
+    }
+    wildcard_conflicts: Dict[str, Set[str]] = {mid: set() for mid in modules_by_id}
+
+    for mid, info in modules_by_id.items():
+        mod_sdata = info.static_data
+        assert mod_sdata is not None
+        local_wild_seen: Dict[str, str] = {}
+
+        for imp_idx, rec in enumerate(mod_sdata.raw_imports):
+            if rec.scope_fn is not None and rec.scope_fn not in info.fn_names:
+                continue
+            caller_label = f"{mid}:{rec.scope_fn}" if rec.scope_fn else mid
+            loc = ContentReferenceLocation(
+                filename=info.rel_path,
+                line=rec.line,
+                column=rec.col,
+                opcode="import",
+                end_line=rec.end_line,
+                end_column=rec.end_col,
+            )
+            if rec.is_type_checking:
+                for aname, _asname in rec.names:
+                    tgt = f"{'.' * rec.level}{rec.module or ''}.{aname}" if rec.is_from else aname
+                    info.import_edges.append(
                         CallEdge(
                             caller=caller_label,
-                            callee=tmod,
-                            line=line,
-                            resolved=True,
-                            caller_module=info.module_id,
-                            callee_module=tmod,
+                            callee=tgt,
+                            line=rec.line,
+                            resolved=False,
+                            caller_module=mid,
+                            callee_module=None,
                             kind="import",
+                            reason="type_checking_import",
                         )
                     )
-                    if alias.asname is not None or "." not in tmod:
-                        lname = alias.asname or tmod
-                        name_map[lname] = _ResolvedBinding(
-                            kind="module",
-                            local_name=lname,
-                            target_module=tmod,
-                            import_loc=loc,
-                            import_expr=_unparse_expr(stmt),
-                        )
-                    else:
-                        parts = tuple(tmod.split("."))
-                        prefix_map[parts] = _ResolvedBinding(
-                            kind="module",
-                            local_name=parts[0],
-                            target_module=tmod,
-                            import_loc=loc,
-                            import_expr=_unparse_expr(stmt),
-                        )
-                        if parts[0] in modules_by_id and parts[0] not in name_map:
-                            name_map[parts[0]] = _ResolvedBinding(
-                                kind="module",
-                                local_name=parts[0],
-                                target_module=parts[0],
-                                import_loc=loc,
-                                import_expr=_unparse_expr(stmt),
+                continue
+
+            stmt_bindings = info.stmt_imports.setdefault(rec.stmt_key, [])
+            stmt_prefixes = info.stmt_prefix_imports.setdefault(rec.stmt_key, {})
+            stmt_unbounds = info.stmt_unbound_names.setdefault(rec.stmt_key, set())
+            is_top_uncond = rec.scope_fn is None and rec.unconditional
+
+            if rec.scope_fn is not None and rec.unconditional:
+                l_names, l_prefixes = info.local_import_scopes.setdefault(rec.scope_fn, ({}, {}))
+            else:
+                l_names, l_prefixes = None, None
+
+            if not rec.is_from:
+                for aname, asname in rec.names:
+                    tmod, status = _classify_import_target(
+                        info, aname, 0, modules_by_id, ambiguous_modules, namespace_pkgs
+                    )
+                    if status == "framework_mlog":
+                        continue
+                    if status == "resolved":
+                        info.import_edges.append(
+                            CallEdge(
+                                caller=caller_label,
+                                callee=tmod,
+                                line=rec.line,
+                                resolved=True,
+                                caller_module=mid,
+                                callee_module=tmod,
+                                kind="import",
                             )
-                else:
-                    edges_out.append(
+                        )
+                        if asname is not None or "." not in tmod:
+                            lname = asname or tmod
+                            b = _ResolvedBinding(
+                                kind="module",
+                                local_name=lname,
+                                target_module=tmod,
+                                import_loc=loc,
+                                import_expr=rec.expr_text,
+                            )
+                            stmt_bindings.append(b)
+                            if is_top_uncond:
+                                info.name_bindings[lname] = b
+                            elif l_names is not None:
+                                l_names[lname] = b
+                        else:
+                            parts = tuple(tmod.split("."))
+                            # Register full dotted prefix and intermediate packages if present
+                            for end_i in range(2, len(parts) + 1):
+                                sub_p = parts[:end_i]
+                                sub_mod = ".".join(sub_p)
+                                if sub_mod in ambiguous_modules:
+                                    info.import_edges.append(
+                                        CallEdge(
+                                            caller=caller_label,
+                                            callee=sub_mod,
+                                            line=rec.line,
+                                            resolved=False,
+                                            caller_module=mid,
+                                            callee_module=None,
+                                            kind="import",
+                                            reason="ambiguous_module",
+                                        )
+                                    )
+                                    continue
+                                if sub_mod in modules_by_id:
+                                    pb = _ResolvedBinding(
+                                        kind="module",
+                                        local_name=parts[0],
+                                        target_module=sub_mod,
+                                        import_loc=loc,
+                                        import_expr=rec.expr_text,
+                                    )
+                                    stmt_prefixes[sub_p] = pb
+                                    if is_top_uncond:
+                                        info.prefix_bindings[sub_p] = pb
+                                    elif l_prefixes is not None:
+                                        l_prefixes[sub_p] = pb
+                                    if sub_mod != tmod:
+                                        info.import_edges.append(
+                                            CallEdge(
+                                                caller=caller_label,
+                                                callee=sub_mod,
+                                                line=rec.line,
+                                                resolved=True,
+                                                caller_module=mid,
+                                                callee_module=sub_mod,
+                                                kind="import",
+                                            )
+                                        )
+                            if parts[0] in modules_by_id:
+                                rb_root = _ResolvedBinding(
+                                    kind="module",
+                                    local_name=parts[0],
+                                    target_module=parts[0],
+                                    import_loc=loc,
+                                    import_expr=rec.expr_text,
+                                )
+                                stmt_bindings.append(rb_root)
+                                if is_top_uncond and parts[0] not in info.name_bindings:
+                                    info.name_bindings[parts[0]] = rb_root
+                                elif l_names is not None and parts[0] not in l_names:
+                                    l_names[parts[0]] = rb_root
+                    else:
+                        lname = asname or aname.split(".")[0]
+                        stmt_unbounds.add(lname)
+                        info.import_edges.append(
+                            CallEdge(
+                                caller=caller_label,
+                                callee=tmod,
+                                line=rec.line,
+                                resolved=False,
+                                caller_module=mid,
+                                callee_module=None,
+                                kind="import",
+                                reason=status,
+                            )
+                        )
+            else:
+                tmod, status = _classify_import_target(
+                    info, rec.module, rec.level, modules_by_id, ambiguous_modules, namespace_pkgs
+                )
+                if status == "framework_mlog" or (
+                    status != "resolved" and rec.level == 0 and rec.module == "content"
+                ):
+                    continue
+                if status == "namespace_package" or (
+                    status != "resolved"
+                    and rec.level > 0
+                    and not rec.module
+                    and (rec.level - 1) < len(info.pkg_parts)
+                ):
+                    if status == "namespace_package":
+                        base_parts = tuple(tmod.split("."))
+                    else:
+                        base_parts = info.pkg_parts[: len(info.pkg_parts) - (rec.level - 1)]
+                    if base_parts:
+                        for aname, asname in rec.names:
+                            if aname == "*":
+                                info.import_edges.append(
+                                    CallEdge(
+                                        caller=caller_label,
+                                        callee=f"{'.'.join(base_parts)}.*",
+                                        line=rec.line,
+                                        resolved=False,
+                                        caller_module=mid,
+                                        callee_module=None,
+                                        kind="import",
+                                        reason="wildcard_import",
+                                    )
+                                )
+                                continue
+                            cand = ".".join((*base_parts, aname))
+                            lname = asname or aname
+                            if cand in ambiguous_modules:
+                                stmt_unbounds.add(lname)
+                                info.import_edges.append(
+                                    CallEdge(
+                                        caller=caller_label,
+                                        callee=cand,
+                                        line=rec.line,
+                                        resolved=False,
+                                        caller_module=mid,
+                                        callee_module=None,
+                                        kind="import",
+                                        reason="ambiguous_module",
+                                    )
+                                )
+                            elif cand in modules_by_id:
+                                b = _ResolvedBinding(
+                                    kind="module",
+                                    local_name=lname,
+                                    target_module=cand,
+                                    import_loc=loc,
+                                    import_expr=rec.expr_text,
+                                )
+                                stmt_bindings.append(b)
+                                if is_top_uncond:
+                                    info.name_bindings[lname] = b
+                                elif l_names is not None:
+                                    l_names[lname] = b
+                                info.import_edges.append(
+                                    CallEdge(
+                                        caller=caller_label,
+                                        callee=cand,
+                                        line=rec.line,
+                                        resolved=True,
+                                        caller_module=mid,
+                                        callee_module=cand,
+                                        kind="import",
+                                    )
+                                )
+                            else:
+                                stmt_unbounds.add(lname)
+                                info.import_edges.append(
+                                    CallEdge(
+                                        caller=caller_label,
+                                        callee=cand,
+                                        line=rec.line,
+                                        resolved=False,
+                                        caller_module=mid,
+                                        callee_module=None,
+                                        kind="import",
+                                        reason="missing_module",
+                                    )
+                                )
+                        continue
+                if status != "resolved":
+                    for aname, asname in rec.names:
+                        if aname != "*":
+                            stmt_unbounds.add(asname or aname)
+                    info.import_edges.append(
                         CallEdge(
                             caller=caller_label,
                             callee=tmod,
-                            line=line,
+                            line=rec.line,
                             resolved=False,
-                            caller_module=info.module_id,
+                            caller_module=mid,
                             callee_module=None,
                             kind="import",
                             reason=status,
                         )
                     )
-        else:
-            tmod, status = _classify_import_target(
-                info, stmt.module, stmt.level, modules_by_id, ambiguous_modules
-            )
-            if status == "framework_mlog" or (
-                stmt.level == 0 and stmt.module in ("content",)
-            ):
-                return
-            if (
-                status != "resolved"
-                and stmt.level > 0
-                and not stmt.module
-                and (stmt.level - 1) <= len(info.pkg_parts)
-            ):
-                base_parts = info.pkg_parts[: len(info.pkg_parts) - (stmt.level - 1)]
-                if base_parts:
-                    # Relative import inside a namespace directory (`from . import sub`)
-                    for alias in stmt.names:
-                        if alias.name == "*":
-                            edges_out.append(
+                    continue
+
+                for aname, asname in rec.names:
+                    if aname == "*":
+                        tinfo = modules_by_id[tmod]
+                        if tinfo.static_all is None:
+                            info.import_edges.append(
                                 CallEdge(
                                     caller=caller_label,
-                                    callee=f"{'.'.join(base_parts)}.*",
-                                    line=line,
+                                    callee=f"{tmod}.*",
+                                    line=rec.line,
                                     resolved=False,
-                                    caller_module=info.module_id,
-                                    callee_module=None,
+                                    caller_module=mid,
+                                    callee_module=tmod,
                                     kind="import",
                                     reason="wildcard_import",
                                 )
                             )
-                            continue
-                        cand = ".".join((*base_parts, alias.name))
-                        lname = alias.asname or alias.name
-                        if cand in ambiguous_modules:
-                            edges_out.append(
-                                CallEdge(
-                                    caller=caller_label,
-                                    callee=cand,
-                                    line=line,
-                                    resolved=False,
-                                    caller_module=info.module_id,
-                                    callee_module=None,
-                                    kind="import",
-                                    reason="ambiguous_module",
-                                )
-                            )
-                        elif cand in modules_by_id:
-                            target_map = name_map
-                            target_map[lname] = _ResolvedBinding(
-                                kind="module",
-                                local_name=lname,
-                                target_module=cand,
-                                import_loc=loc,
-                                import_expr=_unparse_expr(stmt),
-                            )
-                            edges_out.append(
-                                CallEdge(
-                                    caller=caller_label,
-                                    callee=cand,
-                                    line=line,
-                                    resolved=True,
-                                    caller_module=info.module_id,
-                                    callee_module=cand,
-                                    kind="import",
-                                )
-                            )
                         else:
-                            edges_out.append(
-                                CallEdge(
-                                    caller=caller_label,
-                                    callee=cand,
-                                    line=line,
-                                    resolved=False,
-                                    caller_module=info.module_id,
-                                    callee_module=None,
-                                    kind="import",
-                                    reason="missing_module",
+                            if is_top_uncond:
+                                wildcard_reexport_sources[mid].append((tmod, rec))
+                            if not tinfo.static_all:
+                                info.import_edges.append(
+                                    CallEdge(
+                                        caller=caller_label,
+                                        callee=f"{tmod}.*",
+                                        line=rec.line,
+                                        resolved=True,
+                                        caller_module=mid,
+                                        callee_module=tmod,
+                                        kind="import",
+                                    )
                                 )
-                            )
-                    return
-            if status != "resolved":
-                edges_out.append(
-                    CallEdge(
-                        caller=caller_label,
-                        callee=tmod,
-                        line=line,
-                        resolved=False,
-                        caller_module=info.module_id,
-                        callee_module=None,
-                        kind="import",
-                        reason=status,
-                    )
-                )
-                return
-            for alias in stmt.names:
-                if alias.name == "*":
-                    edges_out.append(
-                        CallEdge(
-                            caller=caller_label,
-                            callee=f"{tmod}.*",
-                            line=line,
-                            resolved=False,
-                            caller_module=info.module_id,
-                            callee_module=tmod,
-                            kind="import",
-                            reason="wildcard_import",
-                        )
-                    )
-                    continue
-                lname = alias.asname or alias.name
-                pending_from.append(
-                    (
-                        tmod,
-                        stmt,
-                        alias.name,
-                        lname,
-                        name_map if is_local_scope else None,
-                    )
-                )
+                            else:
+                                for wsym in tinfo.static_all:
+                                    if is_top_uncond:
+                                        prev_src = local_wild_seen.get(wsym)
+                                        if prev_src is not None and prev_src != tmod:
+                                            wildcard_conflicts[mid].add(wsym)
+                                        else:
+                                            local_wild_seen[wsym] = tmod
+                                        if wsym in info.const_candidates or wsym in info.fn_names:
+                                            wildcard_conflicts[mid].add(wsym)
+                                    pending_from_by_mod[mid].append((imp_idx, rec, tmod, wsym, wsym, True))
+                        continue
+                    lname = asname or aname
+                    if is_top_uncond:
+                        raw_reexport_index[mid][lname] = (tmod, rec, aname)
+                    pending_from_by_mod[mid].append((imp_idx, rec, tmod, aname, lname, False))
 
-    for mid, info in modules_by_id.items():
-        for stmt in info.tree.body:
-            if isinstance(stmt, (ast.Import, ast.ImportFrom)):
-                _process_import_stmt(
-                    info,
-                    stmt,
-                    mid,
-                    info.name_bindings,
-                    info.prefix_bindings,
-                    info.import_edges,
-                    raw_from_imports[mid],
-                    False,
-                )
-        _scan_dynamic_import_calls(info.tree.body, mid, mid, info.import_edges)
-        for fname, fdef in info.unique_fns.items():
-            f_names: Dict[str, _ResolvedBinding] = {}
-            f_prefixes: Dict[Tuple[str, ...], _ResolvedBinding] = {}
-            caller_lbl = f"{mid}:{fname}"
-            for fstmt in fdef.body:
-                if isinstance(fstmt, (ast.Import, ast.ImportFrom)):
-                    _process_import_stmt(
-                        info,
-                        fstmt,
-                        caller_lbl,
-                        f_names,
-                        f_prefixes,
-                        info.import_edges,
-                        raw_from_imports[mid],
-                        True,
-                    )
-            _scan_dynamic_import_calls(fdef.body, caller_lbl, mid, info.import_edges)
-            if f_names or f_prefixes:
-                info.local_import_scopes[fname] = (f_names, f_prefixes)
-
-    # Index raw from-import aliases at module level for re-export traversal in Pass 2
-    raw_reexport_index: Dict[str, Dict[str, Tuple[str, ast.ImportFrom, str]]] = {
-        mid: {} for mid in modules_by_id
-    }
-    for mid, items in raw_from_imports.items():
-        for tmod, stmt, sym, lname, local_map in items:
-            if local_map is None:
-                raw_reexport_index[mid][lname] = (tmod, stmt, sym)
+    for mid, conflicts in wildcard_conflicts.items():
+        if conflicts:
+            modules_by_id[mid].rebound_names.update(conflicts)
 
     def _resolve_member(
         mod_id: str,
@@ -2378,7 +3204,7 @@ def resolve_project_modules(
             return None
         visited.add((mod_id, member))
         target_info = modules_by_id[mod_id]
-        if member in target_info.unique_fns:
+        if member in target_info.fn_names and member not in target_info.rebound_names:
             return _ResolvedBinding(
                 kind="function",
                 local_name=member,
@@ -2396,7 +3222,6 @@ def resolve_project_modules(
                 import_loc=origin_loc,
                 import_expr=origin_expr,
             )
-        # Re-exported module binding (e.g. `from . import helpers` inside pkg/__init__.py)
         if member in target_info.name_bindings and member not in target_info.rebound_names:
             nb = target_info.name_bindings[member]
             if nb.kind == "module":
@@ -2407,10 +3232,9 @@ def resolve_project_modules(
                     import_loc=origin_loc,
                     import_expr=origin_expr,
                 )
-        # Re-exported from-import binding (e.g. `from .helpers import fn` inside pkg/__init__.py)
         reexp = raw_reexport_index.get(mod_id, {}).get(member)
         if reexp is not None and member not in target_info.rebound_names:
-            sub_mod, _sub_stmt, sub_sym = reexp
+            sub_mod, _sub_rec, sub_sym = reexp
             return _resolve_member(
                 sub_mod,
                 sub_sym,
@@ -2419,6 +3243,18 @@ def resolve_project_modules(
                 origin_expr,
                 allow_pkg_submodule=True,
             )
+        if member not in target_info.rebound_names:
+            for src_mod, _wrec in reversed(wildcard_reexport_sources.get(mod_id, ())):
+                src_info = modules_by_id.get(src_mod)
+                if src_info is not None and src_info.static_all is not None and member in src_info.static_all:
+                    return _resolve_member(
+                        src_mod,
+                        member,
+                        visited,
+                        origin_loc,
+                        origin_expr,
+                        allow_pkg_submodule=False,
+                    )
         if allow_pkg_submodule and target_info.is_package:
             sub_id = f"{mod_id}.{member}"
             if sub_id in modules_by_id:
@@ -2431,23 +3267,28 @@ def resolve_project_modules(
                 )
         return None
 
-    # Pass 2: Materialize resolved from-import symbols
-    for mid, items in raw_from_imports.items():
+    # Pass 2: Materialize resolved from-import & static-__all__ wildcard symbols
+    for mid, items in pending_from_by_mod.items():
         caller_info = modules_by_id[mid]
-        for tmod, stmt, sym, lname, local_map in items:
-            loc = _node_loc(caller_info.rel_path, stmt, opcode="import")
-            expr = _unparse_expr(stmt)
-            line = getattr(stmt, "lineno", 1)
-            caller_lbl = mid if local_map is None else caller_info.module_id
+        for _imp_idx, rec, tmod, sym, lname, is_wild in items:
+            loc = ContentReferenceLocation(
+                filename=caller_info.rel_path,
+                line=rec.line,
+                column=rec.col,
+                opcode="import",
+                end_line=rec.end_line,
+                end_column=rec.end_col,
+            )
+            caller_lbl = f"{mid}:{rec.scope_fn}" if rec.scope_fn else mid
             resolved_b = _resolve_member(
                 tmod,
                 sym,
                 set(),
                 loc,
-                expr,
-                allow_pkg_submodule=True,
+                rec.expr_text,
+                allow_pkg_submodule=not is_wild,
             )
-            target_map = local_map if local_map is not None else caller_info.name_bindings
+            is_top_uncond = rec.scope_fn is None and rec.unconditional
             if resolved_b is not None:
                 bound = _ResolvedBinding(
                     kind=resolved_b.kind,
@@ -2455,16 +3296,21 @@ def resolve_project_modules(
                     target_module=resolved_b.target_module,
                     target_symbol=resolved_b.target_symbol,
                     import_loc=loc,
-                    import_expr=expr,
+                    import_expr=rec.expr_text,
                 )
-                target_map[lname] = bound
+                caller_info.stmt_imports.setdefault(rec.stmt_key, []).append(bound)
+                if is_top_uncond:
+                    caller_info.name_bindings[lname] = bound
+                elif rec.scope_fn is not None and rec.unconditional:
+                    l_names, _ = caller_info.local_import_scopes.setdefault(rec.scope_fn, ({}, {}))
+                    l_names[lname] = bound
                 caller_info.import_edges.append(
                     CallEdge(
                         caller=caller_lbl,
                         callee=f"{resolved_b.target_module}:{resolved_b.target_symbol}"
                         if resolved_b.target_symbol
                         else resolved_b.target_module,
-                        line=line,
+                        line=rec.line,
                         resolved=True,
                         caller_module=mid,
                         callee_module=resolved_b.target_module,
@@ -2472,6 +3318,7 @@ def resolve_project_modules(
                     )
                 )
             else:
+                caller_info.stmt_unbound_names.setdefault(rec.stmt_key, set()).add(lname)
                 reason = (
                     "rebound_symbol"
                     if sym in modules_by_id[tmod].rebound_names
@@ -2481,7 +3328,7 @@ def resolve_project_modules(
                     CallEdge(
                         caller=caller_lbl,
                         callee=f"{tmod}.{sym}",
-                        line=line,
+                        line=rec.line,
                         resolved=False,
                         caller_module=mid,
                         callee_module=tmod,
@@ -2490,46 +3337,51 @@ def resolve_project_modules(
                     )
                 )
 
-    # Helper for resolving module/member chains in caller scopes (supports pkg.sub.fn)
-    def _resolve_chain_call(
+    # Helper for resolving module/member chains against active scope bindings
+    def _resolve_chain_candidates(
         caller_info: _ModuleStaticInfo,
-        parts: List[str],
+        parts: Tuple[str, ...],
+        active_names: Mapping[str, Any],
+        active_prefixes: Mapping[Tuple[str, ...], Any],
         shadowed: Set[str],
-        local_name_map: Optional[Dict[str, _ResolvedBinding]] = None,
-        local_prefix_map: Optional[Dict[Tuple[str, ...], _ResolvedBinding]] = None,
-    ) -> Tuple[Optional[_ResolvedBinding], str]:
+    ) -> Tuple[List[_ResolvedBinding], str]:
         if not parts or parts[0] in shadowed:
-            return (None, "shadowed")
+            return ([], "shadowed")
         root = parts[0]
         if len(parts) == 1:
-            if root in caller_info.unique_fns:
+            slot = active_names.get(root)
+            if slot is _CONDITIONAL_UNBOUND:
+                return ([], "conditional_import")
+            if isinstance(slot, _ConditionalBinding):
+                fn_cands = [b for b in slot.bindings if b.kind == "function" and b.target_symbol is not None]
+                return (fn_cands, "" if fn_cands else "non_callable_import")
+            if isinstance(slot, _ResolvedBinding):
+                if slot.kind == "function" and slot.target_symbol is not None:
+                    return ([slot], "")
+                return ([], "non_callable_import")
+            if root in caller_info.fn_names and root not in caller_info.rebound_names:
                 return (
-                    _ResolvedBinding(
-                        kind="function",
-                        local_name=root,
-                        target_module=caller_info.module_id,
-                        target_symbol=root,
-                    ),
+                    [
+                        _ResolvedBinding(
+                            kind="function",
+                            local_name=root,
+                            target_module=caller_info.module_id,
+                            target_symbol=root,
+                        )
+                    ],
                     "",
                 )
-            if local_name_map and root in local_name_map:
-                b = local_name_map[root]
-                if b.kind == "function" and b.target_symbol is not None:
-                    return (b, "")
-                return (None, "non_callable_import")
-            if root in caller_info.name_bindings and root not in caller_info.rebound_names:
-                b = caller_info.name_bindings[root]
-                if b.kind == "function" and b.target_symbol is not None:
-                    return (b, "")
-                return (None, "non_callable_import")
-            return (None, "unresolved_call")
+            return ([], "unresolved_call")
 
-        # Attribute chain >= 2 parts: match longest dotted prefix first (`import pkg.sub`)
-        prefix_tuple = tuple(parts[:-1])
+        prefix_tuple = parts[:-1]
         sym_name = parts[-1]
-        for pmap in (local_prefix_map, caller_info.prefix_bindings):
-            if pmap and prefix_tuple in pmap:
-                pb = pmap[prefix_tuple]
+        p_slot = active_prefixes.get(prefix_tuple)
+        if p_slot is _CONDITIONAL_UNBOUND:
+            return ([], "conditional_import")
+        if isinstance(p_slot, (_ResolvedBinding, _ConditionalBinding)):
+            p_cands = p_slot.bindings if isinstance(p_slot, _ConditionalBinding) else (p_slot,)
+            out_b: List[_ResolvedBinding] = []
+            for pb in p_cands:
                 res = _resolve_member(
                     pb.target_module,
                     sym_name,
@@ -2539,55 +3391,52 @@ def resolve_project_modules(
                     allow_pkg_submodule=False,
                 )
                 if res is not None and res.kind == "function":
-                    return (res, "")
-                return (None, "missing_symbol")
+                    out_b.append(res)
+            return (out_b, "" if out_b else "missing_symbol")
 
-        # Walk step-by-step from root module binding (`import pkg` -> `pkg.sub.fn`)
-        cur_mod: Optional[str] = None
-        cur_b: Optional[_ResolvedBinding] = None
-        if local_name_map and root in local_name_map:
-            cand = local_name_map[root]
-            if cand.kind == "module":
-                cur_mod = cand.target_module
-                cur_b = cand
-        elif root in caller_info.name_bindings and root not in caller_info.rebound_names:
-            cand = caller_info.name_bindings[root]
-            if cand.kind == "module":
-                cur_mod = cand.target_module
-                cur_b = cand
-
-        if cur_mod is None:
-            return (None, "unresolved_call")
-
-        for seg in parts[1:-1]:
-            step_res = _resolve_member(
-                cur_mod,
-                seg,
-                set(),
-                (cur_b.import_loc if cur_b and cur_b.import_loc else ContentReferenceLocation(caller_info.rel_path, 1)),
-                cur_b.import_expr if cur_b else "",
-                allow_pkg_submodule=False,
-            )
-            if step_res is None or step_res.kind != "module":
-                return (None, "missing_symbol")
-            cur_mod = step_res.target_module
-        fin = _resolve_member(
-            cur_mod,
-            sym_name,
-            set(),
-            (cur_b.import_loc if cur_b and cur_b.import_loc else ContentReferenceLocation(caller_info.rel_path, 1)),
-            cur_b.import_expr if cur_b else "",
-            allow_pkg_submodule=False,
-        )
-        if fin is not None and fin.kind == "function":
-            return (fin, "")
-        return (None, "missing_symbol")
+        root_slot = active_names.get(root)
+        if root_slot is _CONDITIONAL_UNBOUND:
+            return ([], "conditional_import")
+        if not isinstance(root_slot, (_ResolvedBinding, _ConditionalBinding)):
+            return ([], "unresolved_call")
+        root_cands = root_slot.bindings if isinstance(root_slot, _ConditionalBinding) else (root_slot,)
+        out_fin: List[_ResolvedBinding] = []
+        for cur_b in root_cands:
+            if cur_b.kind != "module":
+                continue
+            cur_mod = cur_b.target_module
+            ok_chain = True
+            for seg in parts[1:-1]:
+                step_res = _resolve_member(
+                    cur_mod,
+                    seg,
+                    set(),
+                    cur_b.import_loc or ContentReferenceLocation(caller_info.rel_path, 1),
+                    cur_b.import_expr,
+                    allow_pkg_submodule=False,
+                )
+                if step_res is None or step_res.kind != "module":
+                    ok_chain = False
+                    break
+                cur_mod = step_res.target_module
+            if ok_chain:
+                fin = _resolve_member(
+                    cur_mod,
+                    sym_name,
+                    set(),
+                    cur_b.import_loc or ContentReferenceLocation(caller_info.rel_path, 1),
+                    cur_b.import_expr,
+                    allow_pkg_submodule=False,
+                )
+                if fin is not None and fin.kind == "function":
+                    out_fin.append(fin)
+        return (out_fin, "" if out_fin else "missing_symbol")
 
     # Pass 3: Build canonical cross-module function graph + Tarjan SCCs
     fn_order: List[str] = []
     fn_key_to_loc: Dict[str, Tuple[str, str]] = {}
     for mid, info in modules_by_id.items():
-        for fname in info.unique_fns:
+        for fname in sorted(info.fn_names):
             ckey = f"{mid}:{fname}"
             fn_order.append(ckey)
             fn_key_to_loc[ckey] = (mid, fname)
@@ -2598,8 +3447,62 @@ def resolve_project_modules(
     resolved_import_deps: Dict[str, Set[str]] = {mid: set() for mid in modules_by_id}
     missing_specs: Dict[str, List[Tuple[str, str]]] = {mid: [] for mid in modules_by_id}
     incoming_callers: Dict[str, Set[str]] = {mid: set() for mid in modules_by_id}
+    modules_with_sinks: Set[str] = set()
+
+    def _merge_binding_maps(
+        m1: Dict[str, Any],
+        s1: Set[str],
+        m2: Dict[str, Any],
+        s2: Set[str],
+    ) -> Dict[str, Any]:
+        merged: Dict[str, Any] = {}
+        for k in m1.keys() | m2.keys():
+            if k in s1 or k in s2 or k not in m1 or k not in m2:
+                merged[k] = _CONDITIONAL_UNBOUND
+                continue
+            v1, v2 = m1[k], m2[k]
+            if v1 is _CONDITIONAL_UNBOUND or v2 is _CONDITIONAL_UNBOUND:
+                merged[k] = _CONDITIONAL_UNBOUND
+                continue
+            c1 = v1.bindings if isinstance(v1, _ConditionalBinding) else (v1,)
+            c2 = v2.bindings if isinstance(v2, _ConditionalBinding) else (v2,)
+            by_target: Dict[Tuple[str, str, Optional[str]], _ResolvedBinding] = {}
+            for b in (*c1, *c2):
+                by_target.setdefault((b.kind, b.target_module, b.target_symbol), b)
+            uniq = tuple(by_target.values())
+            if len(uniq) == 1:
+                merged[k] = uniq[0]
+            else:
+                merged[k] = _ConditionalBinding(local_name=uniq[0].local_name, bindings=uniq)
+        return merged
+
+    def _merge_prefix_maps(
+        p1: Dict[Tuple[str, ...], Any],
+        s1: Set[str],
+        p2: Dict[Tuple[str, ...], Any],
+        s2: Set[str],
+    ) -> Dict[Tuple[str, ...], Any]:
+        merged: Dict[Tuple[str, ...], Any] = {}
+        for k in p1.keys() | p2.keys():
+            if k[0] in s1 or k[0] in s2 or k not in p1 or k not in p2:
+                merged[k] = _CONDITIONAL_UNBOUND
+                continue
+            v1, v2 = p1[k], p2[k]
+            if v1 is _CONDITIONAL_UNBOUND or v2 is _CONDITIONAL_UNBOUND:
+                merged[k] = _CONDITIONAL_UNBOUND
+                continue
+            c1 = v1.bindings if isinstance(v1, _ConditionalBinding) else (v1,)
+            c2 = v2.bindings if isinstance(v2, _ConditionalBinding) else (v2,)
+            by_target: Dict[Tuple[str, str, Optional[str]], _ResolvedBinding] = {}
+            for b in (*c1, *c2):
+                by_target.setdefault((b.kind, b.target_module, b.target_symbol), b)
+            uniq = tuple(by_target.values())
+            merged[k] = uniq[0] if len(uniq) == 1 else _ConditionalBinding(local_name=k[0], bindings=uniq)
+        return merged
 
     for mid, info in modules_by_id.items():
+        mod_sdata3 = info.static_data
+        assert mod_sdata3 is not None
         for ie in info.import_edges:
             import_edges.append(ie)
             if ie.resolved and ie.callee_module and ie.callee_module in modules_by_id:
@@ -2608,91 +3511,191 @@ def resolve_project_modules(
             elif not ie.resolved:
                 missing_specs[mid].append((ie.callee, ie.reason or "unresolved_import"))
 
-        def _scan_calls(
+        def _eval_scope_ops(
+            ops: Tuple[Any, ...],
             caller_key: str,
-            stmts: Sequence[ast.stmt],
+            active_names: Dict[str, Any],
+            active_prefixes: Dict[Tuple[str, ...], Any],
             shadowed: Set[str],
-            l_names: Optional[Dict[str, _ResolvedBinding]],
-            l_prefixes: Optional[Dict[Tuple[str, ...], _ResolvedBinding]],
         ) -> None:
-            for call in _collect_direct_calls_in_stmts(stmts, skip_nested_defs=True):
-                line = getattr(call, "lineno", 1)
-                cname = _call_name(call.func)
-                parts = _extract_attr_chain(call.func)
-                if parts is not None:
-                    rb, reason = _resolve_chain_call(
-                        info, parts, shadowed, l_names, l_prefixes
-                    )
-                    if rb is not None and rb.target_symbol is not None:
-                        callee_key = f"{rb.target_module}:{rb.target_symbol}"
-                        if callee_key in fn_key_to_loc:
-                            adj.setdefault(caller_key, set()).add(callee_key)
-                            call_edges.append(
-                                CallEdge(
-                                    caller=caller_key,
-                                    callee=callee_key,
-                                    line=line,
-                                    resolved=True,
-                                    caller_module=mid,
-                                    callee_module=rb.target_module,
-                                    kind="call",
-                                )
+            for op in ops:
+                if isinstance(op, _ImportOp):
+                    rec = mod_sdata3.raw_imports[op.import_idx]
+                    for b in info.stmt_imports.get(rec.stmt_key, ()):
+                        active_names[b.local_name] = b
+                        shadowed.discard(b.local_name)
+                    for ptup, pb in info.stmt_prefix_imports.get(rec.stmt_key, {}).items():
+                        active_prefixes[ptup] = pb
+                        shadowed.discard(ptup[0])
+                    for uname in info.stmt_unbound_names.get(rec.stmt_key, ()):
+                        active_names.pop(uname, None)
+                        shadowed.add(uname)
+                elif isinstance(op, _AssignOp):
+                    for wn in op.names:
+                        shadowed.add(wn)
+                        active_names.pop(wn, None)
+                elif isinstance(op, _CallOp):
+                    call = op.call
+                    if call.is_dynamic_import and call.call_name is not None:
+                        info.import_edges.append(
+                            CallEdge(
+                                caller=caller_key,
+                                callee=call.call_name,
+                                line=call.line,
+                                resolved=False,
+                                caller_module=mid,
+                                callee_module=None,
+                                kind="import",
+                                reason="dynamic_import",
                             )
-                            if rb.target_module != mid:
-                                resolved_import_deps[mid].add(rb.target_module)
-                                incoming_callers[rb.target_module].add(mid)
+                        )
+                        import_edges.append(info.import_edges[-1])
+                        missing_specs[mid].append((call.call_name, "dynamic_import"))
+                    if call.parts is not None:
+                        rbs, reason = _resolve_chain_candidates(
+                            info, call.parts, active_names, active_prefixes, shadowed
+                        )
+                        if rbs:
+                            for rb in rbs:
+                                if rb.target_symbol is not None:
+                                    callee_key = f"{rb.target_module}:{rb.target_symbol}"
+                                    if callee_key in fn_key_to_loc:
+                                        adj.setdefault(caller_key, set()).add(callee_key)
+                                        call_edges.append(
+                                            CallEdge(
+                                                caller=caller_key,
+                                                callee=callee_key,
+                                                line=call.line,
+                                                resolved=True,
+                                                caller_module=mid,
+                                                callee_module=rb.target_module,
+                                                kind="call",
+                                            )
+                                        )
+                                        if rb.target_module != mid:
+                                            resolved_import_deps[mid].add(rb.target_module)
+                                            incoming_callers[rb.target_module].add(mid)
                             continue
-                # Skip Mindustry intrinsics & container mutations
-                if cname is not None:
-                    if (
-                        isinstance(call.func, ast.Attribute)
-                        and isinstance(call.func.value, ast.Name)
-                        and (
-                            call.func.value.id == "lookup"
-                            or call.func.attr in _MUTATING_METHODS
-                            or allowed_content_types_for_call_arg(cname, 0, len(call.args)) is not None
+                    if call.call_name is not None:
+                        if caller_key != mid:
+                            if call.is_lookup_attr or call.call_name.endswith(
+                                (".get", ".require", ".by_token", ".by_logic_id")
+                            ):
+                                modules_with_sinks.add(mid)
+                            elif not call.is_mutating_attr and any(
+                                allowed_content_types_for_call_arg(call.call_name, ia, call.n_args) is not None
+                                for ia in range(min(call.n_args, 8))
+                            ):
+                                modules_with_sinks.add(mid)
+                        if call.is_lookup_attr or call.is_mutating_attr:
+                            continue
+                        if call.call_name in ("print", "format", "printchar", "select", "__import__", "importlib.import_module"):
+                            continue
+                        if allowed_content_types_for_call_arg(call.call_name, 0, call.n_args) is not None:
+                            continue
+                        call_edges.append(
+                            CallEdge(
+                                caller=caller_key,
+                                callee=call.call_name,
+                                line=call.line,
+                                resolved=False,
+                                caller_module=mid,
+                                callee_module=None,
+                                kind="call",
+                                reason=(
+                                    "shadowed"
+                                    if call.parts and call.parts[0] in shadowed
+                                    else (
+                                        "conditional_import"
+                                        if call.parts and active_names.get(call.parts[0]) is _CONDITIONAL_UNBOUND
+                                        else "unresolved_call"
+                                    )
+                                ),
+                            )
                         )
-                    ):
-                        continue
-                    if allowed_content_types_for_call_arg(cname, 0, len(call.args)) is not None:
-                        continue
-                    if cname in ("print", "format", "printchar", "select", "__import__", "importlib.import_module"):
-                        continue
-                    call_edges.append(
-                        CallEdge(
-                            caller=caller_key,
-                            callee=cname,
-                            line=line,
-                            resolved=False,
-                            caller_module=mid,
-                            callee_module=None,
-                            kind="call",
-                            reason="shadowed" if parts and parts[0] in shadowed else "unresolved_call",
+                    else:
+                        if caller_key != mid:
+                            modules_with_sinks.add(mid)
+                        call_edges.append(
+                            CallEdge(
+                                caller=caller_key,
+                                callee="<dynamic>",
+                                line=call.line,
+                                resolved=False,
+                                caller_module=mid,
+                                callee_module=None,
+                                kind="call",
+                                reason="dynamic_call",
+                            )
                         )
-                    )
-                else:
-                    call_edges.append(
-                        CallEdge(
-                            caller=caller_key,
-                            callee="<dynamic>",
-                            line=line,
-                            resolved=False,
-                            caller_module=mid,
-                            callee_module=None,
-                            kind="call",
-                            reason="dynamic_call",
-                        )
-                    )
+                elif isinstance(op, _IfOp):
+                    t_names = dict(active_names)
+                    t_prefs = dict(active_prefixes)
+                    t_shad = set(shadowed)
+                    _eval_scope_ops(op.then_ops, caller_key, t_names, t_prefs, t_shad)
 
-        _scan_calls(mid, info.tree.body, info.rebound_names, None, None)
-        for fname, fdef in info.unique_fns.items():
-            l_names, l_prefixes = info.local_import_scopes.get(fname, (None, None))
-            local_names = (
-                {a.arg for a in (*fdef.args.posonlyargs, *fdef.args.args, *fdef.args.kwonlyargs)}
-                | collect_assigned_and_mutated_names(fdef.body)
-            )
-            shadowed = info.rebound_names | local_names
-            _scan_calls(f"{mid}:{fname}", fdef.body, shadowed, l_names, l_prefixes)
+                    e_names = dict(active_names)
+                    e_prefs = dict(active_prefixes)
+                    e_shad = set(shadowed)
+                    _eval_scope_ops(op.else_ops, caller_key, e_names, e_prefs, e_shad)
+
+                    merged_names = _merge_binding_maps(t_names, t_shad, e_names, e_shad)
+                    merged_prefs = _merge_prefix_maps(t_prefs, t_shad, e_prefs, e_shad)
+                    active_names.clear()
+                    active_names.update(merged_names)
+                    active_prefixes.clear()
+                    active_prefixes.update(merged_prefs)
+                    shadowed.clear()
+                    shadowed.update(
+                        (t_shad | e_shad) - {k for k, v in merged_names.items() if v is not _CONDITIONAL_UNBOUND}
+                    )
+                elif isinstance(op, _BranchOp):
+                    orig_names = dict(active_names)
+                    orig_prefs = dict(active_prefixes)
+                    orig_shad = set(shadowed)
+                    all_branch_names: List[Tuple[Dict[str, Any], Dict[Tuple[str, ...], Any], Set[str]]] = []
+                    for sub in op.sub_ops:
+                        b_names = dict(orig_names)
+                        b_prefs = dict(orig_prefs)
+                        b_shad = set(orig_shad)
+                        _eval_scope_ops(sub, caller_key, b_names, b_prefs, b_shad)
+                        all_branch_names.append((b_names, b_prefs, b_shad))
+                    for b_names, b_prefs, b_shad in all_branch_names:
+                        shadowed.update(b_shad)
+                        for k in b_names:
+                            if k not in orig_names:
+                                active_names[k] = _CONDITIONAL_UNBOUND
+                    for k in list(active_names.keys()):
+                        if k in shadowed:
+                            active_names.pop(k, None)
+
+        top_active: Dict[str, Any] = {}
+        top_prefs: Dict[Tuple[str, ...], Any] = {}
+        top_shad: Set[str] = set()
+        _eval_scope_ops(mod_sdata3.top_ops, mid, top_active, top_prefs, top_shad)
+
+        fn_ops_dict = dict(mod_sdata3.fn_ops)
+        for fname in sorted(info.fn_names):
+            f_assigned = info.fn_assigned_map.get(fname, frozenset())
+            f_imp_names = info.fn_local_import_names_map.get(fname, frozenset())
+            f_params = info.fn_params_map.get(fname, frozenset())
+            f_shad: Set[str] = set(info.rebound_names) | set(f_assigned) | set(f_params)
+            f_active: Dict[str, Any] = {
+                k: v
+                for k, v in info.name_bindings.items()
+                if k not in info.rebound_names and k not in f_shad and k not in f_imp_names
+            }
+            f_prefs: Dict[Tuple[str, ...], Any] = {
+                k: v
+                for k, v in info.prefix_bindings.items()
+                if k[0] not in info.rebound_names and k[0] not in f_shad and k[0] not in f_imp_names
+            }
+            _eval_scope_ops(fn_ops_dict.get(fname, ()), f"{mid}:{fname}", f_active, f_prefs, f_shad)
+
+    call_edges_by_caller_mut: Dict[str, List[str]] = {}
+    for edge in call_edges:
+        if edge.resolved and edge.kind == "call":
+            call_edges_by_caller_mut.setdefault(edge.caller, []).append(edge.callee)
 
     sccs, recursive = _tarjan_sccs(fn_order, adj)
     cg = CallGraph(
@@ -2714,6 +3717,8 @@ def resolve_project_modules(
             mid: tuple(sorted(set(specs))) for mid, specs in missing_specs.items()
         },
         incoming_callers=incoming_callers,
+        call_edges_by_caller={k: tuple(v) for k, v in call_edges_by_caller_mut.items()},
+        modules_with_sinks=frozenset(modules_with_sinks),
     )
 
 
@@ -2861,6 +3866,8 @@ class _PythonDataflowWalker:
         self._active_local_imports: Optional[
             Tuple[Dict[str, _ResolvedBinding], Dict[Tuple[str, ...], _ResolvedBinding]]
         ] = None
+        self._flow_imports: Dict[str, Any] = {}
+        self._flow_prefixes: Dict[Tuple[str, ...], Any] = {}
         self._last_call_vals: Dict[int, AbstractVal] = {}
         self._immutable_module_consts: Dict[str, AbstractVal] = {}
         self._interproc_stats: Optional[InterproceduralStats] = None
@@ -2940,7 +3947,7 @@ class _PythonDataflowWalker:
             info = self.project_res.modules_by_id.get(cur_mod)
             if info is None:
                 return None
-            if cur_sym in info.unique_fns:
+            if cur_sym in info.fn_names and cur_sym not in info.rebound_names:
                 return _ResolvedBinding(
                     kind="function",
                     local_name=cur_sym,
@@ -2967,19 +3974,44 @@ class _PythonDataflowWalker:
     def _resolve_chain_in_scope(
         self,
         parts: List[str],
-    ) -> Optional[_ResolvedBinding]:
+    ) -> Optional[Union[_ResolvedBinding, _ConditionalBinding]]:
         if not parts or self.module_info is None or self.project_res is None:
             return None
         root = parts[0]
         if root in self._local_shadow_names or root in self._dynamic_shadowed:
             return None
         in_fn = self._summarizing_fn is not None
-        l_names, l_prefixes = (
-            self._active_local_imports
-            if self._active_local_imports is not None
-            else (None, None)
-        )
+
+        def _lookup_name_slot(name: str) -> Any:
+            if name in self._flow_imports:
+                return self._flow_imports[name]
+            l_names = self._active_local_imports[0] if self._active_local_imports is not None else None
+            if l_names and name in l_names:
+                return l_names[name]
+            if not self._in_module_top_level and (
+                name in self.module_info.name_bindings  # type: ignore[union-attr]
+                and (not in_fn or name not in self.module_info.rebound_names)  # type: ignore[union-attr]
+            ):
+                return self.module_info.name_bindings[name]  # type: ignore[union-attr]
+            return None
+
+        def _lookup_prefix_slot(ptup: Tuple[str, ...]) -> Any:
+            if ptup in self._flow_prefixes:
+                return self._flow_prefixes[ptup]
+            l_prefixes = self._active_local_imports[1] if self._active_local_imports is not None else None
+            if l_prefixes and ptup in l_prefixes:
+                return l_prefixes[ptup]
+            if not self._in_module_top_level and ptup in self.module_info.prefix_bindings:  # type: ignore[union-attr]
+                if not (in_fn and ptup[0] in self.module_info.rebound_names):  # type: ignore[union-attr]
+                    return self.module_info.prefix_bindings[ptup]  # type: ignore[union-attr]
+            return None
+
         if len(parts) == 1:
+            slot = _lookup_name_slot(root)
+            if slot is _CONDITIONAL_UNBOUND:
+                return None
+            if isinstance(slot, (_ResolvedBinding, _ConditionalBinding)):
+                return slot
             if f"{self.module_id}:{root}" in self.summaries:
                 return _ResolvedBinding(
                     kind="function",
@@ -2987,63 +4019,90 @@ class _PythonDataflowWalker:
                     target_module=self.module_id,
                     target_symbol=root,
                 )
-            if l_names and root in l_names:
-                return l_names[root]
-            if (
-                root in self.module_info.name_bindings
-                and (not in_fn or root not in self.module_info.rebound_names)
-            ):
-                return self.module_info.name_bindings[root]
             return None
 
         # Multi-part attribute chain (`pkg.sub.attr` or `mod.attr`)
         prefix_tuple = tuple(parts[:-1])
         sym_name = parts[-1]
-        for pmap in (l_prefixes, self.module_info.prefix_bindings):
-            if pmap and prefix_tuple in pmap:
-                if in_fn and root in self.module_info.rebound_names:
-                    break
-                pb = pmap[prefix_tuple]
+        p_slot = _lookup_prefix_slot(prefix_tuple)
+        if p_slot is _CONDITIONAL_UNBOUND:
+            return None
+        if isinstance(p_slot, (_ResolvedBinding, _ConditionalBinding)):
+            p_cands = p_slot.bindings if isinstance(p_slot, _ConditionalBinding) else (p_slot,)
+            res_list: List[_ResolvedBinding] = []
+            for pb in p_cands:
                 resolved = self._resolve_import_member(pb.target_module, sym_name)
                 if resolved is not None and resolved.kind != "module":
-                    return _ResolvedBinding(
-                        kind=resolved.kind,
-                        local_name=sym_name,
-                        target_module=resolved.target_module,
-                        target_symbol=resolved.target_symbol,
-                        import_loc=pb.import_loc,
-                        import_expr=pb.import_expr,
+                    res_list.append(
+                        _ResolvedBinding(
+                            kind=resolved.kind,
+                            local_name=sym_name,
+                            target_module=resolved.target_module,
+                            target_symbol=resolved.target_symbol,
+                            import_loc=pb.import_loc,
+                            import_expr=pb.import_expr,
+                        )
                     )
+            if not res_list:
                 return None
+            return res_list[0] if len(res_list) == 1 else _ConditionalBinding(sym_name, tuple(res_list))
 
-        cur_b: Optional[_ResolvedBinding] = None
-        if l_names and root in l_names:
-            cur_b = l_names[root]
-        elif (
-            root in self.module_info.name_bindings
-            and (not in_fn or root not in self.module_info.rebound_names)
-        ):
-            cur_b = self.module_info.name_bindings[root]
-        if cur_b is None or cur_b.kind != "module":
+        root_slot = _lookup_name_slot(root)
+        if root_slot is _CONDITIONAL_UNBOUND or not isinstance(root_slot, (_ResolvedBinding, _ConditionalBinding)):
             return None
+        root_cands = root_slot.bindings if isinstance(root_slot, _ConditionalBinding) else (root_slot,)
+        fin_list: List[_ResolvedBinding] = []
+        for cur_b in root_cands:
+            if cur_b.kind != "module":
+                continue
+            cur_mod = cur_b.target_module
+            ok_chain = True
+            for seg in parts[1:-1]:
+                nxt = self._resolve_import_member(cur_mod, seg)
+                if nxt is None or nxt.kind != "module":
+                    ok_chain = False
+                    break
+                cur_mod = nxt.target_module
+            if ok_chain:
+                fin = self._resolve_import_member(cur_mod, sym_name)
+                if fin is not None and fin.kind != "module":
+                    fin_list.append(
+                        _ResolvedBinding(
+                            kind=fin.kind,
+                            local_name=sym_name,
+                            target_module=fin.target_module,
+                            target_symbol=fin.target_symbol,
+                            import_loc=cur_b.import_loc,
+                            import_expr=cur_b.import_expr,
+                        )
+                    )
+        if not fin_list:
+            return None
+        return fin_list[0] if len(fin_list) == 1 else _ConditionalBinding(sym_name, tuple(fin_list))
 
-        cur_mod = cur_b.target_module
-        for seg in parts[1:-1]:
-            nxt = self._resolve_import_member(cur_mod, seg)
-            if nxt is None or nxt.kind != "module":
-                return None
-            cur_mod = nxt.target_module
-        fin = self._resolve_import_member(cur_mod, sym_name)
-        if fin is None or fin.kind == "module":
+    def _eval_const_binding(
+        self,
+        b: _ResolvedBinding,
+        node: ast.AST,
+        expr_label: str,
+        detail_fmt: str,
+    ) -> Optional[AbstractVal]:
+        if self.shared_module_consts is None or b.kind != "constant" or b.target_symbol is None:
             return None
-        return _ResolvedBinding(
-            kind=fin.kind,
-            local_name=sym_name,
-            target_module=fin.target_module,
-            target_symbol=fin.target_symbol,
-            import_loc=cur_b.import_loc,
-            import_expr=cur_b.import_expr,
+        cval = self.shared_module_consts.get(b.target_module, {}).get(b.target_symbol)
+        if cval is None:
+            return None
+        prev_p = extract_prov(cval)
+        step = ExplanationStep(
+            kind=ProvenanceKind.IMPORT_BINDING,
+            location=b.import_loc or _node_loc(self.filename, node, opcode="import"),
+            expression=b.import_expr or expr_label,
+            detail=detail_fmt.format(target=f"{b.target_module}.{b.target_symbol}"),
+            output=_val_output_summary(cval),
+            reason_code="import_binding",
+            inputs=(prev_p,) if prev_p is not None else (),
         )
+        return _with_prov(cval, step)
 
     def _name_resolver(
         self,
@@ -3053,23 +4112,25 @@ class _PythonDataflowWalker:
     ) -> Optional[AbstractVal]:
         if self.shared_module_consts is None:
             return None
-        b = self._resolve_chain_in_scope([name])
-        if b is None or b.kind != "constant" or b.target_symbol is None:
+        resolved = self._resolve_chain_in_scope([name])
+        if resolved is None:
             return None
-        cval = self.shared_module_consts.get(b.target_module, {}).get(b.target_symbol)
-        if cval is None:
+        cands = resolved.bindings if isinstance(resolved, _ConditionalBinding) else (resolved,)
+        vals: List[AbstractVal] = []
+        for b in cands:
+            v = self._eval_const_binding(
+                b, node, name, f"Imported constant '{name}' resolved from '{{target}}'."
+            )
+            if v is not None:
+                vals.append(v)
+        if not vals:
             return None
-        prev_p = extract_prov(cval)
-        step = ExplanationStep(
-            kind=ProvenanceKind.IMPORT_BINDING,
-            location=b.import_loc or _node_loc(self.filename, node, opcode="import"),
-            expression=b.import_expr or name,
-            detail=f"Imported constant '{name}' resolved from '{b.target_module}.{b.target_symbol}'.",
-            output=_val_output_summary(cval),
-            reason_code="import_binding",
-            inputs=(prev_p,) if prev_p is not None else (),
-        )
-        return _with_prov(cval, step)
+        out_v = vals[0]
+        if len(vals) > 1:
+            loc = _node_loc(self.filename, node)
+            for nxt in vals[1:]:
+                out_v = join_values(out_v, nxt, join_loc=loc, var_name=name)
+        return out_v
 
     def _attr_resolver(
         self,
@@ -3081,31 +4142,34 @@ class _PythonDataflowWalker:
         parts = _extract_attr_chain(node)
         if parts is None or len(parts) < 2 or parts[0] in env:
             return None
-        b = self._resolve_chain_in_scope(parts)
-        if b is None or b.kind != "constant" or b.target_symbol is None:
+        resolved = self._resolve_chain_in_scope(parts)
+        if resolved is None:
             return None
-        cval = self.shared_module_consts.get(b.target_module, {}).get(b.target_symbol)
-        if cval is None:
+        expr_label = ".".join(parts)
+        cands = resolved.bindings if isinstance(resolved, _ConditionalBinding) else (resolved,)
+        vals: List[AbstractVal] = []
+        for b in cands:
+            v = self._eval_const_binding(
+                b, node, expr_label, f"Accessed imported constant '{expr_label}' from '{{target}}'."
+            )
+            if v is not None:
+                vals.append(v)
+        if not vals:
             return None
-        prev_p = extract_prov(cval)
-        step = ExplanationStep(
-            kind=ProvenanceKind.IMPORT_BINDING,
-            location=b.import_loc or _node_loc(self.filename, node, opcode="import"),
-            expression=b.import_expr or ".".join(parts),
-            detail=f"Accessed imported constant '{'.'.join(parts)}' from '{b.target_module}.{b.target_symbol}'.",
-            output=_val_output_summary(cval),
-            reason_code="import_binding",
-            inputs=(prev_p,) if prev_p is not None else (),
-        )
-        return _with_prov(cval, step)
+        out_v = vals[0]
+        if len(vals) > 1:
+            loc = _node_loc(self.filename, node)
+            for nxt in vals[1:]:
+                out_v = join_values(out_v, nxt, join_loc=loc, var_name=expr_label)
+        return out_v
 
-    def _resolve_call_target(
+    def _resolve_call_targets(
         self,
         node: ast.Call,
         env: Dict[str, AbstractVal],
-    ) -> Optional[Tuple[str, Optional[_ResolvedBinding]]]:
+    ) -> List[Tuple[str, Optional[_ResolvedBinding]]]:
         if not self.interprocedural:
-            return None
+            return []
         if self.module_id == "":
             func_name = _call_name(node.func)
             if (
@@ -3114,24 +4178,35 @@ class _PythonDataflowWalker:
                 and func_name in self.summaries
                 and func_name not in self._local_shadow_names
             ):
-                return (func_name, None)
-            return None
+                return [(func_name, None)]
+            return []
         parts = _extract_attr_chain(node.func)
         if parts is None:
-            return None
-        if len(parts) >= 2 and parts[0] in env and not isinstance(env[parts[0]], _UnknownVal):
-            # Local non-module variable holding another value shadows module alias
-            pass
+            return []
         if parts[0] in self._local_shadow_names or parts[0] in self._dynamic_shadowed:
-            return None
-        b = self._resolve_chain_in_scope(parts)
-        if b is None or b.kind != "function" or b.target_symbol is None:
-            return None
-        ckey = f"{b.target_module}:{b.target_symbol}"
-        if ckey not in self.summaries:
-            return None
-        imp_b = b if b.target_module != self.module_id or b.import_loc is not None else None
-        return (ckey, imp_b)
+            return []
+        resolved = self._resolve_chain_in_scope(parts)
+        if resolved is None:
+            return []
+        cands = resolved.bindings if isinstance(resolved, _ConditionalBinding) else (resolved,)
+        targets: List[Tuple[str, Optional[_ResolvedBinding]]] = []
+        for b in cands:
+            if b.kind != "function" or b.target_symbol is None:
+                continue
+            ckey = f"{b.target_module}:{b.target_symbol}"
+            if ckey not in self.summaries:
+                continue
+            imp_b = b if b.target_module != self.module_id or b.import_loc is not None else None
+            targets.append((ckey, imp_b))
+        return targets
+
+    def _resolve_call_target(
+        self,
+        node: ast.Call,
+        env: Dict[str, AbstractVal],
+    ) -> Optional[Tuple[str, Optional[_ResolvedBinding]]]:
+        targets = self._resolve_call_targets(node, env)
+        return targets[0] if len(targets) == 1 else None
 
     def _call_resolver(
         self,
@@ -3141,13 +4216,24 @@ class _PythonDataflowWalker:
         cached = self._last_call_vals.pop(id(node), None)
         if cached is not None:
             return cached
-        target = self._resolve_call_target(node, env)
-        if target is not None:
-            ckey, imp_b = target
+        targets = self._resolve_call_targets(node, env)
+        if not targets:
+            return None
+        if len(targets) == 1:
+            ckey, imp_b = targets[0]
             return self._resolve_interprocedural_call(
                 node, env, canonical_key=ckey, import_binding=imp_b, eval_only=True
             )
-        return None
+        loc = _node_loc(self.filename, node)
+        joined = self._resolve_interprocedural_call(
+            node, env, canonical_key=targets[0][0], import_binding=targets[0][1], eval_only=True
+        )
+        for ckey, imp_b in targets[1:]:
+            nxt = self._resolve_interprocedural_call(
+                node, env, canonical_key=ckey, import_binding=imp_b, eval_only=True
+            )
+            joined = join_values(joined, nxt, join_loc=loc, var_name=_fast_expr_str(node))
+        return joined
 
     def _record_at_token(
         self,
@@ -3509,12 +4595,24 @@ class _PythonDataflowWalker:
         env: Dict[str, AbstractVal],
     ) -> None:
         # Interprocedural summary-based dispatch (intra-module or cross-module)
-        call_target = self._resolve_call_target(node, env)
-        if call_target is not None:
-            ckey, imp_b = call_target
-            self._resolve_interprocedural_call(
-                node, env, canonical_key=ckey, import_binding=imp_b, eval_only=False
-            )
+        call_targets = self._resolve_call_targets(node, env)
+        if call_targets:
+            if len(call_targets) == 1:
+                ckey, imp_b = call_targets[0]
+                self._resolve_interprocedural_call(
+                    node, env, canonical_key=ckey, import_binding=imp_b, eval_only=False
+                )
+            else:
+                loc = _node_loc(self.filename, node)
+                joined = self._resolve_interprocedural_call(
+                    node, env, canonical_key=call_targets[0][0], import_binding=call_targets[0][1], eval_only=False
+                )
+                for ckey, imp_b in call_targets[1:]:
+                    nxt = self._resolve_interprocedural_call(
+                        node, env, canonical_key=ckey, import_binding=imp_b, eval_only=False
+                    )
+                    joined = join_values(joined, nxt, join_loc=loc, var_name=_fast_expr_str(node))
+                self._last_call_vals[id(node)] = joined
             return
 
         func_name = _call_name(node.func)
@@ -3821,6 +4919,19 @@ class _PythonDataflowWalker:
                 continue
 
             if isinstance(stmt, (ast.Import, ast.ImportFrom)):
+                if self.module_info is not None:
+                    skey = (getattr(stmt, "lineno", 0), getattr(stmt, "col_offset", 0))
+                    for b in self.module_info.stmt_imports.get(skey, ()):
+                        self._flow_imports[b.local_name] = b
+                        self._dynamic_shadowed.discard(b.local_name)
+                        env.pop(b.local_name, None)
+                    for ptup, pb in self.module_info.stmt_prefix_imports.get(skey, {}).items():
+                        self._flow_prefixes[ptup] = pb
+                        self._dynamic_shadowed.discard(ptup[0])
+                    for uname in self.module_info.stmt_unbound_names.get(skey, ()):
+                        self._flow_imports.pop(uname, None)
+                        self._dynamic_shadowed.add(uname)
+                        env.pop(uname, None)
                 continue
 
             if isinstance(stmt, ast.Assign):
@@ -4018,6 +5129,57 @@ class _PythonDataflowWalker:
 
     def _collect_immutable_module_consts(self, tree: ast.Module) -> None:
         """Collect module-level constants safely readable by intra-module functions."""
+        if self.module_info is not None:
+            if not self.module_info.const_candidates:
+                self._immutable_module_consts = {}
+                if self.shared_module_consts is not None and self.module_id:
+                    self.shared_module_consts[self.module_id] = {}
+                return
+            candidates = self.module_info.const_candidates
+            const_env: Dict[str, AbstractVal] = {}
+            consts: Dict[str, AbstractVal] = {}
+            for stmt in tree.body:
+                target_name: Optional[str] = None
+                val_node: Optional[ast.expr] = None
+                if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+                    target_name = stmt.targets[0].id
+                    val_node = stmt.value
+                elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.value is not None:
+                    target_name = stmt.target.id
+                    val_node = stmt.value
+                if target_name is None or val_node is None or target_name not in candidates:
+                    continue
+                val = eval_python_expr(
+                    val_node,
+                    const_env,
+                    self.content_aliases,
+                    self.collection_aliases,
+                    self.filename,
+                    self.token_index_fn,
+                    name_resolver=self._name_resolver if self.project_res is not None else None,
+                    attr_resolver=self._attr_resolver if self.project_res is not None else None,
+                )
+                if isinstance(val, (_ContentVal, _ScalarVal, _SequenceVal, _DictVal)):
+                    stmt_loc = _node_loc(self.filename, stmt)
+                    prev_prov = extract_prov(val)
+                    rhs_text = _fast_expr_str(val_node)
+                    step = ExplanationStep(
+                        kind=ProvenanceKind.ASSIGNMENT,
+                        location=stmt_loc,
+                        expression=f"{target_name} = {rhs_text}",
+                        detail=f"Module constant '{target_name} = {rhs_text}' -> {_val_output_summary(val)}.",
+                        output=_val_output_summary(val),
+                        reason_code="module_constant",
+                        inputs=(prev_prov,) if prev_prov is not None else (),
+                    )
+                    wrapped = _with_prov(val, step)
+                    const_env[target_name] = wrapped
+                    consts[target_name] = wrapped
+            self._immutable_module_consts = consts
+            if self.shared_module_consts is not None and self.module_id:
+                self.shared_module_consts[self.module_id] = consts
+            return
+
         assign_counts: Dict[str, int] = {}
         non_simple_writes: Set[str] = set()
         fn_names: Set[str] = set()
@@ -4048,11 +5210,11 @@ class _PythonDataflowWalker:
                 continue
             non_simple_writes.update(collect_assigned_and_mutated_names([stmt]))
 
-        const_env: Dict[str, AbstractVal] = {}
-        consts: Dict[str, AbstractVal] = {}
+        const_env = {}
+        consts = {}
         for stmt in tree.body:
-            target_name: Optional[str] = None
-            val_node: Optional[ast.expr] = None
+            target_name = None
+            val_node = None
             if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
                 target_name = stmt.targets[0].id
                 val_node = stmt.value
@@ -4080,7 +5242,7 @@ class _PythonDataflowWalker:
             if isinstance(val, (_ContentVal, _ScalarVal, _SequenceVal, _DictVal)):
                 stmt_loc = _node_loc(self.filename, stmt)
                 prev_prov = extract_prov(val)
-                rhs_text = _unparse_expr(val_node)
+                rhs_text = _fast_expr_str(val_node)
                 step = ExplanationStep(
                     kind=ProvenanceKind.ASSIGNMENT,
                     location=stmt_loc,
@@ -4358,7 +5520,11 @@ class _PythonDataflowWalker:
             )
         for rec in summary.static_inferences:
             self._emit_inference(rec)
-        if self.call_graph is not None:
+        if self.project_res is not None:
+            for callee_key in self.project_res.call_edges_by_caller.get(canonical_key, ()):
+                if callee_key not in self._emitted_functions:
+                    self._emit_function_statics_once(callee_key)
+        elif self.call_graph is not None:
             for edge in self.call_graph.edges:
                 if (
                     edge.caller == canonical_key
@@ -4425,11 +5591,12 @@ class _PythonDataflowWalker:
                     inputs=ret_inputs,
                 )
                 ret_inputs = (imp_ret_step,)
+            call_expr_str = _unparse_expr(node)
             ret_call_step = ExplanationStep(
                 kind=ProvenanceKind.CALL_RETURN,
                 location=call_loc,
-                expression=_unparse_expr(node),
-                detail=f"Call '{_unparse_expr(node)}' returned {_val_output_summary(inst_ret)} from '{summary.name}()'.",
+                expression=call_expr_str,
+                detail=f"Call '{call_expr_str}' returned {_val_output_summary(inst_ret)} from '{summary.name}()'.",
                 output=_val_output_summary(inst_ret),
                 reason_code="interprocedural_call_return",
                 inputs=ret_inputs,
@@ -4546,6 +5713,19 @@ class _PythonDataflowWalker:
                 continue
 
             if isinstance(stmt, (ast.Import, ast.ImportFrom)):
+                if self.module_info is not None:
+                    skey = (getattr(stmt, "lineno", 0), getattr(stmt, "col_offset", 0))
+                    for b in self.module_info.stmt_imports.get(skey, ()):
+                        self._flow_imports[b.local_name] = b
+                        self._dynamic_shadowed.discard(b.local_name)
+                        env.pop(b.local_name, None)
+                    for ptup, pb in self.module_info.stmt_prefix_imports.get(skey, {}).items():
+                        self._flow_prefixes[ptup] = pb
+                        self._dynamic_shadowed.discard(ptup[0])
+                    for uname in self.module_info.stmt_unbound_names.get(skey, ()):
+                        self._flow_imports.pop(uname, None)
+                        self._dynamic_shadowed.add(uname)
+                        env.pop(uname, None)
                 continue
 
             if isinstance(stmt, ast.Return):
@@ -4594,11 +5774,15 @@ class _PythonDataflowWalker:
                 self._visit_expr_for_side_effects(stmt.value, env)
                 rhs_val = self._eval_expr(stmt.value, env)
                 stmt_loc = _node_loc(self.filename, stmt)
+                wn: Set[str] = set()
                 for target in stmt.targets:
                     assign_target(target, rhs_val, env, rhs_node=stmt.value, stmt_loc=stmt_loc)
+                    if is_module_top or self.module_info is not None:
+                        _collect_target_names_fast(target, wn)
+                for name_w in wn:
+                    self._flow_imports.pop(name_w, None)
                     if is_module_top:
-                        for wn in collect_assigned_and_mutated_names([stmt]):
-                            self._dynamic_shadowed.add(wn)
+                        self._dynamic_shadowed.add(name_w)
                 continue
 
             if isinstance(stmt, ast.AnnAssign):
@@ -4609,9 +5793,13 @@ class _PythonDataflowWalker:
                     assign_target(stmt.target, rhs_val, env, rhs_node=stmt.value, stmt_loc=stmt_loc)
                 else:
                     assign_target(stmt.target, UNKNOWN_VAL, env, stmt_loc=stmt_loc)
-                if is_module_top:
-                    for wn in collect_assigned_and_mutated_names([stmt]):
-                        self._dynamic_shadowed.add(wn)
+                if is_module_top or self.module_info is not None:
+                    wn = set()
+                    _collect_target_names_fast(stmt.target, wn)
+                    for name_w in wn:
+                        self._flow_imports.pop(name_w, None)
+                        if is_module_top:
+                            self._dynamic_shadowed.add(name_w)
                 continue
 
             if isinstance(stmt, ast.AugAssign):
@@ -4633,13 +5821,18 @@ class _PythonDataflowWalker:
                     ),
                 )
                 assign_target(stmt.target, aug_val, env)
-                if is_module_top:
-                    for wn in collect_assigned_and_mutated_names([stmt]):
-                        self._dynamic_shadowed.add(wn)
+                if is_module_top or self.module_info is not None:
+                    wn = set()
+                    _collect_target_names_fast(stmt.target, wn)
+                    for name_w in wn:
+                        self._flow_imports.pop(name_w, None)
+                        if is_module_top:
+                            self._dynamic_shadowed.add(name_w)
                 continue
 
             if isinstance(stmt, ast.Delete):
                 stmt_loc = _node_loc(self.filename, stmt)
+                wn = set()
                 for target in stmt.targets:
                     del_val = _UnknownVal(
                         reason="deleted",
@@ -4653,33 +5846,108 @@ class _PythonDataflowWalker:
                         ),
                     )
                     assign_target(target, del_val, env)
-                if is_module_top:
-                    for wn in collect_assigned_and_mutated_names([stmt]):
-                        self._dynamic_shadowed.add(wn)
+                    if is_module_top or self.module_info is not None:
+                        _collect_target_names_fast(target, wn)
+                for name_w in wn:
+                    self._flow_imports.pop(name_w, None)
+                    if is_module_top:
+                        self._dynamic_shadowed.add(name_w)
                 continue
 
             if isinstance(stmt, ast.If):
                 self._visit_expr_for_side_effects(stmt.test, env)
+                static_cond = (
+                    _classify_if_test(stmt.test, self.module_info.type_checking_names)
+                    if self.module_info is not None
+                    else None
+                )
+                if static_cond is True:
+                    if not self._walk_stmts_flow(stmt.body, env, return_vals, is_module_top=is_module_top):
+                        return False
+                    continue
+                if static_cond is False:
+                    if not self._walk_stmts_flow(stmt.orelse, env, return_vals, is_module_top=is_module_top):
+                        return False
+                    continue
+
+                saved_flow_imp = dict(self._flow_imports)
+                saved_flow_pref = dict(self._flow_prefixes)
+                saved_dyn_shad = set(self._dynamic_shadowed)
+
                 then_env = dict(env)
-                else_env = dict(env)
                 then_falls = self._walk_stmts_flow(
                     stmt.body, then_env, return_vals, is_module_top=is_module_top
                 )
+                then_imp = dict(self._flow_imports)
+                then_pref = dict(self._flow_prefixes)
+                then_shad = set(self._dynamic_shadowed)
+
+                self._flow_imports = dict(saved_flow_imp)
+                self._flow_prefixes = dict(saved_flow_pref)
+                self._dynamic_shadowed = set(saved_dyn_shad)
+                else_env = dict(env)
                 else_falls = self._walk_stmts_flow(
                     stmt.orelse, else_env, return_vals, is_module_top=is_module_top
                 )
+                else_imp = dict(self._flow_imports)
+                else_pref = dict(self._flow_prefixes)
+                else_shad = set(self._dynamic_shadowed)
+
                 if then_falls and else_falls:
                     merged = join_envs(then_env, else_env, join_loc=_node_loc(self.filename, stmt))
                     env.clear()
                     env.update(merged)
+                    merged_imp: Dict[str, Any] = {}
+                    for k in then_imp.keys() | else_imp.keys():
+                        if k in then_shad or k in else_shad or k not in then_imp or k not in else_imp:
+                            merged_imp[k] = _CONDITIONAL_UNBOUND
+                            continue
+                        v1, v2 = then_imp[k], else_imp[k]
+                        if v1 is _CONDITIONAL_UNBOUND or v2 is _CONDITIONAL_UNBOUND:
+                            merged_imp[k] = _CONDITIONAL_UNBOUND
+                            continue
+                        c1 = v1.bindings if isinstance(v1, _ConditionalBinding) else (v1,)
+                        c2 = v2.bindings if isinstance(v2, _ConditionalBinding) else (v2,)
+                        by_tgt: Dict[Tuple[str, str, Optional[str]], _ResolvedBinding] = {}
+                        for b in (*c1, *c2):
+                            by_tgt.setdefault((b.kind, b.target_module, b.target_symbol), b)
+                        uniq = tuple(by_tgt.values())
+                        merged_imp[k] = uniq[0] if len(uniq) == 1 else _ConditionalBinding(uniq[0].local_name, uniq)
+                    merged_pref: Dict[Tuple[str, ...], Any] = {}
+                    for kp in then_pref.keys() | else_pref.keys():
+                        if kp[0] in then_shad or kp[0] in else_shad or kp not in then_pref or kp not in else_pref:
+                            merged_pref[kp] = _CONDITIONAL_UNBOUND
+                            continue
+                        v1p, v2p = then_pref[kp], else_pref[kp]
+                        if v1p is _CONDITIONAL_UNBOUND or v2p is _CONDITIONAL_UNBOUND:
+                            merged_pref[kp] = _CONDITIONAL_UNBOUND
+                            continue
+                        c1p = v1p.bindings if isinstance(v1p, _ConditionalBinding) else (v1p,)
+                        c2p = v2p.bindings if isinstance(v2p, _ConditionalBinding) else (v2p,)
+                        by_tgt_p: Dict[Tuple[str, str, Optional[str]], _ResolvedBinding] = {}
+                        for bp in (*c1p, *c2p):
+                            by_tgt_p.setdefault((bp.kind, bp.target_module, bp.target_symbol), bp)
+                        uniq_p = tuple(by_tgt_p.values())
+                        merged_pref[kp] = uniq_p[0] if len(uniq_p) == 1 else _ConditionalBinding(kp[0], uniq_p)
+                    self._flow_imports = merged_imp
+                    self._flow_prefixes = merged_pref
+                    self._dynamic_shadowed = (then_shad | else_shad) - {
+                        k for k, v in merged_imp.items() if v is not _CONDITIONAL_UNBOUND
+                    }
                     continue
                 if then_falls:
                     env.clear()
                     env.update(then_env)
+                    self._flow_imports = then_imp
+                    self._flow_prefixes = then_pref
+                    self._dynamic_shadowed = then_shad
                     continue
                 if else_falls:
                     env.clear()
                     env.update(else_env)
+                    self._flow_imports = else_imp
+                    self._flow_prefixes = else_pref
+                    self._dynamic_shadowed = else_shad
                     continue
                 return False
 
@@ -4803,7 +6071,17 @@ class _PythonDataflowWalker:
     ) -> _FunctionSummary:
         param_nodes = [*fn_def.args.posonlyargs, *fn_def.args.args]
         param_names = tuple(a.arg for a in param_nodes)
-        local_assigned = collect_assigned_and_mutated_names(fn_def.body)
+        if self.module_info is not None and fname in self.module_info.fn_assigned_map:
+            global_writes: Set[str] = set(self.module_info.fn_globals_map.get(fname, frozenset()))
+            local_assigned: Set[str] = set(self.module_info.fn_assigned_map[fname]) | global_writes
+            fn_imp_names: FrozenSet[str] = self.module_info.fn_local_import_names_map.get(fname, frozenset())
+        else:
+            local_assigned = collect_assigned_and_mutated_names(fn_def.body)
+            fn_imp_names = frozenset()
+            global_writes = set()
+            for inner in ast.walk(fn_def):
+                if isinstance(inner, ast.Global):
+                    global_writes.update(inner.names)
 
         # Evaluate defaults with immutable module constants (never exposing caller dynamic vars)
         n_defaults = len(fn_def.args.defaults)
@@ -4817,7 +6095,7 @@ class _PythonDataflowWalker:
         fn_env: Dict[str, AbstractVal] = {
             k: v
             for k, v in self._immutable_module_consts.items()
-            if k not in param_names and k not in local_assigned
+            if k not in param_names and k not in local_assigned and k not in fn_imp_names
         }
         for idx, pname in enumerate(param_names):
             fn_env[pname] = _ParamVal(
@@ -4839,11 +6117,6 @@ class _PythonDataflowWalker:
         for kwarg_node in fn_def.args.kwonlyargs:
             fn_env[kwarg_node.arg] = UNKNOWN_VAL
 
-        global_writes: Set[str] = set()
-        for inner in ast.walk(fn_def):
-            if isinstance(inner, ast.Global):
-                global_writes.update(inner.names)
-
         collector = _SummaryCollectorAcc()
         saved_acc = self.acc
         saved_sum_fn = self._summarizing_fn
@@ -4851,6 +6124,8 @@ class _PythonDataflowWalker:
         saved_shadows = self._local_shadow_names
         saved_local_imports = self._active_local_imports
         saved_dyn_shadows = self._dynamic_shadowed
+        saved_flow_imp = self._flow_imports
+        saved_flow_pref = self._flow_prefixes
         return_vals: List[AbstractVal] = []
 
         try:
@@ -4870,6 +6145,24 @@ class _PythonDataflowWalker:
                 self._local_shadow_names.add(fn_def.args.vararg.arg)
             if fn_def.args.kwarg is not None:
                 self._local_shadow_names.add(fn_def.args.kwarg.arg)
+            if self.module_info is not None:
+                self._flow_imports = {
+                    k: v
+                    for k, v in self.module_info.name_bindings.items()
+                    if k not in self.module_info.rebound_names
+                    and k not in self._local_shadow_names
+                    and k not in fn_imp_names
+                }
+                self._flow_prefixes = {
+                    k: v
+                    for k, v in self.module_info.prefix_bindings.items()
+                    if k[0] not in self.module_info.rebound_names
+                    and k[0] not in self._local_shadow_names
+                    and k[0] not in fn_imp_names
+                }
+            else:
+                self._flow_imports = {}
+                self._flow_prefixes = {}
 
             has_fallthrough = self._walk_stmts_flow(
                 fn_def.body,
@@ -4939,6 +6232,8 @@ class _PythonDataflowWalker:
             self._local_shadow_names = saved_shadows
             self._active_local_imports = saved_local_imports
             self._dynamic_shadowed = saved_dyn_shadows
+            self._flow_imports = saved_flow_imp
+            self._flow_prefixes = saved_flow_pref
 
     def _summarize_scc(
         self,
@@ -5163,11 +6458,13 @@ def compute_project_dependency_fingerprints(
     Each file's fingerprint depends ONLY on:
     - Its own content hash and unresolved/missing/external import specs.
     - All modules transitively reachable via its forward imports/calls.
-    - Direct incoming caller modules whose calls target functions in this module
+    - All transitive caller modules whose call chains can reach this module
       (plus their forward transitive closures, which can feed cross-module sinks).
+    - Exact dependency graph edges & unresolved specs within that affecting subgraph.
     Unrelated modules keep completely disjoint fingerprints and hit cache.
     """
     forward_cache: Dict[str, Set[str]] = {}
+    caller_cache: Dict[str, Set[str]] = {}
 
     def _forward(start_mod: str) -> Set[str]:
         if start_mod in forward_cache:
@@ -5183,25 +6480,95 @@ def compute_project_dependency_fingerprints(
         forward_cache[start_mod] = visited
         return visited
 
+    def _caller_closure(start_mod: str) -> Set[str]:
+        if start_mod in caller_cache:
+            return caller_cache[start_mod]
+        visited: Set[str] = set()
+        queue: List[str] = list(resolution.incoming_callers.get(start_mod, ()))
+        while queue:
+            cur = queue.pop()
+            if cur not in visited:
+                visited.add(cur)
+                for nxt in resolution.incoming_callers.get(cur, ()):
+                    if nxt not in visited:
+                        queue.append(nxt)
+        caller_cache[start_mod] = visited
+        return visited
+
+    # Precompute static per-module metadata chunks once for O(1) lookup per fingerprint
+    dm_meta: Dict[str, str] = {}
+    dm_deps: Dict[str, str] = {}
+    dm_callers_list: Dict[str, Tuple[str, ...]] = {}
+    dm_unres: Dict[str, Tuple[str, ...]] = {}
+    for dm, dinfo in resolution.modules_by_id.items():
+        drel = dinfo.rel_path
+        dm_meta[dm] = f"M:{dm}:{drel}:{hashes_by_rel.get(drel, '')}"
+        deps = resolution.resolved_import_deps.get(dm)
+        dm_deps[dm] = f"D:{dm}:{','.join(sorted(deps))}" if deps else ""
+        callers = resolution.incoming_callers.get(dm)
+        dm_callers_list[dm] = tuple(sorted(callers)) if callers else ()
+        specs = resolution.missing_import_specs.get(dm)
+        dm_unres[dm] = tuple(f"U:{dm}:{ts}:{rs}" for ts, rs in specs) if specs else ()
+
     out: Dict[str, Tuple[str, Set[str]]] = {}
+    sinks_set = resolution.modules_with_sinks
     for mid, info in resolution.modules_by_id.items():
-        affecting: Set[str] = set(_forward(mid))
-        for caller_mod in resolution.incoming_callers.get(mid, ()):
-            affecting.update(_forward(caller_mod))
+        if mid in sinks_set:
+            affecting: Set[str] = set(_forward(mid))
+            for caller_mod in _caller_closure(mid):
+                affecting.update(_forward(caller_mod))
+        else:
+            affecting = _forward(mid)
         parts: List[str] = []
         affecting_rels: Set[str] = set()
         for dm in sorted(affecting):
-            dinfo = resolution.modules_by_id.get(dm)
-            if dinfo is None:
+            dm_info = resolution.modules_by_id.get(dm)
+            if dm_info is None:
                 continue
-            drel = dinfo.rel_path
-            affecting_rels.add(drel)
-            parts.append(f"M:{dm}:{drel}:{hashes_by_rel.get(drel, '')}")
-        for target_spec, reason in resolution.missing_import_specs.get(mid, ()):
-            parts.append(f"U:{target_spec}:{reason}")
+            affecting_rels.add(dm_info.rel_path)
+            parts.append(dm_meta[dm])
+            d_str = dm_deps[dm]
+            if d_str:
+                parts.append(d_str)
+            c_tup = dm_callers_list[dm]
+            if c_tup:
+                c_filt = [c for c in c_tup if c in affecting]
+                if c_filt:
+                    parts.append(f"C:{dm}:{','.join(c_filt)}")
+            u_tup = dm_unres[dm]
+            if u_tup:
+                parts.extend(u_tup)
         digest = hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
         out[info.rel_path] = (digest, affecting_rels)
     return out
+
+
+def get_interprocedural_active_modules(
+    resolution: _ProjectModuleResolution,
+    target_modules: Optional[Set[str]] = None,
+) -> Tuple[Set[str], Set[str]]:
+    """Return ``(walk_mods, active_mods)`` for dirty/target modules via transitive closures."""
+    all_mods = set(resolution.modules_by_id.keys())
+    target_mods = set(target_modules) if target_modules is not None else set(all_mods)
+
+    walk_mods: Set[str] = set(target_mods)
+    w_queue: List[str] = [m for m in target_mods if m in resolution.modules_with_sinks]
+    while w_queue:
+        cur = w_queue.pop()
+        for caller_m in resolution.incoming_callers.get(cur, ()):
+            if caller_m in all_mods and caller_m not in walk_mods:
+                walk_mods.add(caller_m)
+                w_queue.append(caller_m)
+
+    active_mods: Set[str] = set(walk_mods)
+    queue: List[str] = list(active_mods)
+    while queue:
+        cur = queue.pop()
+        for nxt in resolution.resolved_import_deps.get(cur, ()):
+            if nxt in all_mods and nxt not in active_mods:
+                active_mods.add(nxt)
+                queue.append(nxt)
+    return walk_mods, active_mods
 
 
 def analyze_python_project_interprocedural(
@@ -5214,21 +6581,12 @@ def analyze_python_project_interprocedural(
 ) -> InterproceduralStats:
     """Run cross-module SCC-based interprocedural analysis over resolved project ASTs."""
     non_content = set(non_content_tokens)
-    all_mods = set(resolution.modules_by_id.keys())
-    target_mods = set(target_modules) if target_modules is not None else set(all_mods)
-
-    walk_mods: Set[str] = set(target_mods)
-    for m in target_mods:
-        walk_mods.update(resolution.incoming_callers.get(m, ()))
-
-    active_mods: Set[str] = set(walk_mods)
-    queue: List[str] = list(active_mods)
-    while queue:
-        cur = queue.pop()
-        for nxt in resolution.resolved_import_deps.get(cur, ()):
-            if nxt in all_mods and nxt not in active_mods:
-                active_mods.add(nxt)
-                queue.append(nxt)
+    target_mods = (
+        set(target_modules)
+        if target_modules is not None
+        else set(resolution.modules_by_id.keys())
+    )
+    walk_mods, active_mods = get_interprocedural_active_modules(resolution, target_mods)
 
     shared_summaries: Dict[str, _FunctionSummary] = {}
     shared_walkers: Dict[str, _PythonDataflowWalker] = {}
@@ -5244,6 +6602,7 @@ def analyze_python_project_interprocedural(
 
     for mid in sorted(active_mods):
         info = resolution.modules_by_id[mid]
+        assert info.tree is not None, f"AST tree not attached for active module {mid}"
         content_aliases, collection_aliases = scan_python_content_imports(info.tree)
         mod_acc = accs_by_file.get(info.rel_path) or _SummaryCollectorAcc()
         walker = _PythonDataflowWalker(
@@ -5266,20 +6625,60 @@ def analyze_python_project_interprocedural(
             accs_by_file=accs_by_file,
         )
         walker.functions = dict(info.unique_fns)
+        walker._flow_imports = {
+            k: v
+            for k, v in info.name_bindings.items()
+            if k not in info.rebound_names
+        }
+        walker._flow_prefixes = {
+            k: v
+            for k, v in info.prefix_bindings.items()
+            if k[0] not in info.rebound_names
+        }
         shared_walkers[mid] = walker
 
-    # Resolve immutable module constants across module boundaries (multi-pass for re-exports)
-    for _pass in range(3):
-        changed_c = False
-        for mid in sorted(active_mods):
-            info = resolution.modules_by_id[mid]
-            prev_keys = set(shared_module_consts.get(mid, {}).keys())
-            shared_walkers[mid]._collect_immutable_module_consts(info.tree)
-            new_keys = set(shared_module_consts.get(mid, {}).keys())
-            if new_keys != prev_keys:
-                changed_c = True
-        if not changed_c:
-            break
+    # Resolve immutable module constants bottom-up in topological dependency order
+    topo_consts: List[str] = []
+    seen_t: Set[str] = set()
+
+    def _visit_const_mod(m: str) -> None:
+        if m in seen_t or m not in active_mods:
+            return
+        seen_t.add(m)
+        for dep_m in sorted(resolution.resolved_import_deps.get(m, ())):
+            _visit_const_mod(dep_m)
+        if resolution.modules_by_id[m].const_candidates:
+            topo_consts.append(m)
+
+    for m in sorted(active_mods):
+        _visit_const_mod(m)
+
+    if topo_consts:
+        max_const_passes = max(3, len(topo_consts) + 1)
+        changed_mods: Set[str] = set(topo_consts)
+        for p_idx in range(max_const_passes):
+            next_changed: Set[str] = set()
+            for mid in topo_consts:
+                if p_idx > 0 and not any(
+                    d in changed_mods for d in resolution.resolved_import_deps.get(mid, ())
+                ):
+                    continue
+                info = resolution.modules_by_id[mid]
+                assert info.tree is not None
+                prev_vals = {
+                    k: _val_output_summary(v)
+                    for k, v in shared_module_consts.get(mid, {}).items()
+                }
+                shared_walkers[mid]._collect_immutable_module_consts(info.tree)
+                new_vals = {
+                    k: _val_output_summary(v)
+                    for k, v in shared_module_consts.get(mid, {}).items()
+                }
+                if new_vals != prev_vals:
+                    next_changed.add(mid)
+            if not next_changed:
+                break
+            changed_mods = next_changed
 
     # Bottom-up SCC summarization across modules
     cg = resolution.call_graph
@@ -5394,9 +6793,16 @@ def analyze_python_project_interprocedural(
     for mid in sorted(walk_mods):
         walker = shared_walkers[mid]
         info = resolution.modules_by_id[mid]
+        assert info.tree is not None
         walker._dynamic_shadowed = set()
-        env: Dict[str, AbstractVal] = {}
-        walker._walk_stmts_flow(info.tree.body, env, return_vals=None, is_module_top=True)
+        walker._flow_imports = {}
+        walker._flow_prefixes = {}
+        walker._in_module_top_level = True
+        try:
+            env: Dict[str, AbstractVal] = {}
+            walker._walk_stmts_flow(info.tree.body, env, return_vals=None, is_module_top=True)
+        finally:
+            walker._in_module_top_level = False
 
     # Emit static refs & uncalled-function sink diagnostics for target modules
     for ckey, (mid, fname) in resolution.fn_key_to_loc.items():

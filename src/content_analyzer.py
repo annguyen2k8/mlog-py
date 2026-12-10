@@ -29,12 +29,15 @@ from .content_dataflow import (
     InferenceStatus,
     InterproceduralStats,
     ProvenanceKind,
+    _attach_module_tree,
+    _extract_local_module_static,
     analyze_mlog_with_dataflow,
     analyze_python_project_interprocedural,
     analyze_python_with_dataflow,
     build_call_graph,
     build_project_call_graph,
     compute_project_dependency_fingerprints,
+    get_interprocedural_active_modules,
     resolve_project_modules,
 )
 from .content_explain import (
@@ -1298,6 +1301,8 @@ def _analyze_project_internal(
     if cache_obj is not None and cache_obj._batch_depth == 0:
         cache_obj.reset_run_counters()
 
+    root_prefix = (root_path.as_posix().rstrip("/") + "/") if root_path is not None else ""
+
     batch_ctx = (
         cache_obj.batch(default_root=default_cache_root)
         if cache_obj is not None
@@ -1305,18 +1310,25 @@ def _analyze_project_internal(
     )
     with batch_ctx:
         if effective_interproc:
+            raw_loaded: List[Tuple[Path, str, str, str, str]] = []
             loaded_entries: List[Tuple[Path, str, str, str, str]] = []
             parsed_py_trees: Dict[str, ast.Module] = {}
+            static_inputs: Dict[str, Any] = {}
             hashes_by_rel: Dict[str, str] = {}
+            py_texts: Dict[str, str] = {}
             py_abs_paths: List[Path] = []
             py_rel_to_path: Dict[str, Path] = {}
 
             for fpath in candidate_files:
-                display_path = (
-                    fpath.relative_to(root_path).as_posix()
-                    if root_path is not None
-                    else fpath.as_posix()
-                )
+                if root_path is not None:
+                    fp_posix = fpath.as_posix()
+                    display_path = (
+                        fp_posix[len(root_prefix):]
+                        if fp_posix.startswith(root_prefix)
+                        else fpath.relative_to(root_path).as_posix()
+                    )
+                else:
+                    display_path = fpath.as_posix()
                 try:
                     text = fpath.read_text(encoding="utf-8")
                 except (OSError, UnicodeDecodeError) as exc:
@@ -1331,22 +1343,11 @@ def _analyze_project_internal(
                 mode = "mlog" if fpath.suffix.lower() == ".mlog" else "python"
                 content_hash = hash_source_content(text)
                 if mode == "python":
-                    try:
-                        tree = ast.parse(text, filename=display_path)
-                    except Exception as exc:
-                        skipped.append(
-                            SkippedFile(
-                                path=display_path,
-                                reason="parse_error",
-                                message=str(exc),
-                            )
-                        )
-                        continue
-                    parsed_py_trees[display_path] = tree
                     hashes_by_rel[display_path] = content_hash
+                    py_texts[display_path] = text
                     py_abs_paths.append(fpath)
                     py_rel_to_path[display_path] = fpath
-                loaded_entries.append((fpath, display_path, text, mode, content_hash))
+                raw_loaded.append((fpath, display_path, text, mode, content_hash))
 
             mod_path_aliases: Optional[Dict[str, str]] = None
             if root_path is None and py_abs_paths:
@@ -1366,9 +1367,44 @@ def _analyze_project_internal(
                 except ValueError:
                     mod_path_aliases = None
 
+            for fpath, display_path, text, mode, content_hash in raw_loaded:
+                if mode == "python":
+                    mod_rel = (
+                        mod_path_aliases.get(display_path, display_path)
+                        if mod_path_aliases
+                        else display_path
+                    )
+                    cached_static = (
+                        cache_obj.get_module_static(display_path, mod_rel, content_hash)
+                        if cache_obj is not None
+                        else None
+                    )
+                    if cached_static is not None:
+                        static_inputs[display_path] = cached_static
+                    else:
+                        try:
+                            tree = ast.parse(text, filename=display_path)
+                        except Exception as exc:
+                            skipped.append(
+                                SkippedFile(
+                                    path=display_path,
+                                    reason="parse_error",
+                                    message=str(exc),
+                                )
+                            )
+                            hashes_by_rel.pop(display_path, None)
+                            py_texts.pop(display_path, None)
+                            continue
+                        parsed_py_trees[display_path] = tree
+                        sdata = _extract_local_module_static(display_path, mod_rel, tree)
+                        static_inputs[display_path] = sdata
+                        if cache_obj is not None:
+                            cache_obj.put_module_static(display_path, mod_rel, content_hash, sdata)
+                loaded_entries.append((fpath, display_path, text, mode, content_hash))
+
             resolution = (
-                resolve_project_modules(parsed_py_trees, module_path_aliases=mod_path_aliases)
-                if parsed_py_trees
+                resolve_project_modules(static_inputs, module_path_aliases=mod_path_aliases)
+                if static_inputs
                 else None
             )
             if resolution is not None:
@@ -1476,6 +1512,17 @@ def _analyze_project_internal(
 
             if resolution is not None:
                 if missed_mod_ids:
+                    _walk_mods, active_mods = get_interprocedural_active_modules(
+                        resolution, missed_mod_ids
+                    )
+                    for mid in active_mods:
+                        minfo = resolution.modules_by_id[mid]
+                        if minfo.tree is None:
+                            mtree = parsed_py_trees.get(minfo.rel_path)
+                            if mtree is None:
+                                mtree = ast.parse(py_texts[minfo.rel_path], filename=minfo.rel_path)
+                                parsed_py_trees[minfo.rel_path] = mtree
+                            _attach_module_tree(minfo, mtree)
                     project_ip_stats = analyze_python_project_interprocedural(
                         resolution,
                         acc_by_rel,
@@ -1538,11 +1585,15 @@ def _analyze_project_internal(
                     content_to_files.setdefault(key, []).append(display_path)
         else:
             for fpath in candidate_files:
-                display_path = (
-                    fpath.relative_to(root_path).as_posix()
-                    if root_path is not None
-                    else fpath.as_posix()
-                )
+                if root_path is not None:
+                    fp_posix = fpath.as_posix()
+                    display_path = (
+                        fp_posix[len(root_prefix):]
+                        if fp_posix.startswith(root_prefix)
+                        else fpath.relative_to(root_path).as_posix()
+                    )
+                else:
+                    display_path = fpath.as_posix()
                 try:
                     text = fpath.read_text(encoding="utf-8")
                 except (OSError, UnicodeDecodeError) as exc:

@@ -2357,6 +2357,7 @@ class AnalysisCache:
         self._validation_mem: "OrderedDict[str, Tuple[str, ContentValidationReport]]" = (
             OrderedDict()
         )
+        self._module_static_mem: "OrderedDict[Tuple[str, str, str], Any]" = OrderedDict()
         self._snapshots: Dict[str, Dict[str, str]] = {}
         self.last_stats: Optional[CacheStats] = None
 
@@ -2844,6 +2845,40 @@ class AnalysisCache:
         while len(self._validation_mem) > max(1, self.options.max_entries):
             self._validation_mem.popitem(last=False)
 
+    def get_module_static(
+        self,
+        rel_path: str,
+        mod_rel: str,
+        content_hash: str,
+    ) -> Optional[Any]:
+        """Return cached AST-free local static module summary if enabled."""
+        if not self.options.enabled:
+            return None
+        key = (rel_path, mod_rel, content_hash)
+        with self._lock:
+            val = self._module_static_mem.get(key)
+            if val is not None:
+                self._module_static_mem.move_to_end(key)
+            return val
+
+    def put_module_static(
+        self,
+        rel_path: str,
+        mod_rel: str,
+        content_hash: str,
+        data: Any,
+    ) -> None:
+        """Store an AST-free local static module summary in bounded LRU."""
+        if not self.options.enabled:
+            return
+        key = (rel_path, mod_rel, content_hash)
+        cap = max(256, self.options.max_entries)
+        with self._lock:
+            self._module_static_mem[key] = data
+            self._module_static_mem.move_to_end(key)
+            while len(self._module_static_mem) > cap:
+                self._module_static_mem.popitem(last=False)
+
     def invalidate(
         self,
         path: Union[str, Path],
@@ -2863,6 +2898,14 @@ class AnalysisCache:
                 for k in keys_to_del:
                     cache_dict.pop(k, None)
                     removed += 1
+
+            static_keys_to_del = [
+                sk
+                for sk in self._module_static_mem
+                if sk[0] == target_key or sk[0].endswith("/" + target_key)
+            ]
+            for sk in static_keys_to_del:
+                self._module_static_mem.pop(sk, None)
 
             self._pending_json_entries = [
                 e
@@ -2900,6 +2943,7 @@ class AnalysisCache:
         with self._lock:
             self._analysis_mem.clear()
             self._validation_mem.clear()
+            self._module_static_mem.clear()
             self._snapshots.clear()
             self._pending_json_entries.clear()
             self._pending_sqlite_entries.clear()
