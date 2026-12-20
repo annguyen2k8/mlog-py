@@ -43,6 +43,7 @@ JVM_TEST_MODULES = {
     "test_loop_jvm_differential",
     "test_milestone_a_jvm",
     "test_milestone_b_jvm",
+    "test_milestone_c_jvm",
 }
 
 

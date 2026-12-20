@@ -1,0 +1,705 @@
+"""Unit tests for Milestone C IR Peephole & CFG Optimizer passes (C1-C4)."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from mlog import compile_py, main
+from mlog.decompiler import decompile
+from mlog.emitter import Emitter
+from mlog.errors import CompileError
+from mlog.ir import IRJump, IRLabel, IROp, IRRaw, IRSet
+from mlog.optimizer import (
+    FallthroughJumpEliminationPass,
+    IROptimizerPipeline,
+    JumpThreadingPass,
+    PassThroughOptimizer,
+    SelfCopyEliminationPass,
+    SingleUseTempPropagationPass,
+    TempRegisterReusePass,
+    analyze_liveness,
+    build_ir_cfg,
+)
+
+
+class TestC1FallthroughJumpElimination(unittest.TestCase):
+    """Tests for Stage C1: FallthroughJumpEliminationPass."""
+
+    def test_direct_fallthrough_eliminated(self):
+        ir = [
+            IRSet(to="x", from_="1"),
+            IRJump(target="L_next", cond="always", a="0", b="0"),
+            IRLabel(name="L_next"),
+            IRSet(to="y", from_="2"),
+        ]
+        out = FallthroughJumpEliminationPass().optimize(ir)
+        mlog, _ = Emitter(out).emit()
+        self.assertEqual(mlog.strip().splitlines(), ["set x 1", "set y 2"])
+
+    def test_fallthrough_through_consecutive_labels_and_chained_jumps(self):
+        ir = [
+            IRJump(target="L2", cond="always", a="0", b="0"),
+            IRJump(target="L1", cond="always", a="0", b="0"),
+            IRLabel(name="L1"),
+            IRLabel(name="L2"),
+            IRSet(to="x", from_="42"),
+            IRJump(target="L_eof", cond="always", a="0", b="0"),
+            IRLabel(name="L_eof"),
+        ]
+        out = FallthroughJumpEliminationPass().optimize(ir)
+        mlog, label_table = Emitter(out).emit()
+        self.assertEqual(mlog.strip().splitlines(), ["set x 42"])
+        self.assertEqual(label_table["L1"], 0)
+        self.assertEqual(label_table["L2"], 0)
+        self.assertEqual(label_table["L_eof"], 1)
+
+    def test_empty_basic_blocks_preserved_and_fallthrough_removed(self):
+        src = (
+            "if a > 0:\n"
+            "    x = 1\n"
+            "else:\n"
+            "    pass\n"
+            "y = 2\n"
+        )
+        res_base = compile_py(src, optimize=False)
+        res_opt = compile_py(src, optimize=True)
+        self.assertIn("always 0 0", res_base.mlog)
+        self.assertNotIn("always 0 0", res_opt.mlog)
+        self.assertEqual(
+            res_opt.mlog.strip().splitlines(),
+            ["jump 2 lessThanEq a 0", "set x 1", "set y 2"],
+        )
+
+    def test_conditional_jump_to_next_instruction_preserved(self):
+        ir = [
+            IRJump(target="L_next", cond="equal", a="x", b="0"),
+            IRLabel(name="L_next"),
+            IRSet(to="y", from_="1"),
+        ]
+        out = FallthroughJumpEliminationPass().optimize(ir)
+        mlog, _ = Emitter(out).emit()
+        self.assertEqual(
+            mlog.strip().splitlines(),
+            ["jump 1 equal x 0", "set y 1"],
+        )
+
+    def test_non_fallthrough_jump_preserved(self):
+        ir = [
+            IRJump(target="L_far", cond="always", a="0", b="0"),
+            IRSet(to="x", from_="1"),
+            IRLabel(name="L_far"),
+            IRSet(to="y", from_="2"),
+        ]
+        out = FallthroughJumpEliminationPass().optimize(ir)
+        mlog, _ = Emitter(out).emit()
+        self.assertEqual(
+            mlog.strip().splitlines(),
+            ["jump 2 always 0 0", "set x 1", "set y 2"],
+        )
+
+    def test_function_return_labels_preserved(self):
+        src = (
+            "def f(v):\n"
+            "    if v > 0:\n"
+            "        return v + 1\n"
+            "    else:\n"
+            "        pass\n"
+            "    return 0\n"
+            "r = f(5)\n"
+        )
+        res_opt = compile_py(src, allow_functions=True, optimize=True)
+        ret_labels = [k for k in res_opt.label_table if k.startswith("__ret_f_")]
+        self.assertEqual(len(ret_labels), 1)
+        # Return address label must still point to the instruction right after call jump
+        self.assertIn(f"set __ret_f {res_opt.label_table[ret_labels[0]]}", res_opt.mlog)
+        self.assertIn("set @counter __ret_f", res_opt.mlog)
+
+    def test_loop_headers_latches_and_trailing_break(self):
+        # Back-edge latch jump must never be removed
+        src_loop = "s = 0\nfor i in range(5):\n    s += i\n"
+        res_loop = compile_py(src_loop, optimize=True)
+        self.assertIn("jump 2 lessThan i 5", res_loop.mlog)
+
+        # while True with trailing break at EOF removes fallthrough break jump
+        src_wt = (
+            "i = 0\n"
+            "while True:\n"
+            "    i += 1\n"
+            "    if i < 3:\n"
+            "        continue\n"
+            "    break\n"
+        )
+        res_base = compile_py(src_wt, optimize=False)
+        res_opt = compile_py(src_wt, optimize=True)
+        self.assertEqual(len(res_base.mlog.strip().splitlines()), 5)
+        self.assertEqual(
+            res_opt.mlog.strip().splitlines(),
+            [
+                "set i 0",
+                "op add i i 1",
+                "jump 4 greaterThanEq i 3",
+                "jump 1 always 0 0",
+            ],
+        )
+
+    def test_preserves_counter_and_numeric_jump_layouts(self):
+        ir_counter = [
+            IRSet(to="saved", from_="@counter"),
+            IRJump(target="L_next", cond="always", a="0", b="0"),
+            IRLabel(name="L_next"),
+            IRSet(to="x", from_="1"),
+        ]
+        out_counter = FallthroughJumpEliminationPass().optimize(ir_counter)
+        self.assertEqual(len(out_counter), len(ir_counter))
+
+        ir_num = [
+            IRJump(target="2", cond="always", a="0", b="0"),
+            IRJump(target="L_next", cond="always", a="0", b="0"),
+            IRLabel(name="L_next"),
+            IRSet(to="x", from_="1"),
+        ]
+        out_num = FallthroughJumpEliminationPass().optimize(ir_num)
+        self.assertEqual(len(out_num), len(ir_num))
+
+    def test_decompiler_roundtrip_c1(self):
+        src1 = "if a > 0:\n    x = 1\nelse:\n    pass\ny = 2\n"
+        mlog1 = compile_py(src1, optimize=True).mlog
+        py1 = decompile(mlog1)
+        self.assertNotIn("[UNSTRUCTURED REGION]", py1)
+        self.assertEqual(compile_py(py1).mlog.strip(), mlog1.strip())
+
+        src2 = "i = 0\nwhile True:\n    i += 1\n    if i < 3:\n        continue\n    break\n"
+        mlog2 = compile_py(src2, optimize=True).mlog
+        py2 = decompile(mlog2)
+        self.assertNotIn("[UNSTRUCTURED REGION]", py2)
+        self.assertTrue(compile_py(py2).mlog.strip())
+
+    def test_passthrough_unchanged_by_default(self):
+        src = "if a > 0:\n    x = 1\nelse:\n    pass\ny = 2\n"
+        res_default = compile_py(src)
+        res_false = compile_py(src, optimize=False)
+        self.assertEqual(res_default.mlog, res_false.mlog)
+        self.assertIn("always 0 0", res_default.mlog)
+        self.assertEqual(PassThroughOptimizer().optimize(res_default.ir), res_default.ir)
+
+
+class TestC2JumpThreading(unittest.TestCase):
+    """Tests for Stage C2: JumpThreadingPass."""
+
+    def test_simple_jump_chain(self):
+        ir = [
+            IRJump(target="B", cond="always", a="0", b="0"),
+            IRSet(to="skipped", from_="1"),
+            IRLabel(name="B"),
+            IRJump(target="C", cond="always", a="0", b="0"),
+            IRSet(to="also_skipped", from_="2"),
+            IRLabel(name="C"),
+            IRSet(to="out", from_="3"),
+        ]
+        out = JumpThreadingPass().optimize(ir)
+        self.assertEqual(out[0].target, "C")
+
+    def test_multiple_intermediate_labels(self):
+        ir = [
+            IRJump(target="B1", cond="always", a="0", b="0"),
+            IRSet(to="x", from_="1"),
+            IRLabel(name="B1"),
+            IRLabel(name="B2"),
+            IRJump(target="C1", cond="always", a="0", b="0"),
+            IRSet(to="y", from_="2"),
+            IRLabel(name="C1"),
+            IRLabel(name="C2"),
+            IRJump(target="D", cond="always", a="0", b="0"),
+            IRSet(to="z", from_="3"),
+            IRLabel(name="D"),
+            IRSet(to="done", from_="4"),
+        ]
+        out = JumpThreadingPass().optimize(ir)
+        self.assertEqual(out[0].target, "D")
+        self.assertEqual(out[4].target, "D")
+
+    def test_cyclic_jumps_terminate_and_are_idempotent(self):
+        # Self-loop and 2-node pure jump cycle must terminate without oscillation
+        ir = [
+            IRJump(target="L1", cond="always", a="0", b="0"),
+            IRLabel(name="L1"),
+            IRJump(target="L2", cond="always", a="0", b="0"),
+            IRLabel(name="L2"),
+            IRJump(target="L1", cond="always", a="0", b="0"),
+            IRLabel(name="L_self"),
+            IRJump(target="L_self", cond="always", a="0", b="0"),
+        ]
+        p = JumpThreadingPass()
+        out1 = p.optimize(ir)
+        out2 = p.optimize(out1)
+        self.assertEqual(out1, out2)
+        self.assertEqual(out1[0].target, "L1")
+        self.assertEqual(out1[2].target, "L2")
+        self.assertEqual(out1[4].target, "L1")
+        self.assertEqual(out1[6].target, "L_self")
+
+    def test_conditional_jumps_threaded_only_through_unconditional(self):
+        # Conditional jump targeting an unconditional jump IS threaded:
+        ir_ok = [
+            IRJump(target="L1", cond="equal", a="x", b="0"),
+            IRSet(to="y", from_="1"),
+            IRLabel(name="L1"),
+            IRJump(target="L2", cond="always", a="0", b="0"),
+            IRSet(to="y", from_="2"),
+            IRLabel(name="L2"),
+            IRSet(to="z", from_="3"),
+        ]
+        out_ok = JumpThreadingPass().optimize(ir_ok)
+        self.assertEqual(out_ok[0].target, "L2")
+        self.assertEqual(out_ok[0].cond, "equal")
+
+        # Jump targeting a conditional jump MUST NOT bypass the intermediate condition:
+        ir_no = [
+            IRJump(target="L1", cond="always", a="0", b="0"),
+            IRSet(to="x", from_="1"),
+            IRLabel(name="L1"),
+            IRJump(target="L2", cond="lessThan", a="a", b="5"),
+            IRSet(to="y", from_="2"),
+            IRLabel(name="L2"),
+            IRSet(to="z", from_="3"),
+        ]
+        out_no = JumpThreadingPass().optimize(ir_no)
+        self.assertEqual(out_no[0].target, "L1")
+
+    def test_does_not_cross_raw_instructions(self):
+        ir = [
+            IRJump(target="L1", cond="always", a="0", b="0"),
+            IRSet(to="x", from_="1"),
+            IRLabel(name="L1"),
+            IRRaw(opcode="print", args=['"hi"']),
+            IRJump(target="L2", cond="always", a="0", b="0"),
+            IRLabel(name="L2"),
+            IRSet(to="y", from_="2"),
+        ]
+        out = JumpThreadingPass().optimize(ir)
+        self.assertEqual(out[0].target, "L1")
+
+    def test_function_call_and_return_boundaries_preserved(self):
+        ir = [
+            IRSet(to="__ret_f", from_="__ret_f_0"),
+            IRJump(target="__fn_f", cond="always", a="0", b="0"),
+            IRLabel(name="__ret_f_0"),
+            IRJump(target="L_done", cond="always", a="0", b="0"),
+            IRLabel(name="__fn_f"),
+            IRJump(target="__fn_body", cond="always", a="0", b="0"),
+            IRLabel(name="__fn_body"),
+            IRSet(to="__retval_f", from_="1"),
+            IRSet(to="@counter", from_="__ret_f"),
+            IRLabel(name="L_done"),
+            IRSet(to="out", from_="__retval_f"),
+        ]
+        out = JumpThreadingPass().optimize(ir)
+        # Do not thread across __fn_f entry label
+        self.assertEqual(out[1].target, "__fn_f")
+        self.assertEqual(out[0].from_, "__ret_f_0")
+
+    def test_nested_branches_and_loop_break_continue_threaded(self):
+        src_nested = (
+            "if a > 0:\n"
+            "    if b > 0:\n"
+            "        x = 1\n"
+            "    else:\n"
+            "        x = 2\n"
+            "else:\n"
+            "    x = 3\n"
+            "z = 4\n"
+        )
+        res_base = compile_py(src_nested, optimize=False)
+        res_opt = compile_py(src_nested, optimize=True)
+        # Inner if's trailing jump to __if_end_3 -> __if_end_1 (address 7) directly
+        opt_lines = res_opt.mlog.strip().splitlines()
+        self.assertEqual(opt_lines[3], "jump 7 always 0 0")
+        self.assertEqual(opt_lines[5], "jump 7 always 0 0")
+        # Both branches still execute identically and recompile
+        self.assertEqual(len(opt_lines), len(res_base.mlog.strip().splitlines()))
+
+        src_loop = (
+            "if flag:\n"
+            "    for i in range(5):\n"
+            "        if i == 2:\n"
+            "            continue\n"
+            "        if i == 4:\n"
+            "            break\n"
+            "        s += i\n"
+            "else:\n"
+            "    s = -1\n"
+            "done = 1\n"
+        )
+        res_loop_opt = compile_py(src_loop, optimize=True)
+        # break jumps directly to done = 1 instead of intermediate jump to if_end
+        self.assertNotIn("jump 8 always 0 0", res_loop_opt.mlog)
+
+
+class TestC3SelfCopyAndSingleUseTemp(unittest.TestCase):
+    """Tests for Stage C3: SelfCopyEliminationPass and SingleUseTempPropagationPass."""
+
+    def test_self_copy_elimination_and_special_register_guards(self):
+        ir = [
+            IRSet(to="x", from_="x"),
+            IRSet(to="@unit", from_="@unit"),
+            IRSet(to="true", from_="true"),
+            IRRaw(opcode="set", args=["y", "y"]),
+            IRSet(to="z", from_="1"),
+        ]
+        out = SelfCopyEliminationPass().optimize(ir)
+        mlog, _ = Emitter(out).emit()
+        self.assertEqual(
+            mlog.strip().splitlines(),
+            [
+                "set @unit @unit",
+                "set true true",
+                "set y y",
+                "set z 1",
+            ],
+        )
+
+        # @counter self-copy (infinite loop) and layout-sensitive programs are preserved
+        ir_counter = [
+            IRSet(to="x", from_="x"),
+            IRSet(to="@counter", from_="@counter"),
+        ]
+        out_counter = SelfCopyEliminationPass().optimize(ir_counter)
+        self.assertEqual(len(out_counter), 2)
+
+    def test_single_use_temp_forward_and_dest_folding(self):
+        ir = [
+            IRSet(to="__tmp0", from_="5"),
+            IROp(op="add", dest="__tmp1", a="a", b="__tmp0"),
+            IRSet(to="res", from_="__tmp1"),
+            IRRaw(opcode="read", args=["__tmp2", "cell1", "idx"]),
+            IRSet(to="val", from_="__tmp2"),
+            IRSet(to="__tmp3", from_="val"),
+            IRRaw(opcode="print", args=["__tmp3"]),
+        ]
+        out = SingleUseTempPropagationPass().optimize(ir)
+        mlog, _ = Emitter(out).emit()
+        self.assertEqual(
+            mlog.strip().splitlines(),
+            [
+                "op add res a 5",
+                "read val cell1 idx",
+                "print val",
+            ],
+        )
+
+    def test_multiple_use_temporary_preserved(self):
+        ir = [
+            IROp(op="add", dest="__tmp0", a="a", b="1"),
+            IRSet(to="x", from_="__tmp0"),
+            IRSet(to="y", from_="__tmp0"),
+        ]
+        out = SingleUseTempPropagationPass().optimize(ir)
+        self.assertEqual(len(out), 3)
+
+        ir_same_instr = [
+            IRSet(to="__tmp0", from_="5"),
+            IROp(op="mul", dest="z", a="__tmp0", b="__tmp0"),
+        ]
+        out_same = SingleUseTempPropagationPass().optimize(ir_same_instr)
+        self.assertEqual(len(out_same), 2)
+
+    def test_dead_pure_temporary_eliminated_and_side_effect_preserved(self):
+        ir = [
+            IROp(op="add", dest="__tmp0", a="a", b="1"),
+            IRSet(to="__tmp1", from_="42"),
+            IROp(op="rand", dest="__tmp2", a="10", b="0"),
+            IRRaw(opcode="read", args=["__tmp3", "cell1", "0"]),
+            IRSet(to="dead_user", from_="99"),
+        ]
+        out = SingleUseTempPropagationPass().optimize(ir)
+        mlog, _ = Emitter(out).emit()
+        self.assertEqual(
+            mlog.strip().splitlines(),
+            [
+                "op rand __tmp2 10 0",
+                "read __tmp3 cell1 0",
+                "set dead_user 99",
+            ],
+        )
+
+    def test_branch_and_loop_boundaries_not_crossed(self):
+        # Across branch boundary: must NOT propagate __tmp0 into branch body
+        ir_branch = [
+            IRSet(to="__tmp0", from_="x"),
+            IRJump(target="L_else", cond="equal", a="cond", b="0"),
+            IRSet(to="y", from_="__tmp0"),
+            IRLabel(name="L_else"),
+            IRSet(to="z", from_="1"),
+        ]
+        out_branch = SingleUseTempPropagationPass().optimize(ir_branch)
+        self.assertEqual(len(out_branch), len(ir_branch))
+
+        # Across loop header label: must NOT propagate __tmp0 into loop
+        ir_loop = [
+            IRSet(to="__tmp0", from_="10"),
+            IRLabel(name="L_loop"),
+            IROp(op="add", dest="s", a="s", b="__tmp0"),
+            IRJump(target="L_loop", cond="lessThan", a="s", b="100"),
+        ]
+        out_loop = SingleUseTempPropagationPass().optimize(ir_loop)
+        self.assertEqual(len(out_loop), len(ir_loop))
+
+    def test_function_calls_and_intervening_overwrite_guards(self):
+        # Function return value capture in same block IS folded, while
+        # temp defined before a call is NOT propagated across the call.
+        src = (
+            "def inc(v):\n"
+            "    return v + 1\n"
+            "r = inc(x) + inc(y)\n"
+        )
+        res_base = compile_py(src, allow_functions=True, optimize=False)
+        res_opt = compile_py(src, allow_functions=True, optimize=True)
+        # First call capture __tmp0 crosses second call -> preserved;
+        # Second call capture __tmp1 is immediately before op add -> eliminated.
+        self.assertIn("set __tmp0 __retval_inc", res_opt.mlog)
+        self.assertNotIn("set __tmp1 __retval_inc", res_opt.mlog)
+        self.assertLess(
+            len(res_opt.mlog.strip().splitlines()),
+            len(res_base.mlog.strip().splitlines()),
+        )
+
+    def test_raw_mlog_barrier_and_special_registers(self):
+        # Unknown raw opcode acts as barrier; @time / @counter never propagated
+        ir_raw = [
+            IRSet(to="__tmp0", from_="x"),
+            IRRaw(opcode="custom_mod_op", args=["z"]),
+            IRSet(to="y", from_="__tmp0"),
+        ]
+        self.assertEqual(len(SingleUseTempPropagationPass().optimize(ir_raw)), 3)
+
+        ir_special = [
+            IRSet(to="__tmp0", from_="@time"),
+            IRRaw(opcode="wait", args=["1"]),
+            IROp(op="sub", dest="dt", a="@time", b="__tmp0"),
+            IROp(op="add", dest="__tmp1", a="a", b="1"),
+            IRSet(to="@counter", from_="__tmp1"),
+        ]
+        out_spec = SingleUseTempPropagationPass().optimize(ir_special)
+        self.assertEqual(len(out_spec), len(ir_special))
+
+    def test_intervening_write_or_read_blocks_dest_folding(self):
+        # Reading x between producer and set x __tmp0 must block folding
+        ir = [
+            IROp(op="add", dest="__tmp0", a="a", b="1"),
+            IRRaw(opcode="print", args=["x"]),
+            IRSet(to="x", from_="__tmp0"),
+        ]
+        out = SingleUseTempPropagationPass().optimize(ir)
+        self.assertEqual(len(out), 3)
+
+    def test_decompiler_roundtrip_c3(self):
+        src = (
+            "def add1(v):\n"
+            "    return v + 1\n"
+            "a = add1(x) + 2\n"
+            "b = add1(y) + add1(z)\n"
+        )
+        mlog = compile_py(src, allow_functions=True, optimize=True).mlog
+        py = decompile(mlog)
+        self.assertNotIn("[UNSTRUCTURED REGION]", py)
+        self.assertTrue(compile_py(py, allow_functions=True).mlog.strip())
+
+
+class TestC4LivenessAndRegisterReuse(unittest.TestCase):
+    """Tests for Stage C4: CFG, LivenessAnalysis, interference, and TempRegisterReusePass."""
+
+    def test_cfg_and_liveness_across_control_flow_join(self):
+        # __tmp0 defined before branch, used only in then-branch;
+        # __tmp1 defined in else-branch, __tmp2 live across both into merge -> interferes with both.
+        ir = [
+            IROp(op="add", dest="__tmp2", a="x", b="1"),
+            IROp(op="add", dest="__tmp0", a="a", b="2"),
+            IRJump(target="L_else", cond="equal", a="cond", b="0"),
+            IROp(op="mul", dest="r", a="__tmp0", b="3"),
+            IRJump(target="L_end", cond="always", a="0", b="0"),
+            IRLabel(name="L_else"),
+            IROp(op="add", dest="__tmp1", a="b", b="4"),
+            IROp(op="sub", dest="r", a="__tmp1", b="1"),
+            IRLabel(name="L_end"),
+            IROp(op="add", dest="out", a="r", b="__tmp2"),
+        ]
+        liv = analyze_liveness(ir)
+        cfg = liv.cfg
+        self.assertGreaterEqual(len(cfg.blocks), 4)
+        # Entry block has two successors (then and L_else)
+        self.assertEqual(len(cfg.blocks[0].succs), 2)
+        # L_end block has two predecessors (then-jump and L_else fallthrough)
+        end_blk = cfg.blocks[cfg.label_to_block["L_end"]]
+        self.assertEqual(len(end_blk.preds), 2)
+        self.assertIn("__tmp2", end_blk.live_in)
+        # __tmp2 interferes with both __tmp0 and __tmp1; __tmp0 and __tmp1 do NOT interfere
+        self.assertIn("__tmp0", liv.interference["__tmp2"])
+        self.assertIn("__tmp1", liv.interference["__tmp2"])
+        self.assertNotIn("__tmp1", liv.interference["__tmp0"])
+
+        out = TempRegisterReusePass().optimize(ir)
+        # __tmp0 and __tmp1 can safely share __tmp1/__tmp0 while __tmp2 stays distinct
+        used_tmps = {
+            tok
+            for ins in out
+            for tok in ([ins.dest, ins.a, ins.b] if isinstance(ins, IROp) else [])
+            if tok.startswith("__tmp")
+        }
+        self.assertEqual(len(used_tmps), 2)
+
+    def test_loop_back_edge_preserves_loop_carried_temp(self):
+        # __tmp0 is computed before loop and used inside loop -> must interfere with __tmp1 inside loop
+        ir = [
+            IROp(op="add", dest="__tmp0", a="n", b="1"),
+            IRSet(to="i", from_="0"),
+            IRLabel(name="L_loop"),
+            IROp(op="mul", dest="__tmp1", a="i", b="2"),
+            IROp(op="add", dest="s", a="s", b="__tmp1"),
+            IROp(op="add", dest="i", a="i", b="1"),
+            IRJump(target="L_loop", cond="lessThan", a="i", b="__tmp0"),
+        ]
+        liv = analyze_liveness(ir)
+        loop_blk = liv.cfg.blocks[liv.cfg.label_to_block["L_loop"]]
+        self.assertIn("__tmp0", loop_blk.live_in)
+        self.assertIn("__tmp0", loop_blk.live_out)
+        self.assertIn("__tmp1", liv.interference["__tmp0"])
+
+        out = TempRegisterReusePass().optimize(ir)
+        # __tmp0 and __tmp1 MUST remain distinct registers
+        self.assertEqual(out[0].dest, "__tmp0")
+        self.assertEqual(out[3].dest, "__tmp1")
+
+    def test_function_call_return_edges_prevent_clobbering_live_temp(self):
+        # __tmp0 is live across call to f(); __tmp1 inside f() MUST interfere with __tmp0
+        ir = [
+            IRJump(target="__main", cond="always", a="0", b="0"),
+            IRLabel(name="__fn_f"),
+            IROp(op="mul", dest="__tmp1", a="p", b="2"),
+            IROp(op="add", dest="__retval_f", a="__tmp1", b="1"),
+            IRSet(to="@counter", from_="__ret_f"),
+            IRLabel(name="__main"),
+            IROp(op="add", dest="__tmp0", a="x", b="5"),
+            IRSet(to="p", from_="y"),
+            IRSet(to="__ret_f", from_="__ret_f_0"),
+            IRJump(target="__fn_f", cond="always", a="0", b="0"),
+            IRLabel(name="__ret_f_0"),
+            IROp(op="add", dest="res", a="__tmp0", b="__retval_f"),
+        ]
+        liv = analyze_liveness(ir)
+        self.assertIn("__tmp1", liv.interference["__tmp0"])
+        out = TempRegisterReusePass().optimize(ir)
+        # Both __tmp0 and __tmp1 stay distinct
+        self.assertNotEqual(out[2].dest, out[6].dest)
+
+    def test_sequential_disjoint_temps_reused_and_idempotent(self):
+        ir = [
+            IROp(op="add", dest="__tmp0", a="a", b="1"),
+            IROp(op="sub", dest="__tmp1", a="b", b="2"),
+            IROp(op="mul", dest="r1", a="__tmp0", b="__tmp1"),
+            IROp(op="add", dest="__tmp2", a="c", b="3"),
+            IROp(op="sub", dest="__tmp3", a="d", b="4"),
+            IROp(op="mul", dest="r2", a="__tmp2", b="__tmp3"),
+        ]
+        p = TempRegisterReusePass()
+        out1 = p.optimize(ir)
+        out2 = p.optimize(out1)
+        self.assertEqual(out1, out2)
+        self.assertEqual(out1[3].dest, "__tmp0")
+        self.assertEqual(out1[4].dest, "__tmp1")
+
+    def test_opaque_raw_barrier_pins_live_temps_and_special_vars_untouched(self):
+        ir = [
+            IROp(op="add", dest="__tmp0", a="x", b="1"),
+            IRRaw(opcode="custom_mod", args=["z"]),
+            IROp(op="add", dest="r1", a="__tmp0", b="2"),
+            IROp(op="add", dest="__tmp1", a="y", b="3"),
+            IROp(op="add", dest="r2", a="__tmp1", b="4"),
+        ]
+        liv = analyze_liveness(ir)
+        self.assertIn("__tmp0", liv.pinned_temps)
+        out = TempRegisterReusePass().optimize(ir)
+        # __tmp0 is pinned across the unknown raw instruction, so __tmp1 cannot reuse __tmp0
+        self.assertEqual(out[0].dest, "__tmp0")
+        self.assertNotEqual(out[3].dest, "__tmp0")
+
+    def test_uninitialized_temp_and_multi_output_raw_interference(self):
+        # Live-in at entry -> pinned
+        ir_entry = [
+            IROp(op="add", dest="x", a="__tmp5", b="1"),
+            IROp(op="add", dest="__tmp0", a="y", b="2"),
+            IRSet(to="z", from_="__tmp0"),
+        ]
+        liv_entry = analyze_liveness(ir_entry)
+        self.assertIn("__tmp5", liv_entry.pinned_temps)
+
+        # Multi-output unpackcolor: all 4 outputs interfere with each other and input
+        ir_unpack = [
+            IRRaw(opcode="unpackcolor", args=["__tmp0", "__tmp1", "__tmp2", "__tmp3", "__tmp4"]),
+            IRRaw(opcode="print", args=["__tmp0"]),
+        ]
+        liv_unpack = analyze_liveness(ir_unpack)
+        for t in ("__tmp1", "__tmp2", "__tmp3", "__tmp4"):
+            self.assertIn(t, liv_unpack.interference["__tmp0"])
+
+    def test_pipeline_idempotence_and_temp_reduction(self):
+        src = (
+            "def f(a, b):\n"
+            "    return (a + 1) * (b + 2)\n"
+            "total = 0\n"
+            "for i in range(4):\n"
+            "    if i % 2 == 0:\n"
+            "        total += (i + 1) * (i + 2) + f(i, i + 1)\n"
+            "    else:\n"
+            "        pass\n"
+        )
+        res_base = compile_py(src, allow_functions=True, optimize=False)
+        res_opt = compile_py(src, allow_functions=True, optimize=True)
+        pipeline = IROptimizerPipeline()
+        ir_once = pipeline.optimize(res_base.ir)
+        ir_twice = pipeline.optimize(ir_once)
+        self.assertEqual(ir_once, ir_twice)
+
+        base_tmps = {t for t in res_base.mlog.split() if t.startswith("__tmp")}
+        opt_tmps = {t for t in res_opt.mlog.split() if t.startswith("__tmp")}
+        self.assertLess(len(opt_tmps), len(base_tmps))
+
+    def test_decompiler_roundtrip_c4_pipeline(self):
+        src = (
+            "x = (a + 1) * (b + 2)\n"
+            "y = (c + 3) * (d + 4)\n"
+            "z = (e + 5) * (f + 6)\n"
+        )
+        mlog = compile_py(src, optimize=True).mlog
+        py = decompile(mlog)
+        self.assertNotIn("[UNSTRUCTURED REGION]", py)
+        self.assertTrue(compile_py(py).mlog.strip())
+
+    def test_cli_optimize_flag(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src_path = Path(tmpdir) / "prog.py"
+            out_base = Path(tmpdir) / "base.mlog"
+            out_opt = Path(tmpdir) / "opt.mlog"
+            src_path.write_text(
+                "x = (a + 1) * (b + 2)\ny = (c + 3) * (d + 4)\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(main(["compile", str(src_path), "-o", str(out_base), "--no-clipboard"]), 0)
+            self.assertEqual(main(["compile", str(src_path), "-o", str(out_opt), "-O", "--no-clipboard"]), 0)
+            base_tmps = {t for t in out_base.read_text(encoding="utf-8").split() if t.startswith("__tmp")}
+            opt_tmps = {t for t in out_opt.read_text(encoding="utf-8").split() if t.startswith("__tmp")}
+            self.assertLess(len(opt_tmps), len(base_tmps))
+
+    def test_recursion_still_rejected_with_optimize_true(self):
+        src = (
+            "def f(n):\n"
+            "    if n <= 0:\n"
+            "        return 0\n"
+            "    return f(n - 1)\n"
+            "r = f(3)\n"
+        )
+        with self.assertRaises(CompileError):
+            compile_py(src, allow_functions=True, optimize=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -124,7 +124,7 @@ from .metadata import (
     _rt_weatherset as weatherset,
     _rt_write as write,
 )
-from .optimizer import PassThroughOptimizer
+from .optimizer import IROptimizerPipeline, PassThroughOptimizer
 from .parser import parse_and_validate
 from .validator import MlogValidator, ValidationError
 from .comments import transform_comments_to_print
@@ -259,8 +259,8 @@ def compile_py(
     )
     ir = compiler.compile(tree)
 
-    # 3. Optimize (Phase 1: PassThrough)
-    optimizer = PassThroughOptimizer()
+    # 3. Optimize IR (PassThrough when optimize=False)
+    optimizer = IROptimizerPipeline() if optimize else PassThroughOptimizer()
     ir = optimizer.optimize(ir)
 
     # 4. Two-pass emit & label resolution
@@ -335,6 +335,7 @@ def _cli_compile(args: argparse.Namespace) -> int:
         result = compile_py(
             source=source,
             filename=filename,
+            optimize=getattr(args, "optimize", False),
             validate=not args.no_validate,
             allow_functions=not args.no_functions,
             fold_constants=not getattr(args, "no_fold_constants", False),
@@ -794,6 +795,13 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         "--mindustry",
         action="store_true",
         help="Validate generated mlog using Mindustry's actual engine (requires Java)",
+    )
+    compile_p.add_argument(
+        "-O",
+        "--optimize",
+        dest="optimize",
+        action="store_true",
+        help="Enable IR peephole and CFG optimization passes",
     )
     compile_p.add_argument(
         "--no-fold-constants",
