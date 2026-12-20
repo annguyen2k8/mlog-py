@@ -179,22 +179,33 @@ class TestDecompilerControlFlowRealWorld(unittest.TestCase):
                 orig_mlog = f.read()
 
             py_code = decompile(orig_mlog)
-            self.assertNotIn("[UNSTRUCTURED REGION]", py_code)
 
             if name == "gamehandle":
-                self.assertTrue("hasMine != 1" in py_code or "not hasMine" in py_code)
+                # ADR-004: Loop 1 structures cleanly; Loops 2 & 3 have exit gaps
+                # skipping `stop` instructions ([29, 31) and [48, 49)), so the
+                # decompiler must preserve them as UnstructuredNode regions.
+                self.assertIn("while i < tiles:", py_code)
+                self.assertIn("Loop exit at address 31 skips instructions [29, 31)", py_code)
+                self.assertIn("Loop exit at address 49 skips instructions [48, 49)", py_code)
                 self.assertIn('write(xy, "bank1", seek)', py_code)
-                self.assertIn("i = i + 1", py_code)
+                self.assertIn('jump(34, "equal", hasMine, 1)', py_code)
             elif name == "render":
+                self.assertNotIn("[UNSTRUCTURED REGION]", py_code)
                 self.assertEqual(py_code.count("y = y + size"), 1)
                 self.assertEqual(py_code.count("x = x + size"), 1)
             elif name == "arithmetic_dataflow":
+                self.assertNotIn("[UNSTRUCTURED REGION]", py_code)
                 self.assertIn("+", py_code)
                 self.assertIn("res = 1", py_code)
                 self.assertIn("res = 0", py_code)
 
             res = compile_py(py_code, allow_functions=False, validate=True)
             self.assertTrue(len(res.mlog.strip().splitlines()) > 0)
+            if name == "gamehandle":
+                self.assertEqual(
+                    len(res.mlog.strip().splitlines()),
+                    len(orig_mlog.strip().splitlines()),
+                )
 
 
 if __name__ == "__main__":

@@ -11,6 +11,8 @@ Ensures that:
 import ast
 import glob
 import os
+import subprocess
+import sys
 import unittest
 
 from src.mlog import compile_py
@@ -25,10 +27,11 @@ class TestDecompilerExamples(unittest.TestCase):
 
     def setUp(self):
         self.py_files = sorted(glob.glob(os.path.join(EXAMPLES_DIR, "*.py")))
-        # Filter out standalone test runner scripts
+        # Filter out standalone demo / test runner scripts (not .mlog companion DSL outputs)
         self.example_files = [
             p for p in self.py_files
-            if os.path.basename(p) not in ("roundtrip_verify.py", "sourcemap_debug.py")
+            if os.path.basename(p)
+            not in ("roundtrip_verify.py", "sourcemap_debug.py", "content_aware_decompile.py")
         ]
 
     def test_examples_exist(self):
@@ -115,6 +118,28 @@ class TestDecompilerExamples(unittest.TestCase):
                 res = compile_py(py_code, allow_functions=True, validate=True)
                 self.assertIsNotNone(res.mlog)
                 self.assertGreater(len(res.mlog.strip().splitlines()), 0)
+
+    def test_standalone_content_aware_demo_runs_cleanly(self):
+        """Verify standalone content_aware_decompile.py demo script executes and verifies roundtrip."""
+        demo_path = os.path.join(EXAMPLES_DIR, "content_aware_decompile.py")
+        self.assertTrue(os.path.isfile(demo_path), f"Missing demo script: {demo_path}")
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        env = dict(os.environ)
+        existing_pp = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = f"{repo_root}{os.pathsep}{existing_pp}" if existing_pp else repo_root
+        proc = subprocess.run(
+            [sys.executable, demo_path],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+        self.assertEqual(
+            proc.returncode,
+            0,
+            f"content_aware_decompile.py failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+        )
+        self.assertIn("Semantic roundtrip verified!", proc.stdout)
 
 
 if __name__ == "__main__":
