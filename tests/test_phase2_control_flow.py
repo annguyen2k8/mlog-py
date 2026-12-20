@@ -86,20 +86,21 @@ while i < 100:
 """
         res = self._compile_and_validate(code)
         lines = [line.strip() for line in res.mlog.strip().splitlines()]
-        # Loop start is instruction 1 (i = 0 is instruction 0)
-        # Continue should jump back to instruction 1 (start of while loop condition)
+        # Rotated loop: latch condition is at len(lines) - 1, exit is at len(lines)
+        # Continue should jump to latch (len(lines) - 1)
         # Break should jump to instruction right after loop (len(lines))
+        latch_idx = len(lines) - 1
         found_continue_target = False
         found_break_target = False
         for line in lines:
             parts = line.split()
             if parts[0] == "jump" and parts[2] == "always":
                 target = int(parts[1])
-                if target == 1:
+                if target == latch_idx:
                     found_continue_target = True
                 elif target == len(lines):
                     found_break_target = True
-        self.assertTrue(found_continue_target, "Continue jump target 1 not found")
+        self.assertTrue(found_continue_target, f"Continue jump target {latch_idx} not found")
         self.assertTrue(found_break_target, "Break jump target after loop not found")
 
     def test_while_inside_if(self):
@@ -163,16 +164,21 @@ while outer < 3:
 """
         res = self._compile_and_validate(code)
         lines = [line.strip() for line in res.mlog.strip().splitlines()]
-        # Inner loop header starts right before inner condition
-        # Find jump back to inner loop
-        inner_back_jumps = []
+        # Inner and outer loops emit conditional post-test backward jumps
+        back_jumps = []
         for idx, line in enumerate(lines):
             parts = line.split()
-            if parts[0] == "jump" and parts[2] == "always":
+            if parts[0] == "jump":
                 target = int(parts[1])
                 if target < idx:
-                    inner_back_jumps.append((idx, target))
-        self.assertGreaterEqual(len(inner_back_jumps), 2, "Must have inner and outer backward jumps")
+                    back_jumps.append((idx, target))
+        self.assertGreaterEqual(len(back_jumps), 2, "Must have inner and outer backward jumps")
+        # Inner continue targets inner latch (before outer increment), not outer latch
+        inner_latch_idx = back_jumps[0][0]
+        self.assertTrue(
+            any(line == f"jump {inner_latch_idx} always 0 0" for line in lines),
+            f"Inner continue should target inner latch ({inner_latch_idx})",
+        )
 
     def test_elif_chain(self):
         """Test if / elif / elif / else chain."""

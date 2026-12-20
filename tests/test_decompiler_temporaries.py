@@ -45,7 +45,6 @@ EXPECTED_BYTE_EXACT = (
     "content_aware_dsl.mlog",
     "control_building.mlog",
     "display_graphics.mlog",
-    "for_loop.mlog",
     "functions.mlog",
     "memory_cell.mlog",
     "min_max.mlog",
@@ -64,6 +63,7 @@ EXPECTED_VALID_ONLY = (
     "array_memory.mlog",
     "aug_assign.mlog",
     "beta_block_array.mlog",
+    "for_loop.mlog",
 )
 
 
@@ -349,6 +349,9 @@ class TestCompilerExampleRoundtrip(unittest.TestCase):
           * array_memory, aug_assign -- a read feeding a write inside a loop cannot be
             proven side-effect-free, so the temporary is preserved under a renamed
             identifier and the recompile gains an explicit 'set'.
+          * for_loop -- static non-empty range(1, 10, 2) compiles to a 9-instruction
+            pure post-test loop with no entry guard; Python has no do-while construct,
+            so the decompiler emits semantically identical ``while True: ... if i >= 10: break``.
         """
         for basename in sorted(EXPECTED_BYTE_EXACT):
             with self.subTest(example=basename):

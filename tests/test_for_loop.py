@@ -144,22 +144,21 @@ for i in range(1, 10, 2):
         res = compile_py(code)
         lines = [l for l in res.mlog.splitlines() if l.strip()]
 
-        # Control flow structure assertions
+        # Control flow structure assertions (pure post-test loop for static non-empty range(1, 10, 2))
+        self.assertEqual(len(lines), 9)
         self.assertIn("set total 0", lines[0])
         self.assertIn("set i 1", lines[1])
-        # Loop condition check: i >= 10 jumps to end (line 10)
-        self.assertIn("greaterThanEq i 10", lines[2])
-        # if i == 5: continue
-        self.assertIn("notEqual i 5", lines[3])
-        self.assertIn("always 0 0", lines[4])  # jump to latch
-        # if i > 7: break
-        self.assertIn("lessThanEq i 7", lines[5])
-        self.assertIn("always 0 0", lines[6])  # jump to end
+        # if i == 5: continue -> jumps to latch (line 7)
+        self.assertIn("notEqual i 5", lines[2])
+        self.assertEqual(lines[3], "jump 7 always 0 0")
+        # if i > 7: break -> jumps to end (line 9)
+        self.assertIn("lessThanEq i 7", lines[4])
+        self.assertEqual(lines[5], "jump 9 always 0 0")
         # body: total = total + i
-        self.assertIn("op add total total i", lines[7])
-        # latch: i = i + 2, jump back to check
-        self.assertIn("op add i i 2", lines[8])
-        self.assertIn("jump 2 always 0 0", lines[9])
+        self.assertIn("op add total total i", lines[6])
+        # latch: i = i + 2, conditional backward jump to body (line 2) if i < 10
+        self.assertIn("op add i i 2", lines[7])
+        self.assertEqual(lines[8], "jump 2 lessThan i 10")
 
         if is_mindustry_available():
             ok, vars_d, msg = run_with_mindustry(res.mlog + "\nend")

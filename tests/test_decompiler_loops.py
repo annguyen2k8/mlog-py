@@ -68,11 +68,11 @@ print i
         self.assertIn("i = i + 1", py)
         self.assertIn("print(i)", py)
 
-        # Roundtrip
+        # Roundtrip (recompiles to guarded post-test loop)
         recompiled = compile_py(py).mlog.strip()
         self.assertIn("jump 4 greaterThanEq i 10", recompiled)
         self.assertIn("op add i i 1", recompiled)
-        self.assertIn("jump 1 always 0 0", recompiled)
+        self.assertIn("jump 2 lessThan i 10", recompiled)
 
     def test_pure_top_tested_while_with_condition_expression(self):
         """Top-tested while loop where condition temp is inlined safely."""
@@ -238,11 +238,12 @@ print "done"
         self.assertIn("if i == 8:", py)
         self.assertIn("break", py)
 
-        # Roundtrip
+        # Roundtrip (recompiles to guarded post-test loop; continue targets latch)
         recompiled = compile_py(py).mlog.strip()
         self.assertIn("jump 9 greaterThanEq i 10", recompiled)
-        self.assertIn("jump 1 always 0 0", recompiled)
+        self.assertIn("jump 8 always 0 0", recompiled)
         self.assertIn("jump 9 always 0 0", recompiled)
+        self.assertIn("jump 2 lessThan i 10", recompiled)
 
     def test_loop_with_conditional_break(self):
         """Conditional break inside loop."""
@@ -284,7 +285,8 @@ print "done"
 
         recompiled = compile_py(py).mlog.strip()
         self.assertIn("jump 7 greaterThanEq i 20", recompiled)
-        self.assertIn("jump 1 always 0 0", recompiled)
+        self.assertIn("jump 6 always 0 0", recompiled)
+        self.assertIn("jump 2 lessThan i 20", recompiled)
 
     # -----------------------------------------------------------------------
     # 6. Nested Loops
@@ -522,9 +524,13 @@ print "done"
         self._assert_valid_python(py)
         self.assertIn('jump(1, "equal", y, 2)', py)
 
-        # Exact byte-for-byte roundtrip
+        # Roundtrip preserves multi-level raw jump and exact 9-instruction count
+        # while structured loops recompile to guarded post-test form
         recompiled = compile_py(py).mlog.strip()
-        self.assertEqual(mlog.strip(), recompiled)
+        self.assertEqual(len(recompiled.splitlines()), len(mlog.strip().splitlines()))
+        self.assertIn("jump 1 equal y 2", recompiled)
+        self.assertIn("jump 4 lessThan y 5", recompiled)
+        self.assertIn("jump 2 lessThan x 5", recompiled)
 
     def test_irreducible_cross_jumping_shared_back_edge_fallback(self):
         """Irreducible cross-jumping CFG with shared back-edge falls back to clean unquoted jump() calls."""

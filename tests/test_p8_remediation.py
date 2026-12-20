@@ -69,7 +69,7 @@ class TestP8WhileLoopOptimization(unittest.TestCase):
         self.assertEqual(lines, [
             "jump 3 equal false 0",
             "set x 1",
-            "jump 0 always 0 0",
+            "jump 1 notEqual false 0",
         ])
 
     def test_while_zero_preserves_guard(self):
@@ -80,7 +80,7 @@ class TestP8WhileLoopOptimization(unittest.TestCase):
         self.assertEqual(lines, [
             "jump 3 equal 0 0",
             "set x 1",
-            "jump 0 always 0 0",
+            "jump 1 notEqual 0 0",
         ])
 
     def test_while_dynamic_condition_preserves_guard(self):
@@ -91,7 +91,7 @@ class TestP8WhileLoopOptimization(unittest.TestCase):
         self.assertEqual(lines, [
             "jump 3 greaterThanEq x 10",
             "op add x x 1",
-            "jump 0 always 0 0",
+            "jump 1 lessThan x 10",
         ])
 
     def test_while_true_break_semantics(self):
@@ -152,16 +152,16 @@ class TestP8WhileLoopOptimization(unittest.TestCase):
         mlog = compile_py(source).mlog
         lines = _normalized_lines(mlog)
         # Outer while True: starts at 0
-        # Inner while i < 5: starts at 0
+        # Inner while i < 5: rotated guarded post-test starting at 0
         # 0: jump 3 greaterThanEq i 5
         # 1: op add i i 1
-        # 2: jump 0 always 0 0
+        # 2: jump 1 lessThan i 5
         # 3: jump 5 always 0 0       (break from outer loop jumps to 5)
         # 4: jump 0 always 0 0       (outer loop back)
         self.assertEqual(lines, [
             "jump 3 greaterThanEq i 5",
             "op add i i 1",
-            "jump 0 always 0 0",
+            "jump 1 lessThan i 5",
             "jump 5 always 0 0",
             "jump 0 always 0 0",
         ])
@@ -231,9 +231,14 @@ class TestP8CorpusRoundtripByteIdentity(unittest.TestCase):
         # Line 17-18 are commutative assignments to distinct registers
         self.assertEqual({orig_lines[17], orig_lines[18]}, {"set a s1", "set b z"})
         self.assertEqual({rec_lines[17], rec_lines[18]}, {"set a s1", "set b z"})
+        # Lines 9 and 40 are rotated post-test loop latches replacing unconditional back-jumps
+        self.assertEqual(orig_lines[9], "jump 6 always 0 0")
+        self.assertEqual(rec_lines[9], "jump 7 lessThan k b")
+        self.assertEqual(orig_lines[40], "jump 30 always 0 0")
+        self.assertEqual(rec_lines[40], "jump 31 lessThan i 8")
         # All other lines are byte-identical
         for i in range(len(orig_lines)):
-            if i not in (17, 18):
+            if i not in (9, 17, 18, 40):
                 self.assertEqual(orig_lines[i], rec_lines[i], f"Mismatch at line {i}")
 
     def test_p8_rem_03_empty_branches_eof_termination(self):

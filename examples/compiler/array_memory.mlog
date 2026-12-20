@@ -15,6 +15,6 @@ op greaterThan __tmp4 i 5
 op add __tmp5 i 40
 write __tmp4 cell1 __tmp5
 op add i i 1
-jump 6 always 0 0
+jump 7 lessThan i 10
 read __tmp6 cell1 10
 write __tmp6 bank1 0

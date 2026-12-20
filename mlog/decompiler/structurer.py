@@ -74,6 +74,7 @@ class CFGStructurer:
         self.idom: Dict[int, int] = {}
         self.loops: List[LoopInfo] = []
         self.loop_by_header: Dict[int, LoopInfo] = {}
+        self._rotated_continue_target: Dict[int, int] = {}
         self.is_reducible = True
         self.unstructured_reasons: List[str] = []
 
@@ -306,6 +307,114 @@ class CFGStructurer:
                     return True
         return False
 
+    _INVERSE_JUMP_CONDS: Dict[str, str] = {
+        "equal": "notEqual",
+        "notEqual": "equal",
+        "lessThan": "greaterThanEq",
+        "greaterThanEq": "lessThan",
+        "lessThanEq": "greaterThan",
+        "greaterThan": "lessThanEq",
+    }
+
+    def _match_guarded_rotated_loop(
+        self,
+        guard_instr: MlogInstruction,
+        stop_address: int,
+        loop_stack: List[LoopInfo],
+    ) -> Optional[tuple]:
+        """Prove whether ``guard_instr`` is the entry guard of a rotated ``while`` loop.
+
+        Matches the exact compiler-emitted guarded post-test pattern:
+            G: jump EXIT (not C)
+            H: BODY ...
+            L: jump H C
+            EXIT (= L + 1)
+
+        Returns ``(loop, latch_instr)`` only when semantic equivalence to
+        ``while C: BODY`` is mathematically proven (single conditional latch at
+        ``L`` with exact inverse condition and identical operands, matching exit
+        address with no skipped gap, and no internal jump bypassing ``L`` to
+        jump directly to ``H``).
+        """
+        if not guard_instr.is_conditional_jump or guard_instr.jump_target is None:
+            return None
+        guard_cond = guard_instr.jump_condition or ""
+        inv_cond = self._INVERSE_JUMP_CONDS.get(guard_cond)
+        if inv_cond is None or len(guard_instr.args) < 4:
+            return None
+
+        fallthrough = guard_instr.address + 1
+        if fallthrough >= stop_address or fallthrough not in self.loop_by_header:
+            return None
+        if any(l.header_address == fallthrough for l in loop_stack):
+            return None
+
+        loop = self.loop_by_header[fallthrough]
+        if loop.max_body_address >= stop_address:
+            return None
+        if loop.exit_address > loop.max_body_address + 1:
+            return None
+
+        # Must be a bottom-tested loop with a single conditional latch at max_body_address
+        if len(loop.latches) != 1:
+            return None
+        latch_instr = loop.latches[0].last_instruction
+        if (
+            latch_instr is None
+            or latch_instr.address != loop.max_body_address
+            or not latch_instr.is_conditional_jump
+            or latch_instr.jump_target != loop.header_address
+            or len(latch_instr.args) < 4
+        ):
+            return None
+
+        # Header must not have its own exit jump (unless header == latch, i.e., empty body)
+        header_instr = loop.header.last_instruction
+        if (
+            header_instr is not None
+            and header_instr.address != latch_instr.address
+            and header_instr.is_conditional_jump
+            and (
+                header_instr.jump_target == loop.exit_address
+                or (
+                    header_instr.jump_target is not None
+                    and header_instr.jump_target >= self.n_instructions
+                    and loop.exit_address >= self.n_instructions
+                )
+            )
+        ):
+            return None
+
+        # Entry guard exit must match loop fallthrough exit (latch + 1)
+        expected_exit = latch_instr.address + 1
+        guard_target = guard_instr.jump_target
+        exit_matches = (
+            (guard_target == expected_exit and loop.exit_address == expected_exit)
+            or (
+                guard_target >= self.n_instructions
+                and loop.exit_address >= self.n_instructions
+                and expected_exit >= self.n_instructions
+            )
+        )
+        if not exit_matches:
+            return None
+
+        # Exact inverse condition with identical operands
+        if (
+            latch_instr.jump_condition != inv_cond
+            or guard_instr.args[2] != latch_instr.args[2]
+            or guard_instr.args[3] != latch_instr.args[3]
+        ):
+            return None
+
+        # Ensure no instruction in [H, L) jumps directly to H (bypassing latch check)
+        for addr in range(fallthrough, latch_instr.address):
+            body_instr = self.instructions[addr]
+            if body_instr.is_jump and body_instr.jump_target == loop.header_address:
+                return None
+
+        return loop, latch_instr
+
     @staticmethod
     def _is_loop_latch_target(loop: LoopInfo, target: int) -> bool:
         """Return True if ``target`` is a latch that unconditionally restarts the loop.
@@ -455,6 +564,49 @@ class CFGStructurer:
 
             instr = self.instructions[curr_addr]
             block = self.block_by_address.get(curr_addr)
+
+            # ---------------------------------------------------------------
+            # Pattern A0: Guarded Rotated While Loop (jump EXIT !C; BODY; jump BODY C)
+            # ---------------------------------------------------------------
+            rotated_match = self._match_guarded_rotated_loop(instr, stop_address, loop_stack)
+            if rotated_match is not None:
+                loop, latch_instr = rotated_match
+                cond_str = condition_to_python(
+                    latch_instr.jump_condition or "always",
+                    latch_instr.args[2],
+                    latch_instr.args[3],
+                    invert=False,
+                )
+                cond_expr = condition_to_expr(
+                    latch_instr.jump_condition or "always",
+                    latch_instr.args[2],
+                    latch_instr.args[3],
+                    invert=False,
+                )
+                self._rotated_continue_target[loop.id] = latch_instr.address
+                try:
+                    body_nodes = self._structure_range(
+                        start_address=loop.header_address,
+                        stop_address=latch_instr.address,
+                        loop_stack=loop_stack + [loop],
+                    )
+                finally:
+                    self._rotated_continue_target.pop(loop.id, None)
+
+                if not body_nodes:
+                    body_nodes = [PassNode()]
+
+                nodes.append(
+                    WhileNode(
+                        condition_str=cond_str,
+                        body=body_nodes,
+                        loop_id=loop.id,
+                        condition_expr=cond_expr,
+                        source_addresses=sorted({instr.address, latch_instr.address}),
+                    )
+                )
+                curr_addr = max(loop.max_body_address + 1, curr_addr + 1)
+                continue
 
             # ---------------------------------------------------------------
             # Pattern A: Loop Header
@@ -686,9 +838,18 @@ class CFGStructurer:
 
                 if loop_stack:
                     innermost_loop = loop_stack[-1]
-                    # Continue: targets innermost loop header or an unconditional latch
-                    if target == innermost_loop.header_address or self._is_loop_latch_target(
-                        innermost_loop, target
+                    rotated_continue = self._rotated_continue_target.get(innermost_loop.id)
+                    # Continue: targets innermost loop header, an unconditional latch,
+                    # or the conditional latch of a proven guarded rotated while loop
+                    if (
+                        (rotated_continue is not None and target == rotated_continue)
+                        or (
+                            rotated_continue is None
+                            and (
+                                target == innermost_loop.header_address
+                                or self._is_loop_latch_target(innermost_loop, target)
+                            )
+                        )
                     ):
                         nodes.append(ContinueNode(loop_id=innermost_loop.id, source_addresses=[instr.address]))
                         curr_addr += 1
@@ -768,7 +929,12 @@ class CFGStructurer:
                 # Check if this conditional jump is a loop continue or break statement
                 if loop_stack:
                     innermost_loop = loop_stack[-1]
-                    if jump_target == innermost_loop.header_address:
+                    rotated_continue = self._rotated_continue_target.get(innermost_loop.id)
+                    is_cond_continue = (
+                        (rotated_continue is not None and jump_target == rotated_continue and jump_target > stop_address)
+                        or (rotated_continue is None and jump_target == innermost_loop.header_address)
+                    )
+                    if is_cond_continue:
                         # Conditional continue: if condition: continue
                         cond_str = condition_to_python(
                             instr.jump_condition or "always",
@@ -974,11 +1140,25 @@ class CFGStructurer:
                 )
                 if has_else and loop_stack:
                     innermost = loop_stack[-1]
-                    # If the jump at jump_target - 1 targets innermost loop exit or header,
-                    # it represents a break / continue statement inside the then-body,
-                    # not an unconditional jump skipping an else branch.
+                    # If the jump at jump_target - 1 targets innermost loop exit, header,
+                    # or rotated loop continue latch, it represents a break / continue
+                    # statement inside the then-body, not an unconditional jump skipping
+                    # an else branch — unless the instruction immediately before it is
+                    # already an unconditional jump (in which case jump_target - 1 is
+                    # the compiler's skip-else merge jump targeting the loop latch).
+                    rotated_continue = self._rotated_continue_target.get(innermost.id)
                     if last_then_instr.jump_target in (innermost.exit_address, innermost.header_address):
                         has_else = False
+                    elif (
+                        rotated_continue is not None
+                        and last_then_instr.jump_target == rotated_continue
+                    ):
+                        prev_is_uncond = (
+                            jump_target - 2 >= fallthrough
+                            and self.instructions[jump_target - 2].is_unconditional_jump
+                        )
+                        if not prev_is_uncond:
+                            has_else = False
 
                 if has_else:
                     merge_addr = last_then_instr.jump_target

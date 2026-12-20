@@ -123,7 +123,7 @@ class TestPhase1F(unittest.TestCase):
             "set i 0",
             "jump 4 greaterThanEq i 5",
             "op add i i 1",
-            "jump 1 always 0 0",
+            "jump 2 lessThan i 5",
         ]
         self.assertEqual(mlog.splitlines(), expected)
 
@@ -144,9 +144,9 @@ class TestPhase1F(unittest.TestCase):
         self.assertEqual(lines[2], "set y 0")
         self.assertEqual(lines[3], "jump 6 greaterThanEq y 2")
         self.assertEqual(lines[4], "op add y y 1")
-        self.assertEqual(lines[5], "jump 3 always 0 0")
+        self.assertEqual(lines[5], "jump 4 lessThan y 2")
         self.assertEqual(lines[6], "op add x x 1")
-        self.assertEqual(lines[7], "jump 1 always 0 0")
+        self.assertEqual(lines[7], "jump 2 lessThan x 3")
 
     # 9. nested if
     def test_09_nested_if(self):
@@ -188,8 +188,8 @@ class TestPhase1F(unittest.TestCase):
         )
         mlog = self.check_compile_and_validate(source)
         lines = mlog.splitlines()
-        # continue jumps to line 0 (the start of while loop condition)
-        self.assertEqual(lines[2], "jump 0 always 0 0")
+        # continue jumps to line 4 (bottom latch condition check)
+        self.assertEqual(lines[2], "jump 4 always 0 0")
 
     # 12. multiple labels / blocks
     def test_12_multiple_labels(self):

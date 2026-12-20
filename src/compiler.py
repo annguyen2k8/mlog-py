@@ -3,7 +3,7 @@
 import ast
 import difflib
 import math
-from typing import Any, List, Optional, Set, Tuple, Union
+from typing import Any, Callable, List, Optional, Set, Tuple, Union
 
 from .content import ContentDef, ContentType
 from .errors import CompileError, SourceLocation
@@ -151,6 +151,32 @@ def _get_literal_int(node: ast.AST) -> Optional[int]:
         if isinstance(node.operand, ast.Constant) and isinstance(node.operand.value, int) and not isinstance(node.operand.value, bool):
             return node.operand.value
     return None
+
+
+def _for_range_guaranteed_nonempty(
+    static_start: Optional[int],
+    static_stop: Optional[int],
+    static_step: Optional[int],
+) -> bool:
+    """Return True iff ``range(start, stop, step)`` is proven to run at least once.
+
+    Uses IEEE-754 double comparison semantics matching Mindustry v160.7 ``ConditionOp``.
+    """
+    if static_start is None or static_stop is None or static_step is None:
+        return False
+    if static_step == 0:
+        return False
+    f_start = float(static_start)
+    f_stop = float(static_stop)
+    if static_step > 0:
+        return f_start < f_stop
+    return f_start > f_stop
+
+
+# Maximum extra static instructions allowed when duplicating a pure ``while``
+# condition for guarded loop rotation. Simple comparisons and truthiness checks
+# have cost 0 (zero static bloat because the unconditional back-jump is removed).
+_MAX_ROTATE_COND_EXTRA_INSTRS = 2
 
 CMP_OP_MAP = {
     ast.Eq: "equal",
@@ -5931,53 +5957,238 @@ class Compiler:
         else:
             self.instructions.append(IRLabel(name=else_label, loc=loc))
 
-    def compile_while(self, node: ast.While):
-        """Compile a while loop."""
-        loc = self.loc(node)
-        while_start = self.new_label("while_start")
-        while_end = self.new_label("while_end")
-        while_orelse = self.new_label("while_orelse") if node.orelse else while_end
+    def _pure_expr_cost(self, node: ast.expr) -> Optional[int]:
+        """Estimate instruction count of a pure, side-effect-free expression.
 
-        # Emit loop start label
-        self.instructions.append(IRLabel(name=while_start, loc=loc))
+        Returns ``None`` if the expression may have side effects, performs I/O,
+        indexes memory/arrays, calls a function, or branches.
+        """
+        if isinstance(node, ast.Constant):
+            return 0
+        if isinstance(node, ast.Name):
+            return 0
+        if isinstance(node, ast.UnaryOp):
+            if isinstance(node.op, (ast.USub, ast.UAdd)) and isinstance(node.operand, ast.Constant):
+                if isinstance(node.operand.value, (int, float)) and not isinstance(node.operand.value, bool):
+                    return 0
+            if isinstance(node.op, (ast.USub, ast.UAdd, ast.Invert)):
+                sub = self._pure_expr_cost(node.operand)
+                return None if sub is None else 1 + sub
+            return None
+        if isinstance(node, ast.BinOp):
+            left = self._pure_expr_cost(node.left)
+            if left is None:
+                return None
+            right = self._pure_expr_cost(node.right)
+            if right is None:
+                return None
+            return 1 + left + right
+        if isinstance(node, ast.Attribute):
+            if isinstance(node.value, ast.Name):
+                base = node.value.id
+                if base == "Vars" and node.attr in BUILTIN_VARIABLES_DATA:
+                    return 0
+                if self.constant_registry.has_namespace(base):
+                    return 0
+                if base in self.content_collection_aliases:
+                    return 0
+            if (
+                isinstance(node.value, ast.Attribute)
+                and isinstance(node.value.value, ast.Name)
+                and node.value.value.id in self.content_module_aliases
+            ):
+                return 0
+            return None
+        if isinstance(node, ast.Call):
+            if (
+                isinstance(node.func, ast.Name)
+                and node.func.id == "raw"
+                and len(node.args) == 1
+                and not node.keywords
+                and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, str)
+            ):
+                return 0
+            return None
+        return None
 
-        # Push loop context for break and continue
-        # break jumps to while_end (skipping orelse)
-        self._loop_stack.append((while_start, while_end))
+    def _condition_rotation_cost(
+        self, test: ast.expr, negated: bool = False
+    ) -> Optional[int]:
+        """Return extra static instruction cost of rotating ``while <test>:``, or ``None``.
 
-        # Compile condition: if false, jump to while_orelse (or while_end if no orelse).
-        # When condition is proven pure compile-time constant true, omit the redundant guard.
-        if not _is_constant_true(node.test):
-            self.compile_condition(node.test, true_label=None, false_label=while_orelse)
+        Returns ``None`` when rotation would duplicate side-effecting / call
+        expressions or would not save a jump per iteration (e.g. ``a is not b``).
+        """
+        if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+            return self._condition_rotation_cost(test.operand, negated=not negated)
 
-        # Compile loop body
-        for stmt in node.body:
-            self.compile_stmt(stmt)
+        if isinstance(test, ast.BoolOp) and isinstance(test.op, (ast.And, ast.Or)):
+            total = len(test.values) - 1
+            is_and = isinstance(test.op, ast.And)
+            for idx, val in enumerate(test.values):
+                is_last = idx == len(test.values) - 1
+                if is_and and not negated:
+                    child_neg = not is_last
+                elif (not is_and) and negated:
+                    child_neg = is_last
+                else:
+                    child_neg = negated
+                sub = self._condition_rotation_cost(val, negated=child_neg)
+                if sub is None:
+                    return None
+                total += sub
+            return total
 
-        # Jump back to loop start
-        self.instructions.append(
-            IRJump(target=while_start, cond="always", a="0", b="0", loc=loc)
-        )
+        if isinstance(test, ast.Compare):
+            if len(test.ops) != 1 or len(test.comparators) != 1:
+                return None
+            cmp_cls = type(test.ops[0])
+            if cmp_cls not in CMP_OP_MAP:
+                return None
+            # Mindustry lacks strictNotEqual: only rotate strict equality when
+            # the bottom latch needs a single strictEqual jump (saving 1 jump/iter).
+            if cmp_cls is ast.Is and negated:
+                return None
+            if cmp_cls is ast.IsNot and not negated:
+                return None
+            left = self._pure_expr_cost(test.left)
+            if left is None:
+                return None
+            right = self._pure_expr_cost(test.comparators[0])
+            if right is None:
+                return None
+            return left + right
 
-        # Pop loop context
-        self._loop_stack.pop()
+        return self._pure_expr_cost(test)
 
-        # Compile orelse block if present (executed on normal termination)
-        if node.orelse:
-            self.instructions.append(IRLabel(name=while_orelse, loc=loc))
-            for stmt in node.orelse:
+    def _compile_loop(
+        self,
+        *,
+        loc: SourceLocation,
+        prefix: str,
+        body: List[ast.stmt],
+        orelse: List[ast.stmt],
+        emit_guard: Optional[Callable[[str, str], None]] = None,
+        emit_latch_update: Optional[Callable[[], None]] = None,
+        emit_latch_branch: Optional[Callable[[str, str], None]] = None,
+        rotate: bool = False,
+        guaranteed_entry: bool = False,
+    ) -> None:
+        """Shared loop code-generation engine for ``while`` and ``for`` loops.
+
+        Supports three provably sound lowering layouts:
+        1. Infinite / constant-true loop (no condition check):
+           ``start: BODY; [UPDATE]; jump start always 0 0``
+        2. Rotated post-test loop (``rotate=True``):
+           - Unguarded when ``guaranteed_entry=True``:
+             ``body: BODY; latch: [UPDATE]; <cond jump to body>``
+           - Guarded when ``guaranteed_entry=False``:
+             ``<guard to orelse if not cond>; body: BODY; latch: [UPDATE]; <cond jump to body>``
+        3. Pre-test fallback loop (``rotate=False``, ``emit_guard`` provided):
+           ``start: <guard to orelse if not cond>; BODY; [latch: UPDATE]; jump start always 0 0``
+
+        In all layouts:
+        - ``continue`` jumps to the loop latch (executing ``emit_latch_update`` if
+          present and then re-checking the loop condition).
+        - ``break`` jumps to ``end_label`` (skipping ``orelse``).
+        - Normal loop exhaustion reaches ``orelse`` before ``end_label``.
+        """
+        end_label = self.new_label(f"{prefix}_end")
+        orelse_label = self.new_label(f"{prefix}_orelse") if orelse else end_label
+
+        if rotate:
+            assert emit_latch_branch is not None
+            body_label = self.new_label(f"{prefix}_body")
+            latch_label = self.new_label(f"{prefix}_latch")
+
+            if not guaranteed_entry and emit_guard is not None:
+                emit_guard(body_label, orelse_label)
+
+            self.instructions.append(IRLabel(name=body_label, loc=loc))
+            self._loop_stack.append((latch_label, end_label))
+            for stmt in body:
+                self.compile_stmt(stmt)
+            self.instructions.append(IRLabel(name=latch_label, loc=loc))
+            if emit_latch_update is not None:
+                emit_latch_update()
+            emit_latch_branch(body_label, orelse_label)
+            self._loop_stack.pop()
+        else:
+            start_label = self.new_label(f"{prefix}_start")
+            latch_label = (
+                self.new_label(f"{prefix}_latch")
+                if emit_latch_update is not None
+                else start_label
+            )
+
+            self.instructions.append(IRLabel(name=start_label, loc=loc))
+            self._loop_stack.append((latch_label, end_label))
+            if emit_guard is not None:
+                body_label = self.new_label(f"{prefix}_body")
+                emit_guard(body_label, orelse_label)
+                self.instructions.append(IRLabel(name=body_label, loc=loc))
+            for stmt in body:
+                self.compile_stmt(stmt)
+            if emit_latch_update is not None:
+                self.instructions.append(IRLabel(name=latch_label, loc=loc))
+                emit_latch_update()
+            self.instructions.append(
+                IRJump(target=start_label, cond="always", a="0", b="0", loc=loc)
+            )
+            self._loop_stack.pop()
+
+        if orelse:
+            self.instructions.append(IRLabel(name=orelse_label, loc=loc))
+            for stmt in orelse:
                 self.compile_stmt(stmt)
 
-        # Emit loop end label
-        self.instructions.append(IRLabel(name=while_end, loc=loc))
+        self.instructions.append(IRLabel(name=end_label, loc=loc))
+
+    def compile_while(self, node: ast.While):
+        """Compile a while loop, rotating pure conditions into a post-test loop."""
+        loc = self.loc(node)
+
+        # Constant-true loop: emit minimal loop with no redundant condition guard.
+        if _is_constant_true(node.test):
+            self._compile_loop(
+                loc=loc,
+                prefix="while",
+                body=node.body,
+                orelse=node.orelse,
+                rotate=False,
+            )
+            return
+
+        rot_cost = self._condition_rotation_cost(node.test)
+        use_rotation = rot_cost is not None and rot_cost <= _MAX_ROTATE_COND_EXTRA_INSTRS
+
+        def emit_guard(_body_lbl: str, orelse_lbl: str) -> None:
+            self.compile_condition(node.test, true_label=None, false_label=orelse_lbl)
+
+        def emit_latch_branch(body_lbl: str, _orelse_lbl: str) -> None:
+            self.compile_condition(node.test, true_label=body_lbl, false_label=None)
+
+        self._compile_loop(
+            loc=loc,
+            prefix="while",
+            body=node.body,
+            orelse=node.orelse,
+            emit_guard=emit_guard,
+            emit_latch_branch=emit_latch_branch if use_rotation else None,
+            rotate=use_rotation,
+            guaranteed_entry=False,
+        )
 
     def compile_for(self, node: ast.For):
         """Compile a for loop (e.g. for i in range(...): ...).
 
         Supports range(stop), range(start, stop), range(start, stop, step).
         Step can be positive, negative, or a dynamic expression.
-        Continue statements safely target for_latch, executing the step increment
-        before looping back to the condition check.
+        Uses pure post-test codegen when static bounds guarantee >= 1 iteration,
+        and guarded post-test rotation otherwise to eliminate the unconditional
+        backward jump. Continue statements target the latch so the step update
+        always runs before the next condition check.
         """
         loc = self.loc(node)
         target_name = self.format_name(node.target.id, node.target)
@@ -5997,86 +6208,116 @@ class Compiler:
             stop_expr = args[1]
             step_expr = args[2]
 
-        # 1. Initialize loop variable: target = start
+        # 1. Initialize loop variable: target = start (executes exactly once)
         start_val = self.compile_expr(start_expr)
         self.instructions.append(IRSet(to=target_name, from_=start_val, loc=loc))
 
-        # Evaluate stop and step values into registers/temporaries
+        # Evaluate stop and step values once into registers/temporaries
         stop_val = self.compile_expr(stop_expr)
         step_val = self.compile_expr(step_expr)
 
-        # Determine step sign statically if possible
+        # Determine compile-time bounds/step where available
+        static_start = _get_literal_int(start_expr)
+        static_stop = _get_literal_int(stop_expr)
         static_step = _get_literal_int(step_expr)
         if static_step == 0:
             self.error("range() step argument must not be zero", step_expr)
 
-        for_check = self.new_label("for_check")
-        for_body = self.new_label("for_body")
-        for_latch = self.new_label("for_latch")
-        for_end = self.new_label("for_end")
-        for_orelse = self.new_label("for_orelse") if node.orelse else for_end
+        def emit_latch_update() -> None:
+            self.instructions.append(
+                IROp(op="add", dest=target_name, a=target_name, b=step_val, loc=loc)
+            )
 
-        # Push loop context: 'continue' jumps to for_latch (to run step increment),
-        # 'break' jumps to for_end (skipping orelse)
-        self._loop_stack.append((for_latch, for_end))
-
-        # Loop condition check
-        self.instructions.append(IRLabel(name=for_check, loc=loc))
         if static_step is not None:
-            if static_step > 0:
-                # If target >= stop, loop finishes -> jump to for_orelse
+            exit_cond = "greaterThanEq" if static_step > 0 else "lessThanEq"
+            continue_cond = "lessThan" if static_step > 0 else "greaterThan"
+            guaranteed_entry = _for_range_guaranteed_nonempty(
+                static_start, static_stop, static_step
+            )
+
+            def emit_guard(_body_lbl: str, orelse_lbl: str) -> None:
                 self.instructions.append(
-                    IRJump(target=for_orelse, cond="greaterThanEq", a=target_name, b=stop_val, loc=loc)
+                    IRJump(
+                        target=orelse_lbl,
+                        cond=exit_cond,
+                        a=target_name,
+                        b=stop_val,
+                        loc=loc,
+                    )
                 )
-            else:
-                # Step is negative: if target <= stop, loop finishes -> jump to for_orelse
+
+            def emit_latch_branch(body_lbl: str, _orelse_lbl: str) -> None:
                 self.instructions.append(
-                    IRJump(target=for_orelse, cond="lessThanEq", a=target_name, b=stop_val, loc=loc)
+                    IRJump(
+                        target=body_lbl,
+                        cond=continue_cond,
+                        a=target_name,
+                        b=stop_val,
+                        loc=loc,
+                    )
                 )
-        else:
-            # Dynamic step: branch on step > 0
-            neg_step_lbl = self.new_label("for_neg_step")
+
+            self._compile_loop(
+                loc=loc,
+                prefix="for",
+                body=node.body,
+                orelse=node.orelse,
+                emit_guard=None if guaranteed_entry else emit_guard,
+                emit_latch_update=emit_latch_update,
+                emit_latch_branch=emit_latch_branch,
+                rotate=True,
+                guaranteed_entry=guaranteed_entry,
+            )
+            return
+
+        # Dynamic step: guarded post-test rotation halves per-iteration jump overhead
+        def emit_dynamic_guard(body_lbl: str, orelse_lbl: str) -> None:
+            neg_step_lbl = self.new_label("for_entry_neg")
             self.instructions.append(
                 IRJump(target=neg_step_lbl, cond="lessThanEq", a=step_val, b="0", loc=loc)
             )
-            # Positive step: if target >= stop -> for_orelse
+            # Positive step: exit if target >= stop, else enter body
             self.instructions.append(
-                IRJump(target=for_orelse, cond="greaterThanEq", a=target_name, b=stop_val, loc=loc)
+                IRJump(target=orelse_lbl, cond="greaterThanEq", a=target_name, b=stop_val, loc=loc)
             )
             self.instructions.append(
-                IRJump(target=for_body, cond="always", a="0", b="0", loc=loc)
+                IRJump(target=body_lbl, cond="always", a="0", b="0", loc=loc)
             )
-            # Negative step check
+            # Negative (or zero) step: exit if target <= stop
             self.instructions.append(IRLabel(name=neg_step_lbl, loc=loc))
             self.instructions.append(
-                IRJump(target=for_orelse, cond="lessThanEq", a=target_name, b=stop_val, loc=loc)
+                IRJump(target=orelse_lbl, cond="lessThanEq", a=target_name, b=stop_val, loc=loc)
             )
-            self.instructions.append(IRLabel(name=for_body, loc=loc))
 
-        # Loop body
-        for stmt in node.body:
-            self.compile_stmt(stmt)
+        def emit_dynamic_latch(body_lbl: str, orelse_lbl: str) -> None:
+            neg_step_lbl = self.new_label("for_latch_neg")
+            self.instructions.append(
+                IRJump(target=neg_step_lbl, cond="lessThanEq", a=step_val, b="0", loc=loc)
+            )
+            # Positive step: repeat if target < stop, else exit
+            self.instructions.append(
+                IRJump(target=body_lbl, cond="lessThan", a=target_name, b=stop_val, loc=loc)
+            )
+            self.instructions.append(
+                IRJump(target=orelse_lbl, cond="always", a="0", b="0", loc=loc)
+            )
+            # Negative (or zero) step: repeat if target > stop, else fall through to orelse
+            self.instructions.append(IRLabel(name=neg_step_lbl, loc=loc))
+            self.instructions.append(
+                IRJump(target=body_lbl, cond="greaterThan", a=target_name, b=stop_val, loc=loc)
+            )
 
-        # Latch: increment target by step and jump back to for_check
-        self.instructions.append(IRLabel(name=for_latch, loc=loc))
-        self.instructions.append(
-            IROp(op="add", dest=target_name, a=target_name, b=step_val, loc=loc)
+        self._compile_loop(
+            loc=loc,
+            prefix="for",
+            body=node.body,
+            orelse=node.orelse,
+            emit_guard=emit_dynamic_guard,
+            emit_latch_update=emit_latch_update,
+            emit_latch_branch=emit_dynamic_latch,
+            rotate=True,
+            guaranteed_entry=False,
         )
-        self.instructions.append(
-            IRJump(target=for_check, cond="always", a="0", b="0", loc=loc)
-        )
-
-        # Pop loop context
-        self._loop_stack.pop()
-
-        # Orelse block (executed on normal loop exhaustion)
-        if node.orelse:
-            self.instructions.append(IRLabel(name=for_orelse, loc=loc))
-            for stmt in node.orelse:
-                self.compile_stmt(stmt)
-
-        # Loop end label
-        self.instructions.append(IRLabel(name=for_end, loc=loc))
 
     def compile_break(self, node: ast.Break):
         """Compile a break statement."""

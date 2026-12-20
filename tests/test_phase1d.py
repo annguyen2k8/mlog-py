@@ -20,7 +20,7 @@ class TestPhase1D(unittest.TestCase):
             "set i 0",
             "jump 4 greaterThanEq i 10",
             "op add i i 1",
-            "jump 1 always 0 0",
+            "jump 2 lessThan i 10",
         ]
         self.assertEqual(mlog.strip().splitlines(), expected)
 
@@ -38,7 +38,7 @@ class TestPhase1D(unittest.TestCase):
             "jump 3 notEqual x 5",
             "jump 5 always 0 0",
             "op add i i 1",
-            "jump 0 always 0 0",
+            "jump 1 lessThan i 10",
         ]
         self.assertEqual(mlog.strip().splitlines(), expected)
 
@@ -54,9 +54,9 @@ class TestPhase1D(unittest.TestCase):
         expected = [
             "jump 5 greaterThanEq i 10",
             "jump 3 notEqual x 5",
-            "jump 0 always 0 0",
+            "jump 4 always 0 0",
             "op add i i 1",
-            "jump 0 always 0 0",
+            "jump 1 lessThan i 10",
         ]
         self.assertEqual(mlog.strip().splitlines(), expected)
 
@@ -74,17 +74,17 @@ class TestPhase1D(unittest.TestCase):
         ir = compile_source_to_ir(source, "test.py")
         mlog, label_table = Emitter(ir).emit()
         lines = mlog.strip().splitlines()
-        # Verify instructions:
+        # Verify instructions (guarded post-test loop rotation):
         # 0: set i 0
         # 1: jump 10 greaterThanEq i 3 (exit outer loop)
         # 2: set j 0
-        # 3: jump 9 greaterThanEq j 2 (exit inner loop)
+        # 3: jump 8 greaterThanEq j 2 (exit inner loop)
         # 4: jump 6 notEqual j 1
-        # 5: jump 9 always 0 0 (break inner loop)
+        # 5: jump 8 always 0 0 (break inner loop)
         # 6: op add j j 1
-        # 7: jump 3 always 0 0 (inner loop continue/restart)
+        # 7: jump 4 lessThan j 2 (inner loop post-test latch)
         # 8: op add i i 1
-        # 9: jump 1 always 0 0 (outer loop restart)
+        # 9: jump 2 lessThan i 3 (outer loop post-test latch)
         expected = [
             "set i 0",
             "jump 10 greaterThanEq i 3",
@@ -93,9 +93,9 @@ class TestPhase1D(unittest.TestCase):
             "jump 6 notEqual j 1",
             "jump 8 always 0 0",
             "op add j j 1",
-            "jump 3 always 0 0",
+            "jump 4 lessThan j 2",
             "op add i i 1",
-            "jump 1 always 0 0",
+            "jump 2 lessThan i 3",
         ]
         self.assertEqual(lines, expected)
 
