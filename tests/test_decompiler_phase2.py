@@ -509,8 +509,11 @@ while running:
         py = prog.to_python()
         ast.parse(py)
         self.assertIn("while running != 0:", py)
-        self.assertIn("elif a == 2:", py)
-        self.assertIn("elif a == 4:", py)
+        for cond in ("a == 1", "a == 2", "a == 3", "a == 4"):
+            self.assertIn(cond, py)
+        self.assertEqual(py.count("continue"), 2)
+        self.assertEqual(py.count("break"), 2)
+        self.assertEqual(compile_py(py).mlog.strip(), compiled.mlog.strip())
 
     def test_decompile_ulocate_unpacking_roundtrip(self):
         """Verify ulocate instructions decompile to clean tuple unpacking and roundtrip."""

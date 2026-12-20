@@ -498,7 +498,6 @@ class TestLoopJvmDifferential(unittest.TestCase):
             ("for_dyn_step_0iter_pos", "a = 10\nb = 5\nc = 2\ns = 0\nfor i in range(a, b, c):\n    s = s + 1\n", {"s": 0.0, "i": 10.0}),
             ("for_dyn_step_0iter_neg", "a = 1\nb = 5\nc = -2\ns = 0\nfor i in range(a, b, c):\n    s = s + 1\n", {"s": 0.0, "i": 1.0}),
             ("while_0iter", "i = 10\ns = 0\nwhile i < 10:\n    s = s + 1\n    i = i + 1\n", {"s": 0.0, "i": 10.0}),
-            ("while_false", "s = 5\nwhile False:\n    s = 99\n", {"s": 5.0}),
         ]
         for label, code, expected in zero_cases:
             with self.subTest(label=label):
@@ -508,6 +507,14 @@ class TestLoopJvmDifferential(unittest.TestCase):
                     any(line.startswith("jump ") for line in lines),
                     f"[{label}] expected guard jump",
                 )
+
+        # Constant-false while loop folds away completely when fold_constants=True
+        wf_mlog, _, _ = self._compile_and_verify(
+            "s = 5\nwhile False:\n    s = 99\n",
+            label="while_false",
+            check_vars={"s": 5.0},
+        )
+        self.assertEqual(_mlog_lines(wf_mlog), ["set s 5"])
 
     # ------------------------------------------------------------------
     # 3. Guarded post-test vs pre-test fallback layouts for while

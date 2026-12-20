@@ -61,23 +61,23 @@ class TestP8WhileLoopOptimization(unittest.TestCase):
                 f"Failed for condition: {cond}",
             )
 
-    def test_while_false_preserves_guard(self):
-        """while False: must preserve guard jumping past loop body."""
+    def test_while_false_eliminated_and_unfolded_guard_preserved(self):
+        """while False: eliminates unreachable body when folding, preserves guard when fold_constants=False."""
         source = "while False:\n    x = 1\n"
-        mlog = compile_py(source).mlog
-        lines = _normalized_lines(mlog)
-        self.assertEqual(lines, [
+        self.assertEqual(_normalized_lines(compile_py(source, fold_constants=True).mlog), [])
+        lines_unfolded = _normalized_lines(compile_py(source, fold_constants=False).mlog)
+        self.assertEqual(lines_unfolded, [
             "jump 3 equal false 0",
             "set x 1",
             "jump 1 notEqual false 0",
         ])
 
-    def test_while_zero_preserves_guard(self):
-        """while 0: must preserve guard jumping past loop body."""
+    def test_while_zero_eliminated_and_unfolded_guard_preserved(self):
+        """while 0: eliminates unreachable body when folding, preserves guard when fold_constants=False."""
         source = "while 0:\n    x = 1\n"
-        mlog = compile_py(source).mlog
-        lines = _normalized_lines(mlog)
-        self.assertEqual(lines, [
+        self.assertEqual(_normalized_lines(compile_py(source, fold_constants=True).mlog), [])
+        lines_unfolded = _normalized_lines(compile_py(source, fold_constants=False).mlog)
+        self.assertEqual(lines_unfolded, [
             "jump 3 equal 0 0",
             "set x 1",
             "jump 1 notEqual 0 0",
@@ -142,7 +142,7 @@ class TestP8WhileLoopOptimization(unittest.TestCase):
         ])
 
     def test_nested_while_loops(self):
-        """Nested while True and dynamic while loops maintain correct targets."""
+        """Nested while True and dynamic while loops maintain correct targets (dead back-jump after break pruned)."""
         source = (
             "while True:\n"
             "    while i < 5:\n"
@@ -151,23 +151,20 @@ class TestP8WhileLoopOptimization(unittest.TestCase):
         )
         mlog = compile_py(source).mlog
         lines = _normalized_lines(mlog)
-        # Outer while True: starts at 0
-        # Inner while i < 5: rotated guarded post-test starting at 0
+        # Outer while True: starts at 0; trailing dead jump 0 always 0 0 after break is pruned
         # 0: jump 3 greaterThanEq i 5
         # 1: op add i i 1
         # 2: jump 1 lessThan i 5
-        # 3: jump 5 always 0 0       (break from outer loop jumps to 5)
-        # 4: jump 0 always 0 0       (outer loop back)
+        # 3: jump 4 always 0 0       (break from outer loop jumps to 4)
         self.assertEqual(lines, [
             "jump 3 greaterThanEq i 5",
             "op add i i 1",
             "jump 1 lessThan i 5",
-            "jump 5 always 0 0",
-            "jump 0 always 0 0",
+            "jump 4 always 0 0",
         ])
 
     def test_while_true_with_else_block(self):
-        """while True: ... else: ... preserves else block structure."""
+        """while True: ... else: ... preserves else block target while pruning dead back-jump after break."""
         source = (
             "while True:\n"
             "    break\n"
@@ -176,10 +173,9 @@ class TestP8WhileLoopOptimization(unittest.TestCase):
         )
         mlog = compile_py(source).mlog
         lines = _normalized_lines(mlog)
-        # break jumps to while_end (line 3, skipping else block at line 2)
+        # break jumps to while_end (line 2, skipping else block at line 1); dead jump 0 always 0 0 is pruned
         self.assertEqual(lines, [
-            "jump 3 always 0 0",
-            "jump 0 always 0 0",
+            "jump 2 always 0 0",
             "set x 10",
         ])
 

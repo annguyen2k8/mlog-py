@@ -68,11 +68,12 @@ class TestBitwiseCompiler(unittest.TestCase):
         self.assertIn("op shr res a 2", res.mlog)
 
     def test_negative_numbers(self):
-        code = "res = ~(-5)"
+        code = "res = ~(-5)\ndyn = ~(-x)"
         res = compile_py(code)
-        # -5 compiled as op sub __tmp0 0 5, then op not res __tmp0 0
-        self.assertIn("op sub", res.mlog)
-        self.assertIn("op not", res.mlog)
+        # -5 folds directly to -5 literal in op not; dynamic -x keeps op sub
+        self.assertIn("op not res -5 0", res.mlog)
+        self.assertIn("op sub __tmp0 0 x", res.mlog)
+        self.assertIn("op not dyn __tmp0 0", res.mlog)
 
     def test_logical_vs_bitwise_distinction(self):
         """Ensure 'not x' (boolean NOT) and '~x' (bitwise NOT) have distinct opcode emissions."""

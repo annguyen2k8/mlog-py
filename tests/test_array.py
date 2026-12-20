@@ -674,8 +674,8 @@ c[0] = 100.5
 """
         res = compile_py(code)
         self.assertIn("write 3.14 cell1 0", res.mlog)
-        self.assertIn("op sub __tmp0 0 0.001", res.mlog)
-        self.assertIn("write __tmp0 cell1 10", res.mlog)
+        self.assertIn("write -0.001 cell1 10", res.mlog)
+        self.assertNotIn("op sub", res.mlog)
         self.assertIn("write 100.5 bank1 0", res.mlog)
         MlogValidator.validate(res.mlog)
 

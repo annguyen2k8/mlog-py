@@ -105,29 +105,57 @@ def _extract_const_val(node: ast.AST) -> Tuple[bool, object]:
     return False, None
 
 
-def _is_constant_true(node: ast.AST) -> bool:
-    """Check if node is guaranteed to be a pure compile-time constant true expression without side effects."""
+def _constant_truthiness(node: ast.AST) -> Optional[bool]:
+    """Return compile-time Mindustry truthiness (True/False) if provably pure, else None.
+
+    Mindustry treats all string values (including "") as truthy ("" != 0),
+    so strings always return None here to defer to runtime evaluation and
+    avoid applying Python string truthiness rules. Non-finite floats (NaN/Inf)
+    also return None because Mindustry does not support non-finite literals.
+    """
     ok, val = _extract_const_val(node)
     if ok:
         if isinstance(val, bool):
             return val is True
-        if isinstance(val, (int, float)):
+        if isinstance(val, int):
             return val != 0
-        return False
+        if isinstance(val, float):
+            if math.isnan(val) or math.isinf(val):
+                return None
+            return val != 0.0
+        if val is None:
+            return False
+        # Strings (including "") are truthy in Mindustry; defer to runtime.
+        return None
 
-    # Check for logical 'not' on a pure constant false
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
-        ok_op, val_op = _extract_const_val(node.operand)
-        if ok_op:
-            if isinstance(val_op, bool):
-                return val_op is False
-            if isinstance(val_op, (int, float)):
-                return val_op == 0
-            if val_op is None:
-                return True
-        return False
+        inner = _constant_truthiness(node.operand)
+        return None if inner is None else (not inner)
 
-    return False
+    if isinstance(node, ast.BoolOp):
+        if isinstance(node.op, ast.And):
+            for val_node in node.values:
+                t = _constant_truthiness(val_node)
+                if t is False:
+                    return False
+                if t is None:
+                    return None
+            return True
+        elif isinstance(node.op, ast.Or):
+            for val_node in node.values:
+                t = _constant_truthiness(val_node)
+                if t is True:
+                    return True
+                if t is None:
+                    return None
+            return False
+
+    return None
+
+
+def _is_constant_true(node: ast.AST) -> bool:
+    """Check if node is guaranteed to be a pure compile-time constant true expression without side effects."""
+    return _constant_truthiness(node) is True
 
 
 
@@ -611,14 +639,14 @@ class ConstantFolder(ast.NodeTransformer):
     Strictly preserves Python and Mindustry runtime semantics:
     - Arithmetic operations (+, -, *, /, //, %, **) on numbers and + on strings
     - Bitwise operations (&, |, ^, <<, >>) within IEEE-754 safe integer bounds
-    - Unary operations (+, not)
+    - Unary operations (+, -, not)
     - Comparison operations (==, !=, <, <=, >, >=, is, is not) between literals
     - Boolean operations (and, or)
     - Preserves exact source location on folded nodes
     - Skips folding when operations may divide by zero or exceed IEEE-754 safe integer
       boundaries [-9007199254740991, 9007199254740991].
     - Raises CompileError when modulo by literal zero occurs.
-    - Preserves standalone unary minus (-x) and bitwise not (~x) for native instruction lowering.
+    - Preserves -2**63 (-9223372036854775808), dynamic unary minus (-x), and bitwise not (~x) for native instruction lowering.
     - Preserves intrinsic min() and max() function calls for runtime op dispatch.
     - Never modifies control flow or performs dead code elimination.
     """
@@ -644,12 +672,29 @@ class ConstantFolder(ast.NodeTransformer):
                 val = node.operand.value
                 if isinstance(val, (int, float)) and not isinstance(val, bool):
                     return ast.copy_location(ast.Constant(value=val), node)
+        elif isinstance(node.op, ast.USub):
+            if isinstance(node.operand, ast.Constant):
+                val = node.operand.value
+                if isinstance(val, (int, float)) and not isinstance(val, bool):
+                    if isinstance(val, int):
+                        # Keep -2**63 (-9223372036854775808) for `op shl dest 1 63` lowering
+                        # because Arc's parser fails on the token -9223372036854775808.
+                        # Also defer out-of-range literals so format_constant raises CompileError.
+                        if val != -MIN_INT64 and MIN_INT64 < -val <= MAX_INT64:
+                            return ast.copy_location(ast.Constant(value=-val), node)
+                    elif not (math.isnan(val) or math.isinf(val)):
+                        return ast.copy_location(ast.Constant(value=-val), node)
         elif isinstance(node.op, ast.Not):
             ok, val = _extract_const_val(node.operand)
             # Mindustry strings are non-null objects and always truthy when compared with 0.
-            # Only fold 'not' on numeric and boolean literals to prevent truthiness divergence.
-            if ok and isinstance(val, (int, float, bool)):
-                return ast.copy_location(ast.Constant(value=not val), node)
+            # Only fold 'not' on finite numeric, boolean, and None literals to prevent truthiness divergence.
+            if ok:
+                if isinstance(val, bool) or val is None:
+                    return ast.copy_location(ast.Constant(value=not val), node)
+                if isinstance(val, int):
+                    return ast.copy_location(ast.Constant(value=not val), node)
+                if isinstance(val, float) and not (math.isnan(val) or math.isinf(val)):
+                    return ast.copy_location(ast.Constant(value=not val), node)
         return node
 
     def visit_BinOp(self, node: ast.BinOp):
@@ -805,8 +850,12 @@ class ConstantFolder(ast.NodeTransformer):
         if all(ok for ok, _ in extracted):
             vals = [val for _, val in extracted]
             # Mindustry strings are non-null objects and always truthy when compared with 0 ("" != 0 is true).
-            # Skip folding when any operand is a string to allow Mindustry runtime to evaluate it natively.
-            if any(isinstance(val, str) for val in vals):
+            # Also skip non-finite floats (NaN/Inf).
+            if any(
+                isinstance(val, str)
+                or (isinstance(val, float) and (math.isnan(val) or math.isinf(val)))
+                for val in vals
+            ):
                 return node
             if isinstance(node.op, ast.And):
                 res = vals[0]
@@ -827,7 +876,11 @@ class ConstantFolder(ast.NodeTransformer):
     def visit_IfExp(self, node: ast.IfExp):
         self.generic_visit(node)
         ok, test_val = _extract_const_val(node.test)
-        if ok and (isinstance(test_val, (int, float, bool)) or test_val is None):
+        if ok and (
+            isinstance(test_val, (int, bool))
+            or (isinstance(test_val, float) and not (math.isnan(test_val) or math.isinf(test_val)))
+            or test_val is None
+        ):
             if test_val:
                 return ast.copy_location(node.body, node)
             else:
@@ -1089,22 +1142,34 @@ class Compiler:
         elif isinstance(expr, ast.UnaryOp):
             if isinstance(expr.op, ast.USub):
                 if isinstance(expr.operand, ast.Constant):
+                    val = expr.operand.value
                     # -2**63 (-9223372036854775808): Arc/Mindustry parser fails on token
-                    # "9223372036854775808" (returns Double.NaN -> parsed as identifier).
+                    # "9223372036854775808" / "-9223372036854775808".
                     # Lowering -2**63 to `op shl dest 1 63` produces exact Long.MIN_VALUE
                     # in Mindustry runtime without relying on the problematic token.
-                    if expr.operand.value == -MIN_INT64:
+                    if isinstance(val, int) and not isinstance(val, bool) and val == -MIN_INT64:
                         dest = target_dest if target_dest is not None else self.new_temp(loc)
                         self.instructions.append(
                             IROp(op="shl", dest=dest, a="1", b="63", loc=loc)
                         )
                         return dest
-                    val = self.format_constant(expr.operand.value, self.loc(expr.operand), is_negated=True)
+                    if (
+                        isinstance(val, (int, float))
+                        and not isinstance(val, bool)
+                        and not (isinstance(val, float) and (math.isnan(val) or math.isinf(val)))
+                    ):
+                        self.format_constant(val, self.loc(expr.operand), is_negated=True)
+                        neg_str = self.format_constant(-val, loc)
+                        if target_dest is not None:
+                            self.instructions.append(IRSet(to=target_dest, from_=neg_str, loc=loc))
+                            return target_dest
+                        return neg_str
+                    val_str = self.format_constant(val, self.loc(expr.operand), is_negated=True)
                 else:
-                    val = self.compile_expr(expr.operand)
+                    val_str = self.compile_expr(expr.operand)
                 dest = target_dest if target_dest is not None else self.new_temp(loc)
                 self.instructions.append(
-                    IROp(op="sub", dest=dest, a="0", b=val, loc=loc)
+                    IROp(op="sub", dest=dest, a="0", b=val_str, loc=loc)
                 )
                 return dest
             elif isinstance(expr.op, ast.UAdd):
@@ -5974,8 +6039,71 @@ class Compiler:
                 IRJump(target=false_label, cond="always", a="0", b="0", loc=loc)
             )
 
+    def _ir_range_always_terminates(self, start_idx: int, end_idx: int) -> bool:
+        """Return True iff control flow entering instructions[start_idx] never falls through past end_idx.
+
+        Performs CFG reachability over instructions[start_idx:end_idx] so nested
+        conditionals, loops, internal labels, function-call return sites, and
+        terminators (break, continue, return, stop, end) are analyzed accurately.
+        """
+        if start_idx >= end_idx:
+            return False
+
+        slice_ir = self.instructions[start_idx:end_idx]
+        n = len(slice_ir)
+        local_labels = {
+            instr.name: idx
+            for idx, instr in enumerate(slice_ir)
+            if isinstance(instr, IRLabel)
+        }
+
+        visited: Set[int] = set()
+        worklist: List[int] = [0]
+        while worklist:
+            idx = worklist.pop()
+            if idx == n:
+                return False
+            if idx in visited or idx < 0 or idx > n:
+                continue
+            visited.add(idx)
+
+            instr = slice_ir[idx]
+            if isinstance(instr, IRLabel):
+                worklist.append(idx + 1)
+            elif isinstance(instr, IRJump):
+                if instr.target in local_labels:
+                    worklist.append(local_labels[instr.target])
+                if instr.cond != "always":
+                    worklist.append(idx + 1)
+                elif instr.target.lstrip("-").isdigit():
+                    # Preserve downstream jumps after raw numeric jump(...) calls
+                    # whose target addresses may depend on static layout.
+                    return False
+            elif isinstance(instr, IRRaw) and instr.opcode in ("stop", "end"):
+                continue
+            elif isinstance(instr, IRSet) and instr.to == "@counter":
+                continue
+            else:
+                if isinstance(instr, IRSet) and instr.from_ in local_labels:
+                    # User function call stores return-site label before jumping to __fn_*.
+                    worklist.append(local_labels[instr.from_])
+                worklist.append(idx + 1)
+
+        return True
+
     def compile_if(self, node: ast.If):
         """Compile an if / elif / else statement."""
+        if self.fold_constants:
+            const_cond = _constant_truthiness(node.test)
+            if const_cond is True:
+                for stmt in node.body:
+                    self.compile_stmt(stmt)
+                return
+            if const_cond is False:
+                for stmt in node.orelse:
+                    self.compile_stmt(stmt)
+                return
+
         loc = self.loc(node)
         has_else = bool(node.orelse)
         else_label = (
@@ -5987,14 +6115,17 @@ class Compiler:
         self.compile_condition(node.test, true_label=None, false_label=else_label)
 
         # Compile body
+        body_start_idx = len(self.instructions)
         for stmt in node.body:
             self.compile_stmt(stmt)
+        body_end_idx = len(self.instructions)
 
         if has_else:
-            # Skip the else branch upon completing body
-            self.instructions.append(
-                IRJump(target=end_label, cond="always", a="0", b="0", loc=loc)
-            )
+            # Skip the else branch upon completing body unless body always terminates
+            if not self._ir_range_always_terminates(body_start_idx, body_end_idx):
+                self.instructions.append(
+                    IRJump(target=end_label, cond="always", a="0", b="0", loc=loc)
+                )
             self.instructions.append(IRLabel(name=else_label, loc=loc))
             for stmt in node.orelse:
                 self.compile_stmt(stmt)
@@ -6173,14 +6304,17 @@ class Compiler:
                 body_label = self.new_label(f"{prefix}_body")
                 emit_guard(body_label, orelse_label)
                 self.instructions.append(IRLabel(name=body_label, loc=loc))
+            body_start_idx = len(self.instructions)
             for stmt in body:
                 self.compile_stmt(stmt)
+            body_end_idx = len(self.instructions)
             if emit_latch_update is not None:
                 self.instructions.append(IRLabel(name=latch_label, loc=loc))
                 emit_latch_update()
-            self.instructions.append(
-                IRJump(target=start_label, cond="always", a="0", b="0", loc=loc)
-            )
+            if emit_latch_update is not None or not self._ir_range_always_terminates(body_start_idx, body_end_idx):
+                self.instructions.append(
+                    IRJump(target=start_label, cond="always", a="0", b="0", loc=loc)
+                )
             self._loop_stack.pop()
 
         if orelse:
@@ -6194,8 +6328,9 @@ class Compiler:
         """Compile a while loop, rotating pure conditions into a post-test loop."""
         loc = self.loc(node)
 
+        const_cond = _constant_truthiness(node.test) if self.fold_constants else None
         # Constant-true loop: emit minimal loop with no redundant condition guard.
-        if _is_constant_true(node.test):
+        if const_cond is True or (not self.fold_constants and _is_constant_true(node.test)):
             self._compile_loop(
                 loc=loc,
                 prefix="while",
@@ -6203,6 +6338,11 @@ class Compiler:
                 orelse=node.orelse,
                 rotate=False,
             )
+            return
+        # Constant-false loop: skip loop body and compile only else clause (if any).
+        if const_cond is False:
+            for stmt in node.orelse:
+                self.compile_stmt(stmt)
             return
 
         rot_cost = self._condition_rotation_cost(node.test)

@@ -11,10 +11,11 @@ Validates that:
   - Integer boundaries (IEEE-754 safe range 2^53 - 1) are preserved.
   - Shift counts >= 64 or negative are skipped.
   - Intrinsics min() and max() are NOT folded (emitted as op min/max).
-  - Standalone unary minus (-x) and bitwise not (~x) preserve native instruction emission.
+  - Dynamic unary minus (-x) and bitwise not (~x) preserve native instruction emission.
 - Array static size (Array("cell1", size=4 * 4)) and subscript bounds checks (arr[1 + 2])
   resolve folded constants at compile time.
-- Dead code elimination is strictly NOT implemented (all control flow branches are preserved).
+- Constant-condition branch folding eliminates unreachable if/while branches when fold_constants=True,
+  while preserving string truthiness ("" is truthy in Mindustry) and fold_constants=False fallback.
 - The fold_constants toggle and CLI flag '--no-fold-constants' properly disable folding.
 - Mindustry LExecutor runtime execution matches expected results.
 """
@@ -389,17 +390,19 @@ y = max(50, 100)
         self.assertIn("op max y 50 100", res.mlog)
 
     def test_standalone_unary_minus_and_invert_preserved(self):
-        """Standalone -5 and ~5 preserve native lowering."""
-        code = "x = -5\ny = ~5"
+        """Literal -5 folds to negative literal; dynamic -z and ~5 preserve native lowering."""
+        code = "x = -5\ny = ~5\nw = -z"
         res = compile_py(code)
-        self.assertIn("op sub x 0 5", res.mlog)
+        self.assertIn("set x -5", res.mlog)
+        self.assertNotIn("op sub x", res.mlog)
         self.assertIn("op not y 5 0", res.mlog)
+        self.assertIn("op sub w 0 z", res.mlog)
 
 
-class TestNoDeadCodeElimination(unittest.TestCase):
-    """Verify strictly that dead code elimination (DCE) is NOT implemented."""
+class TestConstantBranchFolding(unittest.TestCase):
+    """Verify constant branch folding when fold_constants=True and branch preservation when disabled."""
 
-    def test_if_with_constant_false_preserves_both_branches(self):
+    def test_if_with_constant_false_eliminates_dead_branch(self):
         code = """
 if 1 == 2:
     x = 1
@@ -407,25 +410,28 @@ else:
     x = 2
 """
         res = compile_py(code)
-        # Condition folds to false and emits jump to else branch
-        self.assertIn("jump 3 equal false 0", res.mlog)
-        # Body (dead branch) must still be present!
-        self.assertIn("set x 1", res.mlog)
-        # Else branch must be present!
-        self.assertIn("set x 2", res.mlog)
-        # Check IR preserves internal labels and jumps
-        jump_nodes = [node for node in res.ir if hasattr(node, "target")]
+        self.assertEqual(res.mlog.strip(), "set x 2")
+        self.assertNotIn("jump", res.mlog)
+
+        # Disabling constant folding preserves both branches
+        res_unfolded = compile_py(code, fold_constants=False)
+        self.assertIn("set x 1", res_unfolded.mlog)
+        self.assertIn("set x 2", res_unfolded.mlog)
+        jump_nodes = [node for node in res_unfolded.ir if hasattr(node, "target")]
         self.assertTrue(any(j.target.startswith("__if_else") for j in jump_nodes))
 
-    def test_while_false_loop_preserved(self):
+    def test_while_false_loop_eliminated(self):
         code = """
 while 1 == 2:
     x = 99
 """
         res = compile_py(code)
-        self.assertIn("jump 3 equal false 0", res.mlog)
-        self.assertIn("set x 99", res.mlog)
-        jump_nodes = [node for node in res.ir if hasattr(node, "target")]
+        self.assertEqual(res.mlog.strip(), "")
+
+        # Disabling constant folding preserves the loop
+        res_unfolded = compile_py(code, fold_constants=False)
+        self.assertIn("set x 99", res_unfolded.mlog)
+        jump_nodes = [node for node in res_unfolded.ir if hasattr(node, "target")]
         self.assertTrue(any(j.target.startswith("__while_end") for j in jump_nodes))
 
 
