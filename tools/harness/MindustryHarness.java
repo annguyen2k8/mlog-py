@@ -869,9 +869,29 @@ public class MindustryHarness {
                     accumulator += virtualDelta * procBuild.ipt;
                 }
 
+                boolean halted = exec.stop || exec.counter.numval >= exec.instructions.length || exec.counter.numval < 0;
                 System.out.println("RUN_OK:" + steps);
+                System.out.println("HALTED:" + halted);
                 System.out.println("TICKS:" + ticks);
                 System.out.println("IPT:" + procBuild.ipt);
+
+                // Export non-default memory slots for linked memory cells/banks
+                LVar memPos = new LVar("__mem_pos");
+                LVar memOut = new LVar("__mem_out");
+                for (LVar v : exec.vars) {
+                    if (v != null && v.isobj && v.objval instanceof MemoryBlock.MemoryBuild mbld && mbld.block instanceof MemoryBlock mblk) {
+                        for (int idx = 0; idx < mblk.memoryCapacity; idx++) {
+                            memPos.setnum(idx);
+                            memOut.setnum(0);
+                            mbld.read(memPos, memOut);
+                            if (memOut.isobj) {
+                                System.out.println("MEM_SLOT:" + v.name + ":" + idx + "=" + (memOut.objval != null ? memOut.objval.toString() : "null"));
+                            } else if (memOut.numval != 0.0) {
+                                System.out.println("MEM_SLOT:" + v.name + ":" + idx + "=" + memOut.numval);
+                            }
+                        }
+                    }
+                }
 
                 // Export textBuffer as Base64 to safely handle all Unicode characters, newlines, and emojis
                 String textBuf = exec.textBuffer.toString();

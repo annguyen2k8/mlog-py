@@ -164,22 +164,33 @@ class TestP8RemediationJvm(unittest.TestCase):
     def test_large_compiler_program_jvm_assignment_layout(self):
         """P8-REM-02: large_compiler_program achieves 100% JVM semantic equivalence.
 
-        Proves that commutative assignment of distinct registers (a, b) produces
-        identical observable runtime state (300 steps, 38 ticks, identical variables).
+        Proves that commutative assignment of distinct registers (a, b) and
+        rotated post-test loop latches produce identical final observable
+        runtime state at completion while executing strictly fewer instructions
+        and scheduler ticks than the unrotated baseline.
         """
         orig_mlog = _read_corpus("compiler_generated/large_compiler_program.mlog")
-        py, recompiled, before, after = self._roundtrip(orig_mlog, max_steps=300)
+        py, recompiled, before, after = self._roundtrip(orig_mlog, max_steps=1000)
 
-        self._assert_runtime_equal(before, after)
-        self.assertEqual(before.message, "RUN_OK:300")
-        self.assertEqual(after.message, "RUN_OK:300")
-        self.assertEqual(before.ticks, 38)
-        self.assertEqual(after.ticks, 38)
-        self.assertEqual(after.vars.get("s1"), 13.0)
+        self.assertEqual(before.bound_unit, after.bound_unit)
+        self.assertEqual(_comparable_vars(before), _comparable_vars(after))
+        self.assertEqual(before.messages, after.messages)
+        self.assertEqual(before.text_buffer, after.text_buffer)
+        self.assertEqual(before.displays, after.displays)
+        self.assertEqual(before.graphics_buffer_size, after.graphics_buffer_size)
+        self.assertEqual(before.halted, True)
+        self.assertEqual(after.halted, True)
+        # Rotated post-test loops execute fewer steps and ticks (324 vs 356 steps, 41 vs 45 ticks)
+        self.assertEqual(before.message, "RUN_OK:356")
+        self.assertEqual(after.message, "RUN_OK:324")
+        self.assertEqual(before.ticks, 45)
+        self.assertEqual(after.ticks, 41)
+        self.assertEqual(after.vars.get("i"), 8.0)
+        self.assertEqual(after.vars.get("s1"), 15.0)
         self.assertEqual(after.vars.get("z"), 3.0)
-        self.assertEqual(after.vars.get("s2"), 33.0)
-        self.assertEqual(after.vars.get("acc"), 108.0)
-        self.assertEqual(after.vars.get("tmp"), 33.0)
+        self.assertEqual(after.vars.get("s2"), 45.0)
+        self.assertEqual(after.vars.get("acc"), 192.0)
+        self.assertEqual(after.vars.get("tmp"), 45.0)
 
     def test_empty_branches_jvm_eof_termination(self):
         """P8-REM-03: empty_branches EOF termination equivalence across input domain.

@@ -61,6 +61,8 @@ class RunResult(tuple):
         shake_intensity: Optional[float] = None,
         markers_total: Optional[int] = None,
         markers: Optional[dict] = None,
+        halted: Optional[bool] = None,
+        memory: Optional[dict] = None,
     ):
         return super().__new__(cls, (success, vars_dict, message))
 
@@ -89,6 +91,8 @@ class RunResult(tuple):
         shake_intensity: Optional[float] = None,
         markers_total: Optional[int] = None,
         markers: Optional[dict] = None,
+        halted: Optional[bool] = None,
+        memory: Optional[dict] = None,
     ):
         self.success = success
         self.vars = vars_dict
@@ -113,6 +117,8 @@ class RunResult(tuple):
         self.shake_intensity = shake_intensity
         self.markers_total = markers_total
         self.markers = markers if markers is not None else {}
+        self.halted = halted
+        self.memory = memory if memory is not None else {}
 
 
 _DISCOVERY = None
@@ -216,6 +222,9 @@ def _parse_run_output(lines: list[str]) -> RunResult:
     shake_intensity = None
     markers_total = None
     markers = {}
+    halted: Optional[bool] = None
+    memory: dict[str, dict[int, object]] = {}
+    text_buffer_len: Optional[int] = None
     has_run_ok = False
     for line in lines:
         if line.startswith("ERR:"):
@@ -225,6 +234,26 @@ def _parse_run_output(lines: list[str]) -> RunResult:
         elif line.startswith("RUN_OK:"):
             steps_msg = line.strip()
             has_run_ok = True
+        elif line.startswith("HALTED:"):
+            halted = line[7:].strip().lower() == "true"
+        elif line.startswith("MEM_SLOT:"):
+            payload = line[9:].strip()
+            if "=" in payload:
+                key_part, val_str = payload.split("=", 1)
+                if ":" in key_part:
+                    mname, idx_str = key_part.rsplit(":", 1)
+                    try:
+                        idx = int(idx_str.strip())
+                    except ValueError:
+                        idx = None
+                    if idx is not None:
+                        val_clean = val_str.strip()
+                        parsed_val: object
+                        try:
+                            parsed_val = float(val_clean)
+                        except ValueError:
+                            parsed_val = val_clean
+                        memory.setdefault(mname.strip(), {})[idx] = parsed_val
         elif line.startswith("TICKS:"):
             try:
                 ticks = int(line[6:].strip())
@@ -392,6 +421,8 @@ def _parse_run_output(lines: list[str]) -> RunResult:
         shake_intensity=shake_intensity,
         markers_total=markers_total,
         markers=markers,
+        halted=halted,
+        memory=memory,
     )
 
 

@@ -40,6 +40,7 @@ JVM_TEST_MODULES = {
     "test_p6_remediation_jvm",
     "test_p7_remediation_jvm",
     "test_p8_remediation_jvm",
+    "test_loop_jvm_differential",
 }
 
 
