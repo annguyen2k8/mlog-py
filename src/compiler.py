@@ -924,6 +924,29 @@ class Compiler:
             return True
         return False
 
+    def _expr_may_read_var(self, expr: ast.AST, var_name: str) -> bool:
+        """Return True if ``expr`` may read ``var_name`` (directly, via LocalArray, or via a call)."""
+        for node in ast.walk(expr):
+            if isinstance(node, ast.Name):
+                if node.id == var_name or self.format_name(node.id, node) == var_name:
+                    return True
+            elif isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name):
+                larr_name = node.value.id
+                if self.allocator.get_local_array(larr_name) is not None:
+                    lit_idx = _get_literal_int(node.slice)
+                    if lit_idx is not None:
+                        if f"{larr_name}_{lit_idx}" == var_name:
+                            return True
+                    elif var_name.startswith(f"{larr_name}_"):
+                        return True
+            elif isinstance(node, ast.Call):
+                if isinstance(node.func, ast.Name):
+                    if node.func.id == "raw":
+                        return True
+                    if self.allow_functions and node.func.id in self.functions:
+                        return True
+        return False
+
     def new_temp(self, loc: Optional[SourceLocation] = None) -> str:
         """Allocate a new deterministic temporary variable name."""
         name = f"__tmp{self._temp_counter}"
@@ -1142,20 +1165,29 @@ class Compiler:
         elif isinstance(expr, ast.BoolOp):
             # Use temporary accumulator to avoid prematurely overwriting target_dest
             # if subsequent expressions read the target variable (CRIT-02).
-            accum = self.new_temp(loc)
+            can_use_target_directly = (
+                target_dest is not None
+                and not target_dest.startswith("@")
+                and not any(
+                    self._expr_may_read_var(v, target_dest) for v in expr.values[1:]
+                )
+            )
+            accum = target_dest if can_use_target_directly else self.new_temp(loc)
             end_lbl = self.new_label("boolop_end")
             if isinstance(expr.op, ast.And):
                 for i, val in enumerate(expr.values):
-                    v = self.compile_expr(val)
-                    self.instructions.append(IRSet(to=accum, from_=v, loc=loc))
+                    v = self.compile_expr(val, target_dest=accum)
+                    if v != accum:
+                        self.instructions.append(IRSet(to=accum, from_=v, loc=loc))
                     if i < len(expr.values) - 1:
                         self.instructions.append(
                             IRJump(target=end_lbl, cond="equal", a=accum, b="0", loc=loc)
                         )
             elif isinstance(expr.op, ast.Or):
                 for i, val in enumerate(expr.values):
-                    v = self.compile_expr(val)
-                    self.instructions.append(IRSet(to=accum, from_=v, loc=loc))
+                    v = self.compile_expr(val, target_dest=accum)
+                    if v != accum:
+                        self.instructions.append(IRSet(to=accum, from_=v, loc=loc))
                     if i < len(expr.values) - 1:
                         self.instructions.append(
                             IRJump(target=end_lbl, cond="notEqual", a=accum, b="0", loc=loc)
@@ -1715,19 +1747,14 @@ class Compiler:
                         self.instructions.append(IRRaw(opcode="write", args=[val, arr.block, phys_addr], loc=loc))
                 else:
                     idx_var = self.new_temp(loc)
-                    end_var = self.new_temp(loc)
                     loop_lbl = self.new_label("fill_loop")
-                    after_lbl = self.new_label("fill_end")
                     start_addr = str(arr.base_offset)
                     end_addr = str(arr.base_offset + arr.size)
                     self.instructions.append(IRSet(to=idx_var, from_=start_addr, loc=loc))
-                    self.instructions.append(IRSet(to=end_var, from_=end_addr, loc=loc))
                     self.instructions.append(IRLabel(name=loop_lbl, loc=loc))
-                    self.instructions.append(IRJump(target=after_lbl, cond="greaterThanEq", a=idx_var, b=end_var, loc=loc))
                     self.instructions.append(IRRaw(opcode="write", args=[val, arr.block, idx_var], loc=loc))
                     self.instructions.append(IROp(op="add", dest=idx_var, a=idx_var, b="1", loc=loc))
-                    self.instructions.append(IRJump(target=loop_lbl, cond="always", a="0", b="0", loc=loc))
-                    self.instructions.append(IRLabel(name=after_lbl, loc=loc))
+                    self.instructions.append(IRJump(target=loop_lbl, cond="lessThan", a=idx_var, b=end_addr, loc=loc))
                 return "0"
             self.error(f"'{arr_name}' is not an Array or LocalArray", call)
         if isinstance(call.func, ast.Attribute):
@@ -1780,9 +1807,27 @@ class Compiler:
                     f"function '{func_name}' takes {len(param_names)} arguments but {len(args)} were given",
                     call,
                 )
-            for param_name, arg_expr in zip(param_names, args):
-                arg_val = self.compile_expr(arg_expr)
-                self.instructions.append(IRSet(to=param_name, from_=arg_val, loc=loc))
+            deferred_param_sets: List[Tuple[str, str]] = []
+            for idx, (param_name, arg_expr) in enumerate(zip(param_names, args)):
+                aliased_by_later = any(
+                    self._expr_may_read_var(later_arg, param_name)
+                    for later_arg in args[idx + 1 :]
+                )
+                if aliased_by_later:
+                    tmp_arg = self.new_temp(loc)
+                    val = self.compile_expr(arg_expr, target_dest=tmp_arg)
+                    if val != tmp_arg:
+                        self.instructions.append(IRSet(to=tmp_arg, from_=val, loc=loc))
+                    deferred_param_sets.append((param_name, tmp_arg))
+                elif isinstance(arg_expr, ast.Name) and arg_expr.id == param_name:
+                    # Skip self-assignment (set p p); still validate name
+                    self.format_name(arg_expr.id, arg_expr)
+                else:
+                    arg_val = self.compile_expr(arg_expr, target_dest=param_name)
+                    if arg_val != param_name:
+                        self.instructions.append(IRSet(to=param_name, from_=arg_val, loc=loc))
+            for param_name, tmp_arg in deferred_param_sets:
+                self.instructions.append(IRSet(to=param_name, from_=tmp_arg, loc=loc))
 
             ret_site_lbl = self.new_label(f"ret_{func_name}")
             ret_var = f"__ret_{func_name}"
@@ -6367,9 +6412,10 @@ class Compiler:
             self.error("'return' outside of function", node)
         fn_name = self._current_function
         if node.value is not None:
-            ret_val = self.compile_expr(node.value)
             retval_var = f"__retval_{fn_name}"
-            self.instructions.append(IRSet(to=retval_var, from_=ret_val, loc=loc))
+            ret_val = self.compile_expr(node.value, target_dest=retval_var)
+            if ret_val != retval_var:
+                self.instructions.append(IRSet(to=retval_var, from_=ret_val, loc=loc))
         ret_var = f"__ret_{fn_name}"
         self.instructions.append(IRSet(to="@counter", from_=ret_var, loc=loc))
 

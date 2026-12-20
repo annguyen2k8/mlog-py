@@ -1,17 +1,15 @@
 set __tmp0 0
-set __tmp1 16
-jump 6 greaterThanEq __tmp0 __tmp1
 write 0 bank1 __tmp0
 op add __tmp0 __tmp0 1
-jump 2 always 0 0
+jump 1 lessThan __tmp0 16
 write 42 bank1 0
 write 99 bank1 1
 set i 0
-op mul __tmp2 i 5
-write __tmp2 bank1 i
+op mul __tmp1 i 5
+write __tmp1 bank1 i
 op add i i 1
-jump 9 lessThan i 5
-read __tmp3 bank1 0
-op add __tmp4 __tmp3 10
-write __tmp4 bank1 0
+jump 7 lessThan i 5
+read __tmp2 bank1 0
+op add __tmp3 __tmp2 10
+write __tmp3 bank1 0
 read first_val bank1 0

@@ -41,6 +41,7 @@ JVM_TEST_MODULES = {
     "test_p7_remediation_jvm",
     "test_p8_remediation_jvm",
     "test_loop_jvm_differential",
+    "test_milestone_a_jvm",
 }
 
 

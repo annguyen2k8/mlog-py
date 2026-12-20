@@ -507,8 +507,7 @@ val = read_element()
 """
         res = compile_py(code, allow_functions=True)
         self.assertIn("write 42 cell1 0", res.mlog)
-        self.assertIn("read __tmp0 cell1 0", res.mlog)
-        self.assertIn("set __retval_read_element __tmp0", res.mlog)
+        self.assertIn("read __retval_read_element cell1 0", res.mlog)
         self.assertIn("set val __retval_read_element", res.mlog)
         MlogValidator.validate(res.mlog)
 

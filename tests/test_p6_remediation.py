@@ -181,11 +181,9 @@ class TestP6Crit02FunctionReturnValue(unittest.TestCase):
             "\n"
             "res = inc(inc(4))\n"
         )
-        # The inner call has no target destination and must capture __retval_inc;
+        # The inner call targets parameter x directly;
         # the outer call writes directly to res.
-        captures = re.findall(r"set __tmp\d+ __retval_inc", mlog)
-        self.assertEqual(len(captures), 1)
-        self.assertRegex(mlog, r"set x __tmp\d+")
+        self.assertIn("set x __retval_inc", mlog)
         self.assertIn("set res __retval_inc", mlog)
 
     def test_multiple_calls_in_one_expression(self):
@@ -213,7 +211,7 @@ class TestP6Crit02FunctionReturnValue(unittest.TestCase):
             "res = inc_twice(4)\n"
         )
         self.assertGreaterEqual(len(re.findall(r"__retval_inc", mlog)), 3)
-        self.assertRegex(mlog, r"set __retval_inc_twice __tmp\d+")
+        self.assertIn("set __retval_inc_twice __retval_inc", mlog)
 
     def test_statement_only_call_does_not_allocate_a_capture(self):
         mlog = self._compile(
@@ -334,8 +332,8 @@ class TestP6High01RecursionRejection(unittest.TestCase):
             "result = outer(4)\n"
         )
         mlog = compile_py(source, allow_functions=True, validate=True).mlog
-        self.assertIn("set __retval_inner", mlog)
-        self.assertIn("set __retval_outer", mlog)
+        self.assertIn("op mul __retval_inner x 2", mlog)
+        self.assertIn("__retval_outer", mlog)
         self.assertIn("set result __retval_outer", mlog)
 
     def test_same_name_calls_to_different_scopes_are_not_cycles(self):

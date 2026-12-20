@@ -226,20 +226,17 @@ class TestP8CorpusRoundtripByteIdentity(unittest.TestCase):
         lcp_rec = compile_py(lcp_py, allow_functions=True, validate=True).mlog
         orig_lines = _normalized_lines(lcp_orig)
         rec_lines = _normalized_lines(lcp_rec)
-        self.assertEqual(len(orig_lines), len(rec_lines))
         self.assertEqual(len(orig_lines), 41)
-        # Line 17-18 are commutative assignments to distinct registers
+        # Milestone A direct-target return eliminates 3 redundant temp copies (41 -> 38)
+        self.assertEqual(len(rec_lines), 38)
+        # Parameter assignments to distinct registers
         self.assertEqual({orig_lines[17], orig_lines[18]}, {"set a s1", "set b z"})
-        self.assertEqual({rec_lines[17], rec_lines[18]}, {"set a s1", "set b z"})
-        # Lines 9 and 40 are rotated post-test loop latches replacing unconditional back-jumps
+        self.assertEqual({rec_lines[16], rec_lines[17]}, {"set a s1", "set b z"})
+        # Rotated post-test loop latches replace unconditional back-jumps
         self.assertEqual(orig_lines[9], "jump 6 always 0 0")
-        self.assertEqual(rec_lines[9], "jump 7 lessThan k b")
+        self.assertEqual(rec_lines[8], "jump 6 lessThan k b")
         self.assertEqual(orig_lines[40], "jump 30 always 0 0")
-        self.assertEqual(rec_lines[40], "jump 31 lessThan i 8")
-        # All other lines are byte-identical
-        for i in range(len(orig_lines)):
-            if i not in (9, 17, 18, 40):
-                self.assertEqual(orig_lines[i], rec_lines[i], f"Mismatch at line {i}")
+        self.assertEqual(rec_lines[-1], "jump 29 lessThan i 8")
 
     def test_p8_rem_03_empty_branches_eof_termination(self):
         """P8-REM-03: empty_branches EOF termination verification.
@@ -266,7 +263,9 @@ class TestP8CorpusRoundtripByteIdentity(unittest.TestCase):
         mfm_orig = _read_corpus("compiler_generated/multi_func_math.mlog")
         mfm_py = decompile(mfm_orig)
         mfm_rec = compile_py(mfm_py, allow_functions=True, validate=True).mlog
-        self.assertEqual(len(_normalized_lines(mfm_orig)), len(_normalized_lines(mfm_rec)))
+        self.assertEqual(len(_normalized_lines(mfm_orig)), 23)
+        # Milestone A direct-target return eliminates 1 redundant temp copy (23 -> 22)
+        self.assertEqual(len(_normalized_lines(mfm_rec)), 22)
 
 
 if __name__ == "__main__":

@@ -42,6 +42,7 @@ EXPECTED_BYTE_EXACT = (
     "color_channels.mlog",
     "conditionals.mlog",
     "constant_folding.mlog",
+    "arithmetic.mlog",
     "content_aware_dsl.mlog",
     "control_building.mlog",
     "display_graphics.mlog",
@@ -59,7 +60,6 @@ EXPECTED_BYTE_EXACT = (
 # Compiler examples that round-trip to valid, semantically equivalent Python but not
 # to byte-identical MLog. See the test that uses this tuple for the per-case reasons.
 EXPECTED_VALID_ONLY = (
-    "arithmetic.mlog",
     "array_memory.mlog",
     "aug_assign.mlog",
     "beta_block_array.mlog",
