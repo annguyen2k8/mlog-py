@@ -4,7 +4,17 @@ Validates that emitted mlog lines conform to vanilla Mindustry processor grammar
 opcode signatures, valid numeric addresses in jumps, and line length limits.
 """
 
-from typing import List
+import re
+from typing import Dict, List, Optional, Sequence
+
+from .ir import IRJump, IRLabel, IRNode, IROp, IRRaw, IRSet
+
+_UNSAFE_TOKEN_SEARCH = re.compile(r'[\s"#;]').search
+
+
+def _is_simple_token(tok: str) -> bool:
+    """Return True if tok is non-empty and contains no whitespace, quotes, '#', or ';'."""
+    return bool(tok) and _UNSAFE_TOKEN_SEARCH(tok) is None
 
 
 class ValidationError(Exception):
@@ -132,6 +142,80 @@ class MlogValidator:
     """Validates mlog source text against Mindustry vanilla logic rules."""
 
     @classmethod
+    def _validate_tokens(
+        cls,
+        tokens: List[str],
+        line_idx: int,
+        raw_line: str,
+        jump_count: int,
+    ) -> int:
+        if len(tokens) > MAX_LINE_TOKENS:
+            raise ValidationError(
+                f"Line contains {len(tokens)} tokens; max allowed is {MAX_LINE_TOKENS}",
+                line_idx,
+                raw_line,
+            )
+
+        opcode = tokens[0]
+        args = tokens[1:]
+
+        if opcode == "jump":
+            jump_count += 1
+            if jump_count > MAX_JUMPS:
+                raise ValidationError(
+                    f"Jump count {jump_count} exceeds max processor limit {MAX_JUMPS}",
+                    line_idx,
+                    raw_line,
+                )
+
+        if opcode not in OPCODE_ARG_COUNTS:
+            raise ValidationError(
+                f"Unknown or unsupported mlog opcode '{opcode}'",
+                line_idx,
+                raw_line,
+            )
+
+        expected_count = OPCODE_ARG_COUNTS[opcode]
+        if len(args) != expected_count:
+            raise ValidationError(
+                f"Opcode '{opcode}' expects {expected_count} arguments, got {len(args)}",
+                line_idx,
+                raw_line,
+            )
+
+        # Specific validation for jump instructions
+        if opcode == "jump":
+            dest_str, cond = args[0], args[1]
+            try:
+                dest = int(dest_str)
+                if dest < 0:
+                    raise ValueError
+            except ValueError:
+                raise ValidationError(
+                    f"Jump address must be a non-negative integer, got '{dest_str}'",
+                    line_idx,
+                    raw_line,
+                )
+            if cond not in VALID_CONDITION_OPS:
+                raise ValidationError(
+                    f"Invalid jump condition '{cond}'. Expected one of {sorted(VALID_CONDITION_OPS)}",
+                    line_idx,
+                    raw_line,
+                )
+
+        # Specific validation for select instructions
+        if opcode == "select":
+            cond = args[1]
+            if cond not in VALID_CONDITION_OPS:
+                raise ValidationError(
+                    f"Invalid select condition '{cond}'. Expected one of {sorted(VALID_CONDITION_OPS)}",
+                    line_idx,
+                    raw_line,
+                )
+
+        return jump_count
+
+    @classmethod
     def validate(cls, mlog_text: str):
         lines = mlog_text.strip().splitlines()
         if len(lines) > MAX_INSTRUCTIONS:
@@ -151,68 +235,243 @@ class MlogValidator:
             if not tokens:
                 continue
 
-            if len(tokens) > MAX_LINE_TOKENS:
-                raise ValidationError(
-                    f"Line contains {len(tokens)} tokens; max allowed is {MAX_LINE_TOKENS}",
-                    line_idx,
-                    raw_line,
+            jump_count = cls._validate_tokens(tokens, line_idx, raw_line, jump_count)
+
+    @classmethod
+    def validate_ir(
+        cls,
+        ir: Sequence[IRNode],
+        label_table: Optional[Dict[str, int]] = None,
+    ) -> None:
+        """Validate compiler IR directly without re-tokenizing simple instruction lines.
+
+        Any instruction containing quotes, whitespace, comments, semicolons, or
+        empty tokens falls back to ``tokenize_mlog_line`` / ``validate`` so raw
+        escapes and malformed operands receive identical validation errors.
+        """
+        if label_table is None:
+            label_table = {}
+            address = 0
+            for node in ir:
+                if isinstance(node, IRLabel):
+                    label_table[node.name] = address
+                else:
+                    address += 1
+
+        line_count = sum(1 for node in ir if not isinstance(node, IRLabel))
+        if line_count > MAX_INSTRUCTIONS:
+            raise ValidationError(
+                f"Instruction count {line_count} exceeds max processor limit {MAX_INSTRUCTIONS}",
+                line_count,
+                "",
+            )
+
+        unsafe_search = _UNSAFE_TOKEN_SEARCH
+        jump_count = 0
+        line_idx = 0
+        for node in ir:
+            node_type = type(node)
+            if node_type is IRLabel:
+                continue
+
+            line_idx += 1
+
+            if node_type is IRSet:
+                to_val = node.to
+                if node.from_ in label_table:
+                    if to_val and unsafe_search(to_val) is None:
+                        continue
+                    from_val = str(label_table[node.from_])
+                else:
+                    from_val = node.from_
+                    if to_val and from_val and unsafe_search(to_val) is None and unsafe_search(from_val) is None:
+                        continue
+                raw_line = f"set {to_val} {from_val}"
+                if "\n" in raw_line or "\r" in raw_line:
+                    return cls.validate(cls._emit_ir_text(ir, label_table))
+                tokens = tokenize_mlog_line(raw_line.strip())
+                if tokens:
+                    jump_count = cls._validate_tokens(tokens, line_idx, raw_line, jump_count)
+                continue
+
+            if node_type is IROp:
+                op_v, dest_v, a_v, b_v = node.op, node.dest, node.a, node.b
+                if (
+                    op_v and dest_v and a_v and b_v
+                    and unsafe_search(op_v) is None
+                    and unsafe_search(dest_v) is None
+                    and unsafe_search(a_v) is None
+                    and unsafe_search(b_v) is None
+                ):
+                    continue
+                raw_line = node.emit_vanilla()
+                if "\n" in raw_line or "\r" in raw_line:
+                    return cls.validate(cls._emit_ir_text(ir, label_table))
+                tokens = tokenize_mlog_line(raw_line.strip())
+                if tokens:
+                    jump_count = cls._validate_tokens(tokens, line_idx, raw_line, jump_count)
+                continue
+
+            if node_type is IRJump:
+                target_str = node.target
+                if target_str in label_table:
+                    resolved_dest = label_table[target_str]
+                    dest_str = str(resolved_dest)
+                    dest_ok = True
+                else:
+                    resolved_dest = None
+                    dest_str = target_str
+                    dest_ok = bool(dest_str) and unsafe_search(dest_str) is None
+
+                cond_v, a_v, b_v = node.cond, node.a, node.b
+                if (
+                    dest_ok
+                    and cond_v and a_v and b_v
+                    and unsafe_search(cond_v) is None
+                    and unsafe_search(a_v) is None
+                    and unsafe_search(b_v) is None
+                ):
+                    jump_count += 1
+                    if jump_count > MAX_JUMPS:
+                        raw_line = (
+                            node.emit_with_address(resolved_dest)
+                            if resolved_dest is not None
+                            else f"jump {target_str} {cond_v} {a_v} {b_v}"
+                        )
+                        raise ValidationError(
+                            f"Jump count {jump_count} exceeds max processor limit {MAX_JUMPS}",
+                            line_idx,
+                            raw_line,
+                        )
+                    try:
+                        dest = resolved_dest if resolved_dest is not None else int(dest_str)
+                        if dest < 0:
+                            raise ValueError
+                    except ValueError:
+                        raw_line = (
+                            node.emit_with_address(resolved_dest)
+                            if resolved_dest is not None
+                            else f"jump {target_str} {cond_v} {a_v} {b_v}"
+                        )
+                        raise ValidationError(
+                            f"Jump address must be a non-negative integer, got '{dest_str}'",
+                            line_idx,
+                            raw_line,
+                        )
+                    if cond_v not in VALID_CONDITION_OPS:
+                        raw_line = node.emit_with_address(dest)
+                        raise ValidationError(
+                            f"Invalid jump condition '{cond_v}'. Expected one of {sorted(VALID_CONDITION_OPS)}",
+                            line_idx,
+                            raw_line,
+                        )
+                    continue
+
+                raw_line = (
+                    node.emit_with_address(resolved_dest)
+                    if resolved_dest is not None
+                    else f"jump {target_str} {cond_v} {a_v} {b_v}"
                 )
+                if "\n" in raw_line or "\r" in raw_line:
+                    return cls.validate(cls._emit_ir_text(ir, label_table))
+                tokens = tokenize_mlog_line(raw_line.strip())
+                if tokens:
+                    jump_count = cls._validate_tokens(tokens, line_idx, raw_line, jump_count)
+                continue
 
-            opcode = tokens[0]
-            args = tokens[1:]
+            if node_type is IRRaw:
+                opcode = node.opcode
+                args = node.args
+                if opcode and unsafe_search(opcode) is None and all(a and unsafe_search(a) is None for a in args):
+                    n_tokens = 1 + len(args)
+                    if n_tokens > MAX_LINE_TOKENS:
+                        raise ValidationError(
+                            f"Line contains {n_tokens} tokens; max allowed is {MAX_LINE_TOKENS}",
+                            line_idx,
+                            node.emit_vanilla(),
+                        )
+                    if opcode == "jump":
+                        jump_count += 1
+                        if jump_count > MAX_JUMPS:
+                            raise ValidationError(
+                                f"Jump count {jump_count} exceeds max processor limit {MAX_JUMPS}",
+                                line_idx,
+                                node.emit_vanilla(),
+                            )
+                    expected_count = OPCODE_ARG_COUNTS.get(opcode)
+                    if expected_count is None:
+                        raise ValidationError(
+                            f"Unknown or unsupported mlog opcode '{opcode}'",
+                            line_idx,
+                            node.emit_vanilla(),
+                        )
+                    if len(args) != expected_count:
+                        raise ValidationError(
+                            f"Opcode '{opcode}' expects {expected_count} arguments, got {len(args)}",
+                            line_idx,
+                            node.emit_vanilla(),
+                        )
+                    if opcode == "jump":
+                        dest_str, cond = args[0], args[1]
+                        try:
+                            dest = int(dest_str)
+                            if dest < 0:
+                                raise ValueError
+                        except ValueError:
+                            raise ValidationError(
+                                f"Jump address must be a non-negative integer, got '{dest_str}'",
+                                line_idx,
+                                node.emit_vanilla(),
+                            )
+                        if cond not in VALID_CONDITION_OPS:
+                            raise ValidationError(
+                                f"Invalid jump condition '{cond}'. Expected one of {sorted(VALID_CONDITION_OPS)}",
+                                line_idx,
+                                node.emit_vanilla(),
+                            )
+                    elif opcode == "select":
+                        cond = args[1]
+                        if cond not in VALID_CONDITION_OPS:
+                            raise ValidationError(
+                                f"Invalid select condition '{cond}'. Expected one of {sorted(VALID_CONDITION_OPS)}",
+                                line_idx,
+                                node.emit_vanilla(),
+                            )
+                    continue
 
-            if opcode == "jump":
-                jump_count += 1
-                if jump_count > MAX_JUMPS:
-                    raise ValidationError(
-                        f"Jump count {jump_count} exceeds max processor limit {MAX_JUMPS}",
-                        line_idx,
-                        raw_line,
-                    )
+                raw_line = node.emit_vanilla()
+                if "\n" in raw_line or "\r" in raw_line:
+                    return cls.validate(cls._emit_ir_text(ir, label_table))
+                stripped = raw_line.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                tokens = tokenize_mlog_line(stripped)
+                if tokens:
+                    jump_count = cls._validate_tokens(tokens, line_idx, raw_line, jump_count)
+                continue
 
-            if opcode not in OPCODE_ARG_COUNTS:
-                raise ValidationError(
-                    f"Unknown or unsupported mlog opcode '{opcode}'",
-                    line_idx,
-                    raw_line,
-                )
+            # Unknown IRNode subclass fallback
+            raw_line = node.emit_vanilla()
+            if "\n" in raw_line or "\r" in raw_line:
+                return cls.validate(cls._emit_ir_text(ir, label_table))
+            stripped = raw_line.strip()
+            if stripped and not stripped.startswith("#"):
+                tokens = tokenize_mlog_line(stripped)
+                if tokens:
+                    jump_count = cls._validate_tokens(tokens, line_idx, raw_line, jump_count)
 
-            expected_count = OPCODE_ARG_COUNTS[opcode]
-            if len(args) != expected_count:
-                raise ValidationError(
-                    f"Opcode '{opcode}' expects {expected_count} arguments, got {len(args)}",
-                    line_idx,
-                    raw_line,
-                )
-
-
-            # Specific validation for jump instructions
-            if opcode == "jump":
-                dest_str, cond = args[0], args[1]
-                # Destination must be a non-negative integer
-                try:
-                    dest = int(dest_str)
-                    if dest < 0:
-                        raise ValueError
-                except ValueError:
-                    raise ValidationError(
-                        f"Jump address must be a non-negative integer, got '{dest_str}'",
-                        line_idx,
-                        raw_line,
-                    )
-                if cond not in VALID_CONDITION_OPS:
-                    raise ValidationError(
-                        f"Invalid jump condition '{cond}'. Expected one of {sorted(VALID_CONDITION_OPS)}",
-                        line_idx,
-                        raw_line,
-                    )
-
-            # Specific validation for select instructions
-            if opcode == "select":
-                cond = args[1]
-                if cond not in VALID_CONDITION_OPS:
-                    raise ValidationError(
-                        f"Invalid select condition '{cond}'. Expected one of {sorted(VALID_CONDITION_OPS)}",
-                        line_idx,
-                        raw_line,
-                    )
+    @staticmethod
+    def _emit_ir_text(ir: Sequence[IRNode], label_table: Dict[str, int]) -> str:
+        lines: List[str] = []
+        for node in ir:
+            if isinstance(node, IRLabel):
+                continue
+            if isinstance(node, IRJump):
+                addr = label_table[node.target] if node.target in label_table else int(node.target)
+                lines.append(node.emit_with_address(addr))
+            elif isinstance(node, IRSet):
+                fv = str(label_table[node.from_]) if node.from_ in label_table else node.from_
+                lines.append(f"set {node.to} {fv}")
+            else:
+                lines.append(node.emit_vanilla())
+        return "\n".join(lines)

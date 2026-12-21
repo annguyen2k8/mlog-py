@@ -267,9 +267,9 @@ def compile_py(
     emitter = Emitter(ir)
     mlog_text, label_table = emitter.emit()
 
-    # 5. Validate emitted mlog text
+    # 5. Validate emitted IR / mlog
     if validate and mlog_text.strip():
-        MlogValidator.validate(mlog_text)
+        MlogValidator.validate_ir(ir, label_table)
 
     return CompileResult(mlog=mlog_text, ir=ir, label_table=label_table)
 

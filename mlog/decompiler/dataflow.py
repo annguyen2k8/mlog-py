@@ -41,6 +41,7 @@ from .structured_ir import (
     InstructionNode,
     StructuredNode,
     StructuredProgram,
+    UnstructuredNode,
     WhileNode,
     is_compiler_temporary,
 )
@@ -213,6 +214,12 @@ def get_node_defs(node: StructuredNode) -> Set[str]:
     if isinstance(node, ReturnNode):
         return set()
 
+    if isinstance(node, UnstructuredNode):
+        defs: Set[str] = set()
+        for instr in node.instructions:
+            defs.update(get_instruction_dest_vars(instr))
+        return defs
+
     return set()
 
 
@@ -249,6 +256,13 @@ def get_node_uses(node: StructuredNode) -> Set[str]:
 
     if isinstance(node, InstructionNode):
         return set(get_instruction_read_vars(node.instruction, getattr(node, "defined_variables", None)))
+
+    if isinstance(node, UnstructuredNode):
+        uses: Set[str] = set()
+        defined_vars = getattr(node, "defined_variables", None)
+        for instr in node.instructions:
+            uses.update(get_instruction_read_vars(instr, defined_vars))
+        return uses
 
     return set()
 
@@ -851,12 +865,61 @@ class DataflowTransformer:
         return current_nodes
 
     def _count_global_uses(self, nodes: List[StructuredNode]) -> Dict[str, int]:
-        """Count total occurrences of each variable across all nodes."""
+        """Count total occurrences of each variable across all nodes and nested scopes."""
         counts: Dict[str, int] = {}
 
-        def walk(n: StructuredNode):
-            for var in get_node_uses(n):
-                counts[var] = counts.get(var, 0) + 1
+        def count_expr(expr: Optional[Expr]) -> None:
+            if expr is None:
+                return
+            if isinstance(expr, VariableExpr):
+                counts[expr.name] = counts.get(expr.name, 0) + 1
+            elif isinstance(expr, UnaryExpr):
+                count_expr(expr.operand)
+            elif isinstance(expr, BinaryExpr):
+                count_expr(expr.left)
+                count_expr(expr.right)
+            elif isinstance(expr, CallExpr):
+                for arg in expr.args:
+                    count_expr(arg)
+            elif isinstance(expr, FormattedStringExpr):
+                for part in expr.parts:
+                    if isinstance(part, Expr):
+                        count_expr(part)
+            elif isinstance(expr, IfExpExpr):
+                count_expr(expr.test)
+                count_expr(expr.body)
+                count_expr(expr.orelse)
+
+        def walk(n: StructuredNode) -> None:
+            if isinstance(n, AssignNode):
+                count_expr(n.value)
+            elif isinstance(n, ExprStmtNode):
+                count_expr(n.expr)
+            elif isinstance(n, ReturnNode):
+                count_expr(n.value)
+            elif isinstance(n, CallNode):
+                for arg in n.args:
+                    count_expr(arg)
+            elif isinstance(n, IfNode):
+                count_expr(n.condition_expr)
+                for child in n.then_body:
+                    walk(child)
+                for child in n.else_body:
+                    walk(child)
+            elif isinstance(n, WhileNode):
+                count_expr(n.condition_expr)
+                for child in n.body:
+                    walk(child)
+            elif isinstance(n, InstructionNode):
+                for var in get_instruction_read_vars(
+                    n.instruction, getattr(n, "defined_variables", None)
+                ):
+                    counts[var] = counts.get(var, 0) + 1
+            elif isinstance(n, UnstructuredNode):
+                defined_vars = getattr(n, "defined_variables", None)
+                for instr in n.instructions:
+                    for var in get_instruction_read_vars(instr, defined_vars):
+                        counts[var] = counts.get(var, 0) + 1
 
         for n in nodes:
             walk(n)
@@ -864,12 +927,25 @@ class DataflowTransformer:
         return counts
 
     def _count_global_defs(self, nodes: List[StructuredNode]) -> Dict[str, int]:
-        """Count total definitions of each variable across all nodes."""
+        """Count total definitions of each variable across all nodes and nested scopes."""
         counts: Dict[str, int] = {}
 
-        def walk(n: StructuredNode):
-            for var in get_node_defs(n):
-                counts[var] = counts.get(var, 0) + 1
+        def walk(n: StructuredNode) -> None:
+            if isinstance(n, IfNode):
+                for child in n.then_body:
+                    walk(child)
+                for child in n.else_body:
+                    walk(child)
+            elif isinstance(n, WhileNode):
+                for child in n.body:
+                    walk(child)
+            elif isinstance(n, UnstructuredNode):
+                for instr in n.instructions:
+                    for var in get_instruction_dest_vars(instr):
+                        counts[var] = counts.get(var, 0) + 1
+            else:
+                for var in get_node_defs(n):
+                    counts[var] = counts.get(var, 0) + 1
 
         for n in nodes:
             walk(n)

@@ -45,6 +45,7 @@ from .parser import (
     get_loc,
     parse_and_validate,
     resolve_content_attr_chain,
+    scan_module_imports,
 )
 
 
@@ -91,17 +92,22 @@ def _extract_const_val(node: ast.AST) -> Tuple[bool, object]:
     """Extract constant literal value from an AST node if it is a pure constant literal.
     Supports ast.Constant, as well as literal signed numbers (ast.UnaryOp with USub/UAdd).
     """
-    if isinstance(node, ast.Constant) and (isinstance(node.value, (int, float, str, bool)) or node.value is None):
-        return True, node.value
-    if isinstance(node, ast.UnaryOp):
-        if isinstance(node.op, ast.USub) and isinstance(node.operand, ast.Constant):
-            val = node.operand.value
+    t = type(node)
+    if t is ast.Constant:
+        val = node.value  # type: ignore[attr-defined]
+        if isinstance(val, (int, float, str)) or val is None:
+            return True, val
+        return False, None
+    if t is ast.UnaryOp:
+        op_t = type(node.op)  # type: ignore[attr-defined]
+        operand = node.operand  # type: ignore[attr-defined]
+        if type(operand) is ast.Constant:
+            val = operand.value
             if isinstance(val, (int, float)) and not isinstance(val, bool):
-                return True, -val
-        elif isinstance(node.op, ast.UAdd) and isinstance(node.operand, ast.Constant):
-            val = node.operand.value
-            if isinstance(val, (int, float)) and not isinstance(val, bool):
-                return True, val
+                if op_t is ast.USub:
+                    return True, -val
+                if op_t is ast.UAdd:
+                    return True, val
     return False, None
 
 
@@ -633,6 +639,29 @@ def _parse_beta_array_call(
         return ("local", (size_val, dtype_val, default_node))
 
 
+_CF_SKIP_STMT_TYPES = frozenset({
+    ast.Pass,
+    ast.Break,
+    ast.Continue,
+    ast.Import,
+    ast.ImportFrom,
+    ast.ClassDef,
+})
+
+
+def _make_const_node(value: object, src_node: ast.AST) -> ast.Constant:
+    """Create an ast.Constant copying source coordinates without ast.copy_location overhead."""
+    new_node = ast.Constant(value=value)
+    try:
+        new_node.lineno = src_node.lineno  # type: ignore[attr-defined]
+        new_node.col_offset = src_node.col_offset  # type: ignore[attr-defined]
+        new_node.end_lineno = src_node.end_lineno  # type: ignore[attr-defined]
+        new_node.end_col_offset = src_node.end_col_offset  # type: ignore[attr-defined]
+    except AttributeError:
+        ast.copy_location(new_node, src_node)
+    return new_node
+
+
 class ConstantFolder(ast.NodeTransformer):
     """AST transformer that safely folds pure compile-time constant expressions.
 
@@ -656,24 +685,141 @@ class ConstantFolder(ast.NodeTransformer):
         self.filename = filename
         self.constant_registry = constant_registry
 
-    def visit_Attribute(self, node: ast.Attribute):
-        self.generic_visit(node)
-        if isinstance(node.value, ast.Name) and self.constant_registry is not None:
+    def _fold_stmts(self, stmts: List[ast.stmt]) -> None:
+        for i, stmt in enumerate(stmts):
+            folded = self._fold_stmt(stmt)
+            if folded is not stmt:
+                stmts[i] = folded  # type: ignore[assignment]
+
+    def _fold_stmt(self, stmt: ast.stmt) -> ast.stmt:
+        t = type(stmt)
+        if t in _CF_SKIP_STMT_TYPES:
+            return stmt
+        if t is ast.Assign:
+            stmt.value = self._fold_expr(stmt.value)  # type: ignore[attr-defined]
+            for tgt in stmt.targets:  # type: ignore[attr-defined]
+                if type(tgt) is ast.Subscript:
+                    tgt.slice = self._fold_expr(tgt.slice)
+            return stmt
+        if t is ast.AugAssign:
+            stmt.value = self._fold_expr(stmt.value)  # type: ignore[attr-defined]
+            tgt = stmt.target  # type: ignore[attr-defined]
+            if type(tgt) is ast.Subscript:
+                tgt.slice = self._fold_expr(tgt.slice)
+            return stmt
+        if t is ast.Expr:
+            stmt.value = self._fold_expr(stmt.value)  # type: ignore[attr-defined]
+            return stmt
+        if t is ast.If:
+            stmt.test = self._fold_expr(stmt.test)  # type: ignore[attr-defined]
+            self._fold_stmts(stmt.body)  # type: ignore[attr-defined]
+            self._fold_stmts(stmt.orelse)  # type: ignore[attr-defined]
+            return stmt
+        if t is ast.While:
+            stmt.test = self._fold_expr(stmt.test)  # type: ignore[attr-defined]
+            self._fold_stmts(stmt.body)  # type: ignore[attr-defined]
+            self._fold_stmts(stmt.orelse)  # type: ignore[attr-defined]
+            return stmt
+        if t is ast.For:
+            stmt.iter = self._fold_expr(stmt.iter)  # type: ignore[attr-defined]
+            tgt = stmt.target  # type: ignore[attr-defined]
+            if type(tgt) is ast.Subscript:
+                tgt.slice = self._fold_expr(tgt.slice)
+            self._fold_stmts(stmt.body)  # type: ignore[attr-defined]
+            self._fold_stmts(stmt.orelse)  # type: ignore[attr-defined]
+            return stmt
+        if t is ast.Return:
+            if stmt.value is not None:  # type: ignore[attr-defined]
+                stmt.value = self._fold_expr(stmt.value)  # type: ignore[attr-defined]
+            return stmt
+        if t is ast.FunctionDef:
+            self._fold_stmts(stmt.body)  # type: ignore[attr-defined]
+            return stmt
+        return self.generic_visit(stmt)  # type: ignore[return-value]
+
+    def _fold_expr(self, node: ast.expr) -> ast.expr:
+        t = type(node)
+        if t is ast.Constant or t is ast.Name:
+            return node
+        if t is ast.BinOp:
+            node.left = self._fold_expr(node.left)  # type: ignore[attr-defined]
+            node.right = self._fold_expr(node.right)  # type: ignore[attr-defined]
+            return self._fold_binop(node)  # type: ignore[arg-type]
+        if t is ast.UnaryOp:
+            node.operand = self._fold_expr(node.operand)  # type: ignore[attr-defined]
+            return self._fold_unaryop(node)  # type: ignore[arg-type]
+        if t is ast.Compare:
+            node.left = self._fold_expr(node.left)  # type: ignore[attr-defined]
+            comps = node.comparators  # type: ignore[attr-defined]
+            for i, c in enumerate(comps):
+                comps[i] = self._fold_expr(c)
+            return self._fold_compare(node)  # type: ignore[arg-type]
+        if t is ast.BoolOp:
+            vals = node.values  # type: ignore[attr-defined]
+            for i, v in enumerate(vals):
+                vals[i] = self._fold_expr(v)
+            return self._fold_boolop(node)  # type: ignore[arg-type]
+        if t is ast.IfExp:
+            node.test = self._fold_expr(node.test)  # type: ignore[attr-defined]
+            node.body = self._fold_expr(node.body)  # type: ignore[attr-defined]
+            node.orelse = self._fold_expr(node.orelse)  # type: ignore[attr-defined]
+            return self._fold_ifexp(node)  # type: ignore[arg-type]
+        if t is ast.Attribute:
+            if type(node.value) is not ast.Name:  # type: ignore[attr-defined]
+                node.value = self._fold_expr(node.value)  # type: ignore[attr-defined]
+            return self._fold_attribute(node)  # type: ignore[arg-type]
+        if t is ast.Call:
+            if type(node.func) is not ast.Name:  # type: ignore[attr-defined]
+                node.func = self._fold_expr(node.func)  # type: ignore[attr-defined]
+            args = node.args  # type: ignore[attr-defined]
+            for i, a in enumerate(args):
+                args[i] = self._fold_expr(a)
+            for kw in node.keywords:  # type: ignore[attr-defined]
+                kw.value = self._fold_expr(kw.value)
+            return node
+        if t is ast.Subscript:
+            if type(node.value) is not ast.Name:  # type: ignore[attr-defined]
+                node.value = self._fold_expr(node.value)  # type: ignore[attr-defined]
+            node.slice = self._fold_expr(node.slice)  # type: ignore[attr-defined]
+            return node
+        if t is ast.JoinedStr:
+            vals = node.values  # type: ignore[attr-defined]
+            for i, v in enumerate(vals):
+                vals[i] = self._fold_expr(v)
+            return node
+        if t is ast.FormattedValue:
+            node.value = self._fold_expr(node.value)  # type: ignore[attr-defined]
+            if node.format_spec is not None:  # type: ignore[attr-defined]
+                node.format_spec = self._fold_expr(node.format_spec)  # type: ignore[attr-defined]
+            return node
+        return self.visit(node)
+
+    def visit_Module(self, node: ast.Module):
+        self._fold_stmts(node.body)
+        return node
+
+    def _fold_attribute(self, node: ast.Attribute) -> ast.expr:
+        if type(node.value) is ast.Name and self.constant_registry is not None:
             if self.constant_registry.has_namespace(node.value.id):
                 val = self.constant_registry.get_value(node.value.id, node.attr)
                 if val is not None:
-                    return ast.copy_location(ast.Constant(value=val), node)
+                    return _make_const_node(val, node)
         return node
 
-    def visit_UnaryOp(self, node: ast.UnaryOp):
-        self.generic_visit(node)
-        if isinstance(node.op, ast.UAdd):
-            if isinstance(node.operand, ast.Constant):
+    def visit_Attribute(self, node: ast.Attribute):
+        if type(node.value) is not ast.Name:
+            node.value = self._fold_expr(node.value)
+        return self._fold_attribute(node)
+
+    def _fold_unaryop(self, node: ast.UnaryOp) -> ast.expr:
+        op_t = type(node.op)
+        if op_t is ast.UAdd:
+            if type(node.operand) is ast.Constant:
                 val = node.operand.value
                 if isinstance(val, (int, float)) and not isinstance(val, bool):
-                    return ast.copy_location(ast.Constant(value=val), node)
-        elif isinstance(node.op, ast.USub):
-            if isinstance(node.operand, ast.Constant):
+                    return _make_const_node(val, node)
+        elif op_t is ast.USub:
+            if type(node.operand) is ast.Constant:
                 val = node.operand.value
                 if isinstance(val, (int, float)) and not isinstance(val, bool):
                     if isinstance(val, int):
@@ -681,24 +827,27 @@ class ConstantFolder(ast.NodeTransformer):
                         # because Arc's parser fails on the token -9223372036854775808.
                         # Also defer out-of-range literals so format_constant raises CompileError.
                         if val != -MIN_INT64 and MIN_INT64 < -val <= MAX_INT64:
-                            return ast.copy_location(ast.Constant(value=-val), node)
+                            return _make_const_node(-val, node)
                     elif not (math.isnan(val) or math.isinf(val)):
-                        return ast.copy_location(ast.Constant(value=-val), node)
-        elif isinstance(node.op, ast.Not):
+                        return _make_const_node(-val, node)
+        elif op_t is ast.Not:
             ok, val = _extract_const_val(node.operand)
             # Mindustry strings are non-null objects and always truthy when compared with 0.
             # Only fold 'not' on finite numeric, boolean, and None literals to prevent truthiness divergence.
             if ok:
                 if isinstance(val, bool) or val is None:
-                    return ast.copy_location(ast.Constant(value=not val), node)
+                    return _make_const_node(not val, node)
                 if isinstance(val, int):
-                    return ast.copy_location(ast.Constant(value=not val), node)
+                    return _make_const_node(not val, node)
                 if isinstance(val, float) and not (math.isnan(val) or math.isinf(val)):
-                    return ast.copy_location(ast.Constant(value=not val), node)
+                    return _make_const_node(not val, node)
         return node
 
-    def visit_BinOp(self, node: ast.BinOp):
-        self.generic_visit(node)
+    def visit_UnaryOp(self, node: ast.UnaryOp):
+        node.operand = self._fold_expr(node.operand)
+        return self._fold_unaryop(node)
+
+    def _fold_binop(self, node: ast.BinOp) -> ast.expr:
         ok1, v1 = _extract_const_val(node.left)
         ok2, v2 = _extract_const_val(node.right)
         if not (ok1 and ok2):
@@ -713,24 +862,25 @@ class ConstantFolder(ast.NodeTransformer):
                 return node
 
         res = None
+        op_t = type(node.op)
 
         # Arithmetic & String
-        if isinstance(node.op, ast.Add):
+        if op_t is ast.Add:
             if isinstance(v1, (int, float)) and isinstance(v2, (int, float)) and not isinstance(v1, bool) and not isinstance(v2, bool):
                 res = v1 + v2
             elif isinstance(v1, str) and isinstance(v2, str):
                 res = v1 + v2
-        elif isinstance(node.op, ast.Sub):
+        elif op_t is ast.Sub:
             if isinstance(v1, (int, float)) and isinstance(v2, (int, float)) and not isinstance(v1, bool) and not isinstance(v2, bool):
                 res = v1 - v2
-        elif isinstance(node.op, ast.Mult):
+        elif op_t is ast.Mult:
             if isinstance(v1, (int, float)) and isinstance(v2, (int, float)) and not isinstance(v1, bool) and not isinstance(v2, bool):
                 res = v1 * v2
-        elif isinstance(node.op, ast.Div):
+        elif op_t is ast.Div:
             if isinstance(v1, (int, float)) and isinstance(v2, (int, float)) and not isinstance(v1, bool) and not isinstance(v2, bool):
                 if v2 != 0:
                     res = float(v1) / float(v2)
-        elif isinstance(node.op, ast.FloorDiv):
+        elif op_t is ast.FloorDiv:
             if isinstance(v1, (int, float)) and isinstance(v2, (int, float)) and not isinstance(v1, bool) and not isinstance(v2, bool):
                 if v2 != 0:
                     res = v1 // v2
@@ -738,7 +888,7 @@ class ConstantFolder(ast.NodeTransformer):
                         res = int(res)
                     else:
                         res = float(res)
-        elif isinstance(node.op, ast.Mod):
+        elif op_t is ast.Mod:
             if isinstance(v1, (int, float)) and isinstance(v2, (int, float)) and not isinstance(v1, bool) and not isinstance(v2, bool):
                 if v2 == 0:
                     raise CompileError("modulo by zero", get_loc(node, self.filename))
@@ -767,7 +917,7 @@ class ConstantFolder(ast.NodeTransformer):
                     raise CompileError("modulo by zero", get_loc(node, self.filename))
                 except ValueError:
                     return node
-        elif isinstance(node.op, ast.Pow):
+        elif op_t is ast.Pow:
             if isinstance(v1, (int, float)) and isinstance(v2, (int, float)) and not isinstance(v1, bool) and not isinstance(v2, bool):
                 if not (v1 == 0 and v2 <= 0) and not (v1 < 0 and not isinstance(v2, int)) and abs(v2) <= 100:
                     try:
@@ -779,26 +929,26 @@ class ConstantFolder(ast.NodeTransformer):
                                 res = float(calc)
                     except Exception:
                         pass
-        elif isinstance(node.op, ast.BitAnd):
+        elif op_t is ast.BitAnd:
             if isinstance(v1, int) and isinstance(v2, int):
                 res = v1 & v2
                 if isinstance(v1, bool) and isinstance(v2, bool):
                     res = bool(res)
-        elif isinstance(node.op, ast.BitOr):
+        elif op_t is ast.BitOr:
             if isinstance(v1, int) and isinstance(v2, int):
                 res = v1 | v2
                 if isinstance(v1, bool) and isinstance(v2, bool):
                     res = bool(res)
-        elif isinstance(node.op, ast.BitXor):
+        elif op_t is ast.BitXor:
             if isinstance(v1, int) and isinstance(v2, int):
                 res = v1 ^ v2
                 if isinstance(v1, bool) and isinstance(v2, bool):
                     res = bool(res)
-        elif isinstance(node.op, ast.LShift):
+        elif op_t is ast.LShift:
             if isinstance(v1, int) and isinstance(v2, int) and not isinstance(v1, bool) and not isinstance(v2, bool):
                 if 0 <= v2 < 64:
                     res = v1 << v2
-        elif isinstance(node.op, ast.RShift):
+        elif op_t is ast.RShift:
             if isinstance(v1, int) and isinstance(v2, int) and not isinstance(v1, bool) and not isinstance(v2, bool):
                 if 0 <= v2 < 64:
                     res = v1 >> v2
@@ -810,11 +960,15 @@ class ConstantFolder(ast.NodeTransformer):
             if isinstance(res, float):
                 if math.isnan(res) or math.isinf(res):
                     return node
-            return ast.copy_location(ast.Constant(value=res), node)
+            return _make_const_node(res, node)
         return node
 
-    def visit_Compare(self, node: ast.Compare):
-        self.generic_visit(node)
+    def visit_BinOp(self, node: ast.BinOp):
+        node.left = self._fold_expr(node.left)
+        node.right = self._fold_expr(node.right)
+        return self._fold_binop(node)
+
+    def _fold_compare(self, node: ast.Compare) -> ast.expr:
         if len(node.ops) == 1 and len(node.comparators) == 1:
             ok1, v1 = _extract_const_val(node.left)
             ok2, v2 = _extract_const_val(node.comparators[0])
@@ -823,69 +977,89 @@ class ConstantFolder(ast.NodeTransformer):
                     return node
                 if isinstance(v2, int) and not isinstance(v2, bool) and (v2 < MIN_SAFE_INT or v2 > MAX_SAFE_INT):
                     return node
-                op = node.ops[0]
+                op_t = type(node.ops[0])
                 res = None
                 types_ok = (
                     (isinstance(v1, (int, float)) and isinstance(v2, (int, float)))
                     or (isinstance(v1, str) and isinstance(v2, str))
                     or (isinstance(v1, bool) and isinstance(v2, bool))
-                    or ((v1 is None or v2 is None) and isinstance(op, (ast.Is, ast.IsNot)))
+                    or ((v1 is None or v2 is None) and (op_t is ast.Is or op_t is ast.IsNot))
                 )
                 if types_ok:
-                    if isinstance(op, ast.Eq): res = (v1 == v2)
-                    elif isinstance(op, ast.NotEq): res = (v1 != v2)
-                    elif isinstance(op, ast.Lt): res = (v1 < v2)
-                    elif isinstance(op, ast.LtE): res = (v1 <= v2)
-                    elif isinstance(op, ast.Gt): res = (v1 > v2)
-                    elif isinstance(op, ast.GtE): res = (v1 >= v2)
-                    elif isinstance(op, ast.Is): res = (v1 is v2)
-                    elif isinstance(op, ast.IsNot): res = (v1 is not v2)
+                    if op_t is ast.Eq: res = (v1 == v2)
+                    elif op_t is ast.NotEq: res = (v1 != v2)
+                    elif op_t is ast.Lt: res = (v1 < v2)
+                    elif op_t is ast.LtE: res = (v1 <= v2)
+                    elif op_t is ast.Gt: res = (v1 > v2)
+                    elif op_t is ast.GtE: res = (v1 >= v2)
+                    elif op_t is ast.Is: res = (v1 is v2)
+                    elif op_t is ast.IsNot: res = (v1 is not v2)
                 if res is not None:
-                    return ast.copy_location(ast.Constant(value=bool(res)), node)
+                    return _make_const_node(bool(res), node)
+        return node
+
+    def visit_Compare(self, node: ast.Compare):
+        node.left = self._fold_expr(node.left)
+        for i, c in enumerate(node.comparators):
+            node.comparators[i] = self._fold_expr(c)
+        return self._fold_compare(node)
+
+    def _fold_boolop(self, node: ast.BoolOp) -> ast.expr:
+        vals: List[object] = []
+        for v in node.values:
+            ok, val = _extract_const_val(v)
+            if not ok:
+                return node
+            # Mindustry strings are non-null objects and always truthy when compared with 0 ("" != 0 is true).
+            # Also skip non-finite floats (NaN/Inf).
+            if isinstance(val, str) or (isinstance(val, float) and (math.isnan(val) or math.isinf(val))):
+                return node
+            vals.append(val)
+        op_t = type(node.op)
+        if op_t is ast.And:
+            res = vals[0]
+            for v in vals[1:]:
+                if not res:
+                    break
+                res = v
+            return _make_const_node(res, node)
+        if op_t is ast.Or:
+            res = vals[0]
+            for v in vals[1:]:
+                if res:
+                    break
+                res = v
+            return _make_const_node(res, node)
         return node
 
     def visit_BoolOp(self, node: ast.BoolOp):
-        self.generic_visit(node)
-        extracted = [_extract_const_val(v) for v in node.values]
-        if all(ok for ok, _ in extracted):
-            vals = [val for _, val in extracted]
-            # Mindustry strings are non-null objects and always truthy when compared with 0 ("" != 0 is true).
-            # Also skip non-finite floats (NaN/Inf).
-            if any(
-                isinstance(val, str)
-                or (isinstance(val, float) and (math.isnan(val) or math.isinf(val)))
-                for val in vals
-            ):
-                return node
-            if isinstance(node.op, ast.And):
-                res = vals[0]
-                for v in vals[1:]:
-                    if not res:
-                        break
-                    res = v
-                return ast.copy_location(ast.Constant(value=res), node)
-            elif isinstance(node.op, ast.Or):
-                res = vals[0]
-                for v in vals[1:]:
-                    if res:
-                        break
-                    res = v
-                return ast.copy_location(ast.Constant(value=res), node)
-        return node
+        for i, v in enumerate(node.values):
+            node.values[i] = self._fold_expr(v)
+        return self._fold_boolop(node)
 
-    def visit_IfExp(self, node: ast.IfExp):
-        self.generic_visit(node)
+    def _fold_ifexp(self, node: ast.IfExp) -> ast.expr:
         ok, test_val = _extract_const_val(node.test)
         if ok and (
             isinstance(test_val, (int, bool))
             or (isinstance(test_val, float) and not (math.isnan(test_val) or math.isinf(test_val)))
             or test_val is None
         ):
-            if test_val:
-                return ast.copy_location(node.body, node)
-            else:
-                return ast.copy_location(node.orelse, node)
+            target = node.body if test_val else node.orelse
+            try:
+                target.lineno = node.lineno  # type: ignore[attr-defined]
+                target.col_offset = node.col_offset  # type: ignore[attr-defined]
+                target.end_lineno = node.end_lineno  # type: ignore[attr-defined]
+                target.end_col_offset = node.end_col_offset  # type: ignore[attr-defined]
+            except AttributeError:
+                ast.copy_location(target, node)
+            return target
         return node
+
+    def visit_IfExp(self, node: ast.IfExp):
+        node.test = self._fold_expr(node.test)
+        node.body = self._fold_expr(node.body)
+        node.orelse = self._fold_expr(node.orelse)
+        return self._fold_ifexp(node)
 
 
 def fold_constants(
@@ -1047,7 +1221,13 @@ class Compiler:
                     )
         return name
 
-    def format_constant(self, val: object, loc: SourceLocation, is_negated: bool = False) -> str:
+    def format_constant(
+        self,
+        val: object,
+        loc: Optional[SourceLocation],
+        is_negated: bool = False,
+        error_node: Optional[ast.AST] = None,
+    ) -> str:
         """Format a constant literal for mlog."""
         if isinstance(val, bool):
             return "true" if val else "false"
@@ -1055,9 +1235,10 @@ class Compiler:
             max_limit = -MIN_INT64 if is_negated else MAX_INT64
             min_limit = MIN_INT64
             if val < min_limit or val > max_limit:
+                err_loc = loc if loc is not None else (self.loc(error_node) if error_node is not None else SourceLocation(self.filename))
                 raise CompileError(
                     f"integer literal {val} exceeds signed 64-bit integer range [{MIN_INT64}, {MAX_INT64}]",
-                    loc,
+                    err_loc,
                 )
             return str(val)
         elif isinstance(val, float):
@@ -1074,12 +1255,14 @@ class Compiler:
         elif val is None:
             return "null"
         elif val is Ellipsis:
+            err_loc = loc if loc is not None else (self.loc(error_node) if error_node is not None else SourceLocation(self.filename))
             raise CompileError(
                 "Ellipsis (...) is only supported as a placeholder statement, not as an expression value",
-                loc,
+                err_loc,
             )
         else:
-            raise CompileError(f"unsupported constant value: {val!r}", loc)
+            err_loc = loc if loc is not None else (self.loc(error_node) if error_node is not None else SourceLocation(self.filename))
+            raise CompileError(f"unsupported constant value: {val!r}", err_loc)
 
     def compile_expr(
         self, expr: ast.expr, target_dest: Optional[str] = None, is_statement: bool = False
@@ -1087,25 +1270,26 @@ class Compiler:
         """Compile an expression, optionally writing result directly to target_dest.
         Returns the variable name or literal string holding the result.
         """
-        loc = self.loc(expr)
+        t = type(expr)
 
-        if isinstance(expr, ast.Constant):
-            val_str = self.format_constant(expr.value, loc)
+        if t is ast.Constant:
             if target_dest is not None:
+                loc = self.loc(expr)
+                val_str = self.format_constant(expr.value, loc)
                 self.instructions.append(IRSet(to=target_dest, from_=val_str, loc=loc))
                 return target_dest
-            return val_str
+            return self.format_constant(expr.value, None, error_node=expr)
 
-        elif isinstance(expr, ast.Name):
+        elif t is ast.Name:
             if expr.id in self.allocator.arrays:
                 self.error(f"cannot use Array '{expr.id}' directly in an expression; use element indexing '{expr.id}[i]'", expr)
             name_str = self.format_name(expr.id, expr)
             if target_dest is not None:
-                self.instructions.append(IRSet(to=target_dest, from_=name_str, loc=loc))
+                self.instructions.append(IRSet(to=target_dest, from_=name_str, loc=self.loc(expr)))
                 return target_dest
             return name_str
 
-        elif isinstance(expr, ast.BinOp):
+        elif t is ast.BinOp:
             op_cls = type(expr.op)
             if op_cls not in BIN_OP_MAP:
                 self.error(f"unsupported binary operator: {op_cls.__name__}", expr)
@@ -1133,13 +1317,14 @@ class Compiler:
             left_val = self.compile_expr(expr.left)
             right_val = self.compile_expr(expr.right)
 
+            loc = self.loc(expr)
             dest = target_dest if target_dest is not None else self.new_temp(loc)
             self.instructions.append(
                 IROp(op=op_name, dest=dest, a=left_val, b=right_val, loc=loc)
             )
             return dest
 
-        elif isinstance(expr, ast.UnaryOp):
+        elif t is ast.UnaryOp:
             if isinstance(expr.op, ast.USub):
                 if isinstance(expr.operand, ast.Constant):
                     val = expr.operand.value
@@ -1148,6 +1333,7 @@ class Compiler:
                     # Lowering -2**63 to `op shl dest 1 63` produces exact Long.MIN_VALUE
                     # in Mindustry runtime without relying on the problematic token.
                     if isinstance(val, int) and not isinstance(val, bool) and val == -MIN_INT64:
+                        loc = self.loc(expr)
                         dest = target_dest if target_dest is not None else self.new_temp(loc)
                         self.instructions.append(
                             IROp(op="shl", dest=dest, a="1", b="63", loc=loc)
@@ -1158,15 +1344,17 @@ class Compiler:
                         and not isinstance(val, bool)
                         and not (isinstance(val, float) and (math.isnan(val) or math.isinf(val)))
                     ):
-                        self.format_constant(val, self.loc(expr.operand), is_negated=True)
-                        neg_str = self.format_constant(-val, loc)
+                        self.format_constant(val, None, is_negated=True, error_node=expr.operand)
                         if target_dest is not None:
+                            loc = self.loc(expr)
+                            neg_str = self.format_constant(-val, loc)
                             self.instructions.append(IRSet(to=target_dest, from_=neg_str, loc=loc))
                             return target_dest
-                        return neg_str
-                    val_str = self.format_constant(val, self.loc(expr.operand), is_negated=True)
+                        return self.format_constant(-val, None, error_node=expr)
+                    val_str = self.format_constant(val, None, is_negated=True, error_node=expr.operand)
                 else:
                     val_str = self.compile_expr(expr.operand)
+                loc = self.loc(expr)
                 dest = target_dest if target_dest is not None else self.new_temp(loc)
                 self.instructions.append(
                     IROp(op="sub", dest=dest, a="0", b=val_str, loc=loc)
@@ -1181,6 +1369,7 @@ class Compiler:
                         expr,
                     )
                 val = self.compile_expr(expr.operand)
+                loc = self.loc(expr)
                 dest = target_dest if target_dest is not None else self.new_temp(loc)
                 self.instructions.append(
                     IROp(op="not", dest=dest, a=val, b="0", loc=loc)
@@ -1188,6 +1377,7 @@ class Compiler:
                 return dest
             elif isinstance(expr.op, ast.Not):
                 val = self.compile_expr(expr.operand)
+                loc = self.loc(expr)
                 dest = target_dest if target_dest is not None else self.new_temp(loc)
                 self.instructions.append(
                     IROp(op="equal", dest=dest, a=val, b="0", loc=loc)
@@ -1196,10 +1386,11 @@ class Compiler:
             else:
                 self.error(f"unsupported unary operator: {type(expr.op).__name__}", expr)
 
-        elif isinstance(expr, ast.Compare):
+        elif t is ast.Compare:
             if len(expr.ops) != 1 or len(expr.comparators) != 1:
                 self.error("chained comparisons are not supported", expr)
             cmp_cls = type(expr.ops[0])
+            loc = self.loc(expr)
             dest = target_dest if target_dest is not None else self.new_temp(loc)
             left_val = self.compile_expr(expr.left)
             right_val = self.compile_expr(expr.comparators[0])
@@ -1227,9 +1418,10 @@ class Compiler:
             )
             return dest
 
-        elif isinstance(expr, ast.BoolOp):
+        elif t is ast.BoolOp:
             # Use temporary accumulator to avoid prematurely overwriting target_dest
             # if subsequent expressions read the target variable (CRIT-02).
+            loc = self.loc(expr)
             can_use_target_directly = (
                 target_dest is not None
                 and not target_dest.startswith("@")
@@ -1264,7 +1456,7 @@ class Compiler:
                 return target_dest
             return accum
 
-        elif isinstance(expr, ast.Call):
+        elif t is ast.Call:
             if isinstance(expr.func, ast.Name) and expr.func.id == "raw":
                 return self.compile_raw_value(expr, target_dest=target_dest)
             if isinstance(expr.func, ast.Name) and expr.func.id == "len":
@@ -1274,14 +1466,14 @@ class Compiler:
                         arr = self.allocator.arrays[arg_name]
                         size_str = str(arr.size)
                         if target_dest is not None:
-                            self.instructions.append(IRSet(to=target_dest, from_=size_str, loc=loc))
+                            self.instructions.append(IRSet(to=target_dest, from_=size_str, loc=self.loc(expr)))
                             return target_dest
                         return size_str
                     elif arg_name in self.allocator.local_arrays:
                         larr = self.allocator.local_arrays[arg_name]
                         size_str = str(larr.size)
                         if target_dest is not None:
-                            self.instructions.append(IRSet(to=target_dest, from_=size_str, loc=loc))
+                            self.instructions.append(IRSet(to=target_dest, from_=size_str, loc=self.loc(expr)))
                             return target_dest
                         return size_str
                 self.error("len() is only supported on Array objects", expr)
@@ -1289,7 +1481,7 @@ class Compiler:
                 expr, target_dest=target_dest, is_statement=is_statement
             )
 
-        elif isinstance(expr, ast.Subscript):
+        elif t is ast.Subscript:
             if not isinstance(expr.value, ast.Name):
                 self.error("subscript indexing is only supported on simple array names", expr.value)
             arr_name = expr.value.id
@@ -1319,7 +1511,7 @@ class Compiler:
                 reg_name = f"{arr_name}_{literal_idx}"
                 if target_dest is not None:
                     if target_dest != reg_name:
-                        self.instructions.append(IRSet(to=target_dest, from_=reg_name, loc=loc))
+                        self.instructions.append(IRSet(to=target_dest, from_=reg_name, loc=self.loc(expr)))
                     return target_dest
                 return reg_name
 
@@ -1336,6 +1528,7 @@ class Compiler:
 
             literal_idx = _get_literal_int(expr.slice)
             arr_type_name = "BlockArray" if arr.is_block_array else "Array"
+            loc = self.loc(expr)
             if literal_idx is not None:
                 if literal_idx < 0 or literal_idx >= arr.size:
                     self.error(
@@ -1363,20 +1556,20 @@ class Compiler:
                 )
                 return dest
 
-        elif isinstance(expr, ast.Attribute):
+        elif t is ast.Attribute:
             val_str = self.compile_attribute(expr)
             if target_dest is not None:
-                self.instructions.append(IRSet(to=target_dest, from_=val_str, loc=loc))
+                self.instructions.append(IRSet(to=target_dest, from_=val_str, loc=self.loc(expr)))
                 return target_dest
             return val_str
 
-        elif isinstance(expr, ast.IfExp):
+        elif t is ast.IfExp:
             return self.compile_if_exp(expr, target_dest=target_dest)
 
-        elif isinstance(expr, ast.JoinedStr):
+        elif t is ast.JoinedStr:
             self.error("f-strings cannot be assigned to variables (Mindustry Logic only supports string formatting via the print buffer)", expr)
 
-        self.error(f"unsupported expression type: {type(expr).__name__}", expr)
+        self.error(f"unsupported expression type: {t.__name__}", expr)
 
     def compile_if_exp(self, node: ast.IfExp, target_dest: Optional[str] = None) -> str:
         """Compile a Python ternary expression (a if cond else b).
@@ -1609,7 +1802,6 @@ class Compiler:
         is_string_literal: bool = False,
     ) -> Union[str, RawValue]:
         """Format an argument to a compiler intrinsic."""
-        loc = self.loc(arg)
         # Explicit raw() escape hatch
         if (
             isinstance(arg, ast.Call)
@@ -5803,8 +5995,6 @@ class Compiler:
         false_label: Optional[str] = None,
     ):
         """Compile a boolean condition for control flow with strict short-circuiting."""
-        loc = self.loc(test)
-
         # 1. 'not' expression
         if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
             self.compile_condition(
@@ -5827,7 +6017,7 @@ class Compiler:
                         val, true_label=true_label, false_label=last_false
                     )
             if need_false_label:
-                self.instructions.append(IRLabel(name=f_lbl, loc=loc))
+                self.instructions.append(IRLabel(name=f_lbl, loc=self.loc(test)))
             return
 
         # 3. 'or' expression: short-circuit on true
@@ -5843,8 +6033,10 @@ class Compiler:
                         val, true_label=last_true, false_label=false_label
                     )
             if need_true_label:
-                self.instructions.append(IRLabel(name=t_lbl, loc=loc))
+                self.instructions.append(IRLabel(name=t_lbl, loc=self.loc(test)))
             return
+
+        loc = self.loc(test)
 
         # 4. Comparison expression (e.g. a == b, a < b)
         if isinstance(test, ast.Compare):
@@ -6680,76 +6872,51 @@ class Compiler:
 
     def compile(self, tree: ast.Module) -> List[IRNode]:
         """Compile an AST module into a list of IR nodes."""
-        from .constants import extract_int_enums
-        extract_int_enums(tree, self.filename, registry=self.constant_registry)
-
-        if self.fold_constants:
-            tree = fold_constants(tree, self.filename, constant_registry=self.constant_registry)
-
         self.instructions.clear()
         self._temp_counter = 0
         self._label_counter = 0
         self._loop_stack.clear()
         self.allocator = MemoryBlockAllocator()
         self._pre_allocated_arrays.clear()
-        self.beta_array_symbols.clear()
-        self.beta_local_array_symbols.clear()
-        self.beta_block_array_symbols.clear()
-        self.legacy_array_symbols.clear()
-        self.beta_module_aliases = {"beta"}
-        self.content_module_aliases = set()
-        self.content_collection_aliases = {}
 
-        # Scan module imports to accurately identify Array origins and aliases
-        for stmt in tree.body:
-            if isinstance(stmt, ast.Import):
-                for alias in stmt.names:
-                    if alias.name in ("mlog.beta", "src.mlog.beta"):
-                        self.beta_module_aliases.add(alias.asname or "beta")
-                    elif alias.name in ("mlog.content", "src.mlog.content"):
-                        self.content_module_aliases.add(alias.asname or "content")
-            elif isinstance(stmt, ast.ImportFrom):
-                if stmt.module in ("mlog.content", "src.mlog.content", "content"):
-                    for alias in stmt.names:
-                        imported = alias.name
-                        target = alias.asname or alias.name
-                        if imported == "content":
-                            self.content_module_aliases.add(target)
-                        elif imported in CONTENT_COLLECTION_NAMES:
-                            self.content_collection_aliases[target] = imported
-                        elif imported == "*":
-                            self.content_module_aliases.add("content")
-                            for cname in CONTENT_COLLECTION_NAMES:
-                                self.content_collection_aliases[cname] = cname
-                elif stmt.module in ("mlog.beta", "src.mlog.beta", "beta"):
-                    for alias in stmt.names:
-                        imported = alias.name
-                        target = alias.asname or alias.name
-                        if imported == "Array":
-                            self.beta_array_symbols.add(target)
-                            self.legacy_array_symbols.discard(target)
-                        elif imported == "LocalArray":
-                            self.beta_local_array_symbols.add(target)
-                        elif imported == "BlockArray":
-                            self.beta_block_array_symbols.add(target)
-                        elif imported == "*":
-                            self.beta_array_symbols.add("Array")
-                            self.legacy_array_symbols.discard("Array")
-                            self.beta_local_array_symbols.add("LocalArray")
-                            self.beta_block_array_symbols.add("BlockArray")
-                elif stmt.module in ("mlog", "src.mlog"):
-                    for alias in stmt.names:
-                        imported = alias.name
-                        target = alias.asname or alias.name
-                        if imported == "Array":
-                            self.legacy_array_symbols.add(target)
-                            self.beta_array_symbols.discard(target)
-                        elif imported == "*":
-                            self.legacy_array_symbols.add("Array")
-                            self.beta_array_symbols.discard("Array")
-                            self.content_module_aliases.add("content")
-                        elif imported == "content":
-                            self.content_module_aliases.add(target)
+        validated_meta = getattr(tree, "_validated_module_meta", None)
+        if validated_meta is not None:
+            # Reuse ASTValidator's already-validated IntEnum registry and module import maps
+            self.constant_registry = NamedConstantRegistry()
+            self.constant_registry._namespaces = {
+                k: dict(v) for k, v in validated_meta.constant_registry._namespaces.items()
+            }
+            self.constant_registry._locations = dict(validated_meta.constant_registry._locations)
+            self.beta_array_symbols = set(validated_meta.beta_array_symbols)
+            self.beta_local_array_symbols = set(validated_meta.beta_local_array_symbols)
+            self.beta_block_array_symbols = set(validated_meta.beta_block_array_symbols)
+            self.legacy_array_symbols = set(validated_meta.legacy_array_symbols)
+            self.beta_module_aliases = set(validated_meta.beta_module_aliases)
+            self.content_module_aliases = set(validated_meta.content_module_aliases)
+            self.content_collection_aliases = dict(validated_meta.content_collection_aliases)
+        else:
+            from .constants import extract_int_enums
+            extract_int_enums(tree, self.filename, registry=self.constant_registry)
+            self.beta_array_symbols.clear()
+            self.beta_local_array_symbols.clear()
+            self.beta_block_array_symbols.clear()
+            self.legacy_array_symbols.clear()
+            self.beta_module_aliases = {"beta"}
+            self.content_module_aliases = set()
+            self.content_collection_aliases = {}
+            scan_module_imports(
+                tree.body,
+                beta_array_symbols=self.beta_array_symbols,
+                beta_local_array_symbols=self.beta_local_array_symbols,
+                beta_block_array_symbols=self.beta_block_array_symbols,
+                legacy_array_symbols=self.legacy_array_symbols,
+                beta_module_aliases=self.beta_module_aliases,
+                content_module_aliases=self.content_module_aliases,
+                content_collection_aliases=self.content_collection_aliases,
+            )
+
+        if self.fold_constants:
+            tree = fold_constants(tree, self.filename, constant_registry=self.constant_registry)
 
         # Pre-register top-level Array declarations so they are visible to functions and global statements
         for stmt in tree.body:

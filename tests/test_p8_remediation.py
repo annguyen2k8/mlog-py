@@ -260,8 +260,9 @@ class TestP8CorpusRoundtripByteIdentity(unittest.TestCase):
         mfm_py = decompile(mfm_orig)
         mfm_rec = compile_py(mfm_py, allow_functions=True, validate=True).mlog
         self.assertEqual(len(_normalized_lines(mfm_orig)), 23)
-        # Milestone A direct-target return eliminates 1 redundant temp copy (23 -> 22)
-        self.assertEqual(len(_normalized_lines(mfm_rec)), 22)
+        # Milestone A direct-target return (23 -> 22) + Milestone E exact if/elif recovery (22 -> 21)
+        self.assertIn("elif val > high:", mfm_py)
+        self.assertEqual(len(_normalized_lines(mfm_rec)), 21)
 
 
 if __name__ == "__main__":

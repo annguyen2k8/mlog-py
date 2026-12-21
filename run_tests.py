@@ -44,6 +44,9 @@ JVM_TEST_MODULES = {
     "test_milestone_a_jvm",
     "test_milestone_b_jvm",
     "test_milestone_c_jvm",
+    "test_milestone_d_jvm",
+    "test_milestone_e_jvm",
+    "test_milestone_f_jvm",
 }
 
 

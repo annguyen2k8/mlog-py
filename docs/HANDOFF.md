@@ -1,50 +1,62 @@
-# Handoff: Milestone C — IR Peephole & CFG Optimizer
+# Handoff: Milestone F — Control-Flow Completion & Compiler Frontend Profiling (with Milestones D & E Preserved)
 
-- **Updated**: 2026-12-20
-- **Status**: Done (C1, C2, C3, C4 implemented & verified green: `1964/1964` full suite, `675/675` JVM tier)
-- **Target Engine**: Mindustry v8 (`v160.7`, commit `17012d61d`, `archash=7445105cd2`)
-- **Repository / Branch**: `https://github.com/annguyen2k8/mlog-py` (`main`, Milestone B `038eef6`)
+- **Updated**: 2026-12-21
+- **Status**: Done (Milestones D and E preserved; Milestone F1 + F2 implemented & verified green: `2030/2030` full suite, `689/689` JVM tier)
+- **Target Engine**: Mindustry v8 (`v160.7`)
+- **Repository / Branch**: `main` (HEAD `d3111f1` Milestone C; Milestones D, E, and F remain uncommitted on working tree; pre-existing untracked `docs/COMPILER_PERFORMANCE_AUDIT.md` preserved)
 
 ---
 
 ## 1. Goal & Summary
 
-Implemented and verified **Milestone C** (`C1`–`C4`) from [`docs/COMPILER_PERFORMANCE_AUDIT.md`](COMPILER_PERFORMANCE_AUDIT.md) in `mlog/optimizer.py` and `src/optimizer.py`, wired to `compile_py(..., optimize=True)` and CLI `-O`/`--optimize` in `mlog/__init__.py` and `src/mlog.py` (all mirrored byte-for-byte), preserving the default `optimize=False` API contract. Architecture and benchmarks are documented in [`docs/MILESTONE_C_OPTIMIZER.md`](MILESTONE_C_OPTIMIZER.md) and [`docs/MILESTONE_C_BENCHMARKS.md`](MILESTONE_C_BENCHMARKS.md).
+Completed **Milestone F** across two workstreams on top of the preserved uncommitted **Milestone D** and **Milestone E** changes, keeping public APIs unchanged, keeping `optimize=False` as default, and preserving `mlog/` ↔ `src/` mirror parity:
+
+- **F1 — Safe Nested `continue` Reconstruction & Return-Expression Simplification** ([`docs/MILESTONE_F_CONTROL_FLOW.md`](MILESTONE_F_CONTROL_FLOW.md)):
+  - Evaluated `ForNode` vs `WhileNode` + verified latch-epilogue emission and chose `WhileNode` with `_LoopLatchPlan` because MLOG `compile_for` allows loop-variable reassignment, mutable `stop` bounds, and post-loop reads of `i` that diverge from Python `range()` semantics.
+  - Extended `CFGStructurer` (`mlog/decompiler/structurer.py` / `src/decompiler/structurer.py`) to reconstruct nested inner-`if` `continue` jumps targeting a single-latch loop epilogue (`op add i i step`), emit bottom exit checks (`if not C: break`) before `continue` on bottom-tested `while True:` loops, avoid false `else` creation on deferred-else nested `continue` patterns, and enforce an **address-preservation guard** (`_allow_epilogue_continue = False` re-structure when any `UnstructuredNode` remains in the region).
+  - Updated `FunctionAnalyzer` (`mlog/decompiler/function_analyzer.py` / `src/decompiler/function_analyzer.py`) to detect `retval_var` via `get_instruction_dest_var()` and safely fold adjacent `__retval_<fn> = expr; return` (`AssignNode` / `CallNode`) into `return expr` without removing non-adjacent or cross-function assignments.
+- **F2 — `SourceLocation` & `ConstantFolder` Profiling and Optimization** ([`docs/MILESTONE_F_COMPILER_PERFORMANCE.md`](MILESTONE_F_COMPILER_PERFORMANCE.md)):
+  - Independently profiled `SourceLocation`/`get_loc` (`1,440` calls / `0.401s` in `30x large_branchy`) and `ConstantFolder` (`14.382 ms` single-run / `32.1%` cumtime via `ast.NodeTransformer.generic_visit` and `66.7%–72.3%` leaf/operator visits).
+  - Added `slots=True` to `SourceLocation`, fast attribute extraction with `AttributeError` fallback to `get_loc()`, lazy/scoped `self.loc()` calls in `Compiler.compile_expr()`, `format_constant()`, `compile_condition()`, and removed dead `self.loc(arg)` in `format_intrinsic_arg()`.
+  - Replaced `ast.NodeTransformer.generic_visit` in `ConstantFolder` with direct `type(node)` dispatch (`_fold_stmts`, `_fold_stmt`, `_fold_expr`), fast `_make_const_node()`, and fast `_extract_const_val()`, while preserving full `ast.NodeTransformer` visitor compatibility and Mindustry v160.7 arithmetic/truthiness semantics.
 
 ---
 
 ## 2. Implemented Changes
 
-- **C1 — Fallthrough Jump Elimination (`FallthroughJumpEliminationPass`)**:
-  - Eliminates unconditional `IRJump(cond="always")` instructions whose target label resolves to the immediately following non-label instruction (or EOF), scanning across consecutive `IRLabel` nodes and preserving all conditional jumps, labels, loop back-edges, function return labels, numeric jumps, and non-protocol `@counter` layouts.
-- **C2 — Safe Jump Threading (`JumpThreadingPass`)**:
-  - Threads jumps (`A -> B -> C` to `A -> C`) through pure unconditional jump chains with zero intervening non-label instructions, updating unconditional jumps first and conditional jumps second, with cycle detection (no oscillation), function-entry (`__fn_*`) boundary preservation, and no crossing of `IRRaw` or conditional jumps.
-- **C3 — Self-Copy Elimination & Single-Use Temporary Propagation (`SelfCopyEliminationPass`, `SingleUseTempPropagationPass`)**:
-  - Removes `IRSet(to=x, from_=x)` for plain identifiers (preserving `@` registers, `IRRaw`, literals, and labels).
-  - Performs intra-block dead pure `__tmpN` elimination (preserving `op rand` and `IRRaw`), forward copy propagation (`set __tmpK val` -> single consumer, never propagating `@` registers or labels or across intervening writes/barriers), and direct-destination folding (`producer(__tmpK)` -> `producer(x)` for `IROp` and known single-dest `IRRaw`).
-- **C4 — CFG, Liveness Analysis & Temporary Register Reuse (`build_ir_cfg`, `analyze_liveness`, `TempRegisterReusePass`)**:
-  - Models `IRBasicBlock`s, sequential/branch/loop back-edges, call/return edges (`IRSet(__ret_<fn>, lbl)` -> `IRSet(@counter, __ret_<fn>)`), `stop`, and `end`.
-  - Runs backward liveness (`live_in` / `live_out`) and builds an interference graph with conservative pinning across opaque `IRRaw` barriers, entry live-ins, and multi-output `IRRaw` instructions; reuses non-interfering `__tmpN` registers via deterministic first-appearance greedy coloring.
-- **Pipeline & Integration (`IROptimizerPipeline`, `mlog/__init__.py`, `src/mlog.py`)**:
-  - Bounded fixed-point Phase 1 (`SelfCopy` -> `SingleUseTemp` -> `SelfCopy` -> `JumpThreading` -> `FallthroughJump`, `max_iterations=8`) followed by single-pass Phase 2 (`TempRegisterReuse`).
-  - Added `-O` / `--optimize` CLI flag on `compile` (default `False`).
+- **F1 (`mlog/decompiler/structurer.py`, `mlog/decompiler/function_analyzer.py` & `src/decompiler/` mirrors)**:
+  - Added `_LoopLatchPlan`, `_build_loop_latch_plan()`, `_emit_continue_with_plan()`, `_allow_epilogue_continue` address-preservation guard, multi-level outer-epilogue `UnstructuredNode` detection, and `Pattern C` loop-target deferred-else fallback in `CFGStructurer`.
+  - Updated `FunctionAnalyzer._analyze_candidate_parameters_and_returns()` and added `_fold_retval_returns()`.
+- **F2 (`mlog/errors.py`, `mlog/parser.py`, `mlog/compiler.py` & `src/` mirrors)**:
+  - `@dataclass(frozen=True, slots=True)` on `SourceLocation`.
+  - Fast coordinate extraction in `get_loc()` with `getattr` fallback.
+  - Direct type-dispatched `ConstantFolder`, `_make_const_node()`, `_extract_const_val()`, and scoped/lazy `self.loc()` in `Compiler`.
 - **Tests & Documentation**:
-  - Added [`tests/test_ir_optimizer.py`](../tests/test_ir_optimizer.py) (36 unit tests across C1–C4, liveness/interference, pipeline idempotence, CLI `-O`, recursion rejection, and decompiler roundtrip) and [`tests/test_milestone_c_jvm.py`](../tests/test_milestone_c_jvm.py) (6 JVM differential tests including all 23 compilable `examples/compiler/*.py` files, registered in [`run_tests.py`](../run_tests.py)).
-  - Created [`docs/MILESTONE_C_OPTIMIZER.md`](MILESTONE_C_OPTIMIZER.md) and [`docs/MILESTONE_C_BENCHMARKS.md`](MILESTONE_C_BENCHMARKS.md).
+  - Added [`tests/test_milestone_f_decompiler.py`](../tests/test_milestone_f_decompiler.py) (11 unit tests), [`tests/test_milestone_f_frontend_perf.py`](../tests/test_milestone_f_frontend_perf.py) (7 unit tests), and [`tests/test_milestone_f_jvm.py`](../tests/test_milestone_f_jvm.py) (4 Mindustry `v160.7` JVM differential tests, registered in [`run_tests.py`](../run_tests.py)).
+  - Created [`docs/MILESTONE_F_CONTROL_FLOW.md`](MILESTONE_F_CONTROL_FLOW.md) and [`docs/MILESTONE_F_COMPILER_PERFORMANCE.md`](MILESTONE_F_COMPILER_PERFORMANCE.md).
 
 ---
 
-## 3. Verification Results
+## 3. Key Benchmark & Verification Results
 
-- `diff -q mlog/optimizer.py src/optimizer.py` & `diff -q mlog/__init__.py src/mlog.py` -> **Pass (`MIRROR_SYNC_OK`)**
-- `python3 tools/build_harness.py --test` -> **Pass** (`Sanity test passed! Assembled 3 instructions cleanly.`)
-- `python3 tests/test_agent_memory.py` -> **6 / 6 Pass** (`0.011s`)
-- `python3 run_tests.py --jvm` -> **675 / 675 Pass** (`0` skipped, `0` failures, `0` errors, `158.76s`)
-- `python3 run_tests.py --all` -> **1964 / 1964 Pass** (`0` skipped, `0` failures, `0` errors, `332.71s`)
+- **F2 Compile Speedups (`5` warmups, `25` runs median)**:
+  - `large_branchy`: `optimize=False` `50.891 -> 34.028 ms (-33.1%)`; `optimize=True` `69.920 -> 45.318 ms (-35.2%)`; `ConstantFolder` `-79.3%`; `get_loc` calls `1,440 -> 540 (-62.5%)`.
+  - `temp_heavy_30`: `optimize=False` `15.225 -> 9.229 ms (-39.4%)`; `ConstantFolder` `-85.7%`; `get_loc` calls `486 -> 242 (-50.2%)`.
+  - `func_heavy_10fn`: `optimize=False` `11.443 -> 8.121 ms (-29.0%)`; `ConstantFolder` `-80.2%`; `get_loc` calls `284 -> 154 (-45.8%)`.
+  - `enum_heavy_50`: `optimize=False` `5.689 -> 2.946 ms (-48.2%)`; `ConstantFolder` `-98.4%`.
+- **Verification Suites**:
+  - Mirror sync (`mlog/` ↔ `src/` diff check) -> **Pass**
+  - `python3 tools/build_harness.py --test` -> **Pass** (`Sanity test passed! Assembled 3 instructions cleanly.`)
+  - `python3 tests/test_agent_memory.py` -> **Pass** (`6/6`)
+  - `python3 run_tests.py --jvm` -> **689 / 689 Pass** (`0` skipped, `0` failures, `0` errors, `236.21s`)
+  - `python3 run_tests.py --all` -> **2030 / 2030 Pass** (`0` skipped, `0` failures, `0` errors, `430.96s`)
 
 ---
 
-## 4. Remaining Risks & Recommended Next Milestone
+## 4. Remaining Limitations & Recommended Next Milestone
 
-- **Remaining Risks**: Context-insensitive return edges conservatively merge live sets across multiple call sites of the same callee; numeric `jump(addr, ...)` and non-protocol `@counter` layouts are conservatively left unmodified; `for i in range(0, n + 1):` exhibits a pre-existing `dataflow.py` decompiler `tmp_val_*` unbound reference on both `optimize=False` and `optimize=True`. Pre-existing untracked `docs/COMPILER_PERFORMANCE_AUDIT.md` remains untouched.
-- **Next Milestone (Milestone D)**: Implement **Proposal 6** from [`docs/COMPILER_PERFORMANCE_AUDIT.md`](COMPILER_PERFORMANCE_AUDIT.md) — host compiler pipeline speedups (`ASTValidator` `frozenset` node dispatch, deduplicated module scans, and direct IR validation).
+- **Remaining Limitations**:
+  - Dynamic-step `for i in range(a, b, step)` with nested `continue` remains `UnstructuredNode` because `compile_for` emits a multi-latch loop.
+  - Programs mixing structured loops with `UnstructuredNode` fallbacks intentionally suppress epilogue duplication so raw numeric `jump(addr, ...)` targets stay exact.
+- **Recommended Next Milestone (Milestone G)**:
+  - Evaluate direct type-dispatched child traversal in `ASTValidator` (`mlog/parser.py`) to cut the remaining `ast.iter_fields` reflection overhead, investigate multi-latch dynamic-step `range()` structuring if needed, and fix `dsl_symbols.py` user-function `main` import collision.

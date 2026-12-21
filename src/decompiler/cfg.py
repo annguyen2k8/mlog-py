@@ -7,7 +7,7 @@ terminal instructions), and establishes directed control-flow edges.
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Collection, Dict, List, Optional, Sequence, Set, Tuple
 
 from .instruction import MlogInstruction
 from .parser import parse_mlog
@@ -219,37 +219,67 @@ class ControlFlowGraph:
 class CFGBuilder:
     """Builds a ControlFlowGraph from a sequence of MlogInstructions."""
 
-    def build(self, instructions: List[MlogInstruction]) -> ControlFlowGraph:
+    def build(
+        self,
+        instructions: List[MlogInstruction],
+        *,
+        entry_address: int = 0,
+        stop_address: Optional[int] = None,
+        excluded_ranges: Sequence[Tuple[int, int]] = (),
+        call_jump_addresses: Collection[int] = (),
+        terminal_addresses: Collection[int] = (),
+    ) -> ControlFlowGraph:
         """Construct the CFG by identifying basic block leaders and resolving control-flow edges."""
         if not instructions:
             return ControlFlowGraph(blocks=[], instructions=[], edges=[])
 
         n = len(instructions)
+        end_bound = n if stop_address is None else min(stop_address, n)
+        if entry_address >= end_bound:
+            return ControlFlowGraph(blocks=[], instructions=instructions, edges=[])
+
+        if not excluded_ranges and entry_address == 0 and end_bound == n and not call_jump_addresses and not terminal_addresses:
+            active_addrs = list(range(n))
+            active_set = set(active_addrs)
+        else:
+            active_addrs = [
+                addr
+                for addr in range(entry_address, end_bound)
+                if not any(fs <= addr <= fe for fs, fe in excluded_ranges)
+            ]
+            if not active_addrs:
+                return ControlFlowGraph(blocks=[], instructions=instructions, edges=[])
+            active_set = set(active_addrs)
+
+        call_set = set(call_jump_addresses) if call_jump_addresses else set()
+        term_set = set(terminal_addresses) if terminal_addresses else set()
 
         # -------------------------------------------------------------------
         # Step 1: Identify Basic Block Leaders
         # -------------------------------------------------------------------
-        leaders: Set[int] = set()
+        leaders: Set[int] = {active_addrs[0]}
 
-        # Leader 1: Entry point is instruction 0
-        leaders.add(0)
-
-        for addr, instr in enumerate(instructions):
-            # Leader 2: Target of any jump
-            if instr.is_jump:
+        for idx, addr in enumerate(active_addrs):
+            instr = instructions[addr]
+            if addr in call_set:
+                # Call jumps behave as linear statements in the caller's CFG.
+                pass
+            elif addr in term_set:
+                if addr + 1 in active_set:
+                    leaders.add(addr + 1)
+            elif instr.is_jump:
                 target = instr.jump_target
                 assert target is not None
-                if 0 <= target < n:
+                if target in active_set:
                     leaders.add(target)
-
-                # Leader 3: Instruction immediately following a jump
-                if addr + 1 < n:
+                if addr + 1 in active_set:
                     leaders.add(addr + 1)
-
-            # Leader 4: Instruction immediately following a terminal instruction (stop, end)
             elif instr.is_terminal:
-                if addr + 1 < n:
+                if addr + 1 in active_set:
                     leaders.add(addr + 1)
+
+            if addr + 1 not in active_set and idx + 1 < len(active_addrs):
+                leaders.add(active_addrs[idx + 1])
 
         sorted_leaders = sorted(leaders)
 
@@ -260,10 +290,10 @@ class CFGBuilder:
         block_by_start: Dict[int, BasicBlock] = {}
 
         for i, start_addr in enumerate(sorted_leaders):
-            if i + 1 < len(sorted_leaders):
-                end_addr = sorted_leaders[i + 1] - 1
-            else:
-                end_addr = n - 1
+            next_leader = sorted_leaders[i + 1] if i + 1 < len(sorted_leaders) else end_bound
+            end_addr = start_addr
+            while end_addr + 1 in active_set and end_addr + 1 < next_leader:
+                end_addr += 1
 
             block_instrs = instructions[start_addr : end_addr + 1]
             block = BasicBlock(
@@ -310,7 +340,16 @@ class CFGBuilder:
 
             addr = last.address
 
-            if last.is_unconditional_jump:
+            if addr in call_set:
+                fallthrough_addr = addr + 1
+                if fallthrough_addr in block_by_start:
+                    add_edge(block, block_by_start[fallthrough_addr], EdgeType.FALLTHROUGH)
+
+            elif addr in term_set:
+                # Explicit function return: No intra-region fallthrough edge
+                pass
+
+            elif last.is_unconditional_jump:
                 target_addr = last.jump_target
                 assert target_addr is not None
                 if target_addr in block_by_start:
@@ -361,3 +400,23 @@ def build_cfg(mlog_text: str, filename: str = "<stdin>") -> ControlFlowGraph:
     """Parse mlog text and construct its ControlFlowGraph."""
     instructions = parse_mlog(mlog_text, filename=filename)
     return CFGBuilder().build(instructions)
+
+
+def build_region_cfg(
+    instructions: List[MlogInstruction],
+    *,
+    entry_address: int = 0,
+    stop_address: Optional[int] = None,
+    excluded_ranges: Sequence[Tuple[int, int]] = (),
+    call_jump_addresses: Collection[int] = (),
+    terminal_addresses: Collection[int] = (),
+) -> ControlFlowGraph:
+    """Construct a ControlFlowGraph for a specific instruction region (e.g. function or global code)."""
+    return CFGBuilder().build(
+        instructions,
+        entry_address=entry_address,
+        stop_address=stop_address,
+        excluded_ranges=excluded_ranges,
+        call_jump_addresses=call_jump_addresses,
+        terminal_addresses=terminal_addresses,
+    )

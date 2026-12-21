@@ -1,12 +1,15 @@
 """Python AST parser and validator for the controlled Mindustry Logic subset."""
 
 import ast
+from dataclasses import dataclass, field
 import difflib
-from typing import Dict, Optional, Set, Tuple, Union
+import re
+from typing import Dict, FrozenSet, Optional, Set, Tuple, Union
 
 from .content import ContentDef, content as _mlog_content
 from .errors import CompileError, SourceLocation
 from .metadata import ALLOWED_INTRINSICS, MLOG_EXPORTS
+from .mlog_registry import BUILTIN_VARIABLES_DATA, ENUM_CLASS_TO_REGISTRY
 
 CONTENT_COLLECTION_NAMES: Tuple[str, ...] = (
     "items",
@@ -173,22 +176,256 @@ UNSUPPORTED_HINTS = {
     ast.Lambda: " (use named function definitions 'def func(...):' instead)",
 }
 
+_ALLOWED_NODE_TYPES: FrozenSet[type] = frozenset({
+    ast.Module,
+    ast.Assign,
+    ast.AugAssign,
+    ast.Expr,
+    ast.If,
+    ast.While,
+    ast.For,
+    ast.Break,
+    ast.Continue,
+    ast.Pass,
+    ast.Import,
+    ast.ImportFrom,
+    ast.alias,
+    ast.ClassDef,
+    # Expressions
+    ast.Constant,
+    ast.Name,
+    ast.BinOp,
+    ast.UnaryOp,
+    ast.Compare,
+    ast.BoolOp,
+    ast.Call,
+    ast.Attribute,
+    ast.Subscript,
+    ast.IfExp,
+    ast.JoinedStr,
+    ast.FormattedValue,
+    # Operators
+    ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod,
+    ast.Pow, ast.LShift, ast.RShift, ast.BitOr, ast.BitAnd, ast.BitXor,
+    ast.USub, ast.UAdd, ast.Invert, ast.Not,
+    ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE,
+    ast.Is, ast.IsNot,
+    ast.And, ast.Or,
+    # Contexts
+    ast.Load, ast.Store,
+})
+
+_ALLOWED_NODE_TYPES_WITH_FUNCS: FrozenSet[type] = _ALLOWED_NODE_TYPES | frozenset({
+    ast.FunctionDef,
+    ast.Return,
+    ast.arguments,
+    ast.arg,
+})
+
+_LEAF_NODE_TYPES: FrozenSet[type] = frozenset({
+    ast.Break, ast.Continue, ast.Pass, ast.alias,
+    ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod,
+    ast.Pow, ast.LShift, ast.RShift, ast.BitOr, ast.BitAnd, ast.BitXor,
+    ast.USub, ast.UAdd, ast.Invert, ast.Not,
+    ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE,
+    ast.Is, ast.IsNot, ast.And, ast.Or,
+    ast.Load, ast.Store,
+})
+
+_ALLOWED_AUGASSIGN_OPS: FrozenSet[type] = frozenset({
+    ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod,
+    ast.Pow, ast.LShift, ast.RShift, ast.BitOr, ast.BitAnd, ast.BitXor,
+})
+
+_BETA_EXPORTS: FrozenSet[str] = frozenset({"LocalArray", "BlockArray", "Array"})
+_ARRAY_MEMBER_ATTRS: FrozenSet[str] = frozenset({"size", "capacity", "block", "fill", "dtype"})
+_DRAW_METHODS: FrozenSet[str] = frozenset({
+    "clear", "color", "col", "stroke", "line", "rect",
+    "line_rect", "lineRect", "poly", "line_poly", "linePoly",
+    "triangle", "image", "print", "translate", "scale", "rotate", "reset", "flush",
+})
+_CONTROL_METHODS: FrozenSet[str] = frozenset({"enabled", "shoot", "shootp", "config", "color"})
+_UCONTROL_METHODS: FrozenSet[str] = frozenset({
+    "idle", "stop", "move", "approach", "pathfind", "auto_pathfind", "autoPathfind",
+    "boost", "target", "targetp", "item_drop", "itemDrop", "item_take", "itemTake",
+    "pay_drop", "payDrop", "pay_take", "payTake", "pay_enter", "payEnter",
+    "mine", "flag", "build", "deconstruct", "get_block", "getBlock", "within", "unbind",
+})
+_ULOCATE_METHODS: FrozenSet[str] = frozenset({"ore", "building", "spawn", "damaged"})
+_OP_METHODS: FrozenSet[str] = frozenset({
+    "abs", "sign", "log", "log10", "log_10", "floor", "ceil",
+    "round", "sqrt", "rand", "sin", "cos", "tan", "asin", "acos", "atan",
+    "add", "sub", "mul", "div", "idiv", "mod", "emod", "pow",
+    "equal", "not_equal", "notEqual", "land", "less_than", "lessThan",
+    "less_than_eq", "lessThanEq", "greater_than", "greaterThan",
+    "greater_than_eq", "greaterThanEq", "strict_equal", "strictEqual",
+    "shl", "shr", "ushr", "xor",
+    "max", "min", "angle", "angle_diff", "angleDiff", "len", "length",
+    "noise", "logn",
+})
+_CUTSCENE_METHODS: FrozenSet[str] = frozenset({
+    "active", "pan", "zoom", "stop", "shake", "get_hud", "getHud", "set_hud", "setHud",
+})
+_SOUND_METHODS: FrozenSet[str] = frozenset({"play", "play_at", "playAt"})
+_MUSIC_METHODS: FrozenSet[str] = frozenset({"play", "stop"})
+_MARKER_METHODS: FrozenSet[str] = frozenset({
+    "make", "remove", "world", "minimap", "light", "autoscale",
+    "pos", "end_pos", "endPos", "draw_layer", "drawLayer", "color",
+    "radius", "stroke", "outline", "rotation", "shape", "arc",
+    "flush_text", "flushText", "font_size", "fontSize",
+    "text_height", "textHeight", "text_align", "textAlign",
+    "line_align", "lineAlign", "label_flags", "labelFlags",
+    "texture", "texture_size", "textureSize", "posi", "uvi", "colori",
+})
+_STATUS_METHODS: FrozenSet[str] = frozenset({"apply", "clear"})
+_FETCH_METHODS: FrozenSet[str] = frozenset({
+    "unit", "unit_count", "unitCount",
+    "player", "player_count", "playerCount",
+    "core", "core_count", "coreCount",
+    "build", "build_count", "buildCount",
+})
+_LOOKUP_METHODS: FrozenSet[str] = frozenset({"item", "block", "unit", "liquid", "team"})
+_QUERY_METHODS: FrozenSet[str] = frozenset({"circle", "rect"})
+_MESSAGE_METHODS: FrozenSet[str] = frozenset({"announce", "notify", "toast"})
+
+_CALLABLE_NAMESPACES: FrozenSet[str] = frozenset({
+    "draw", "control", "ucontrol", "ulocate", "op",
+    "cutscene", "sound", "music", "marker", "status", "fetch", "lookup", "query", "message",
+})
+_NAMESPACE_METHOD_SETS: Dict[str, Tuple[FrozenSet[str], str, bool]] = {
+    "draw": (_DRAW_METHODS, "draw", True),
+    "control": (_CONTROL_METHODS, "control", True),
+    "ucontrol": (_UCONTROL_METHODS, "ucontrol", True),
+    "ulocate": (_ULOCATE_METHODS, "ulocate", True),
+    "op": (_OP_METHODS, "op", False),
+    "cutscene": (_CUTSCENE_METHODS, "cutscene", True),
+    "sound": (_SOUND_METHODS, "sound", True),
+    "music": (_MUSIC_METHODS, "music", True),
+    "marker": (_MARKER_METHODS, "marker", True),
+    "status": (_STATUS_METHODS, "status", True),
+    "fetch": (_FETCH_METHODS, "fetch", True),
+    "lookup": (_LOOKUP_METHODS, "lookup", True),
+    "query": (_QUERY_METHODS, "query", True),
+    "message": (_MESSAGE_METHODS, "message", True),
+}
+_INTRINSICS_WITH_KEYWORDS: FrozenSet[str] = frozenset({"read", "sensor", "uradar"})
+_SUPPORTED_ATTR_NAMESPACES: FrozenSet[str] = frozenset({
+    "Vars", "draw", "control", "ucontrol", "ulocate",
+    "cutscene", "sound", "music", "marker", "op", "status", "fetch", "lookup", "query", "message",
+}) | frozenset(ENUM_CLASS_TO_REGISTRY.keys())
+_FSTRING_PLACEHOLDER_RE = re.compile(r"\{[0-9]\}")
+
+
+@dataclass
+class ValidatedModuleMetadata:
+    """Module-level constant and import alias metadata extracted during AST validation."""
+    constant_registry: object
+    beta_array_symbols: Set[str] = field(default_factory=set)
+    beta_local_array_symbols: Set[str] = field(default_factory=set)
+    beta_block_array_symbols: Set[str] = field(default_factory=set)
+    legacy_array_symbols: Set[str] = field(default_factory=set)
+    beta_module_aliases: Set[str] = field(default_factory=lambda: {"beta"})
+    content_module_aliases: Set[str] = field(default_factory=set)
+    content_collection_aliases: Dict[str, str] = field(default_factory=dict)
+
+
+def scan_module_imports(
+    body: list,
+    *,
+    beta_array_symbols: Set[str],
+    beta_local_array_symbols: Set[str],
+    beta_block_array_symbols: Set[str],
+    legacy_array_symbols: Set[str],
+    beta_module_aliases: Set[str],
+    content_module_aliases: Set[str],
+    content_collection_aliases: Dict[str, str],
+    module_classes: Optional[Set[ast.ClassDef]] = None,
+    defined_functions: Optional[Set[str]] = None,
+) -> None:
+    """Scan top-level module statements for Array/content imports and optional class/func definitions."""
+    for stmt in body:
+        stmt_type = type(stmt)
+        if stmt_type is ast.ClassDef:
+            if module_classes is not None:
+                module_classes.add(stmt)
+        elif stmt_type is ast.FunctionDef:
+            if defined_functions is not None:
+                defined_functions.add(stmt.name)
+        elif stmt_type is ast.Import:
+            for alias in stmt.names:
+                if alias.name in ("mlog.beta", "src.mlog.beta"):
+                    beta_module_aliases.add(alias.asname or "beta")
+                elif alias.name in ("mlog.content", "src.mlog.content"):
+                    content_module_aliases.add(alias.asname or "content")
+        elif stmt_type is ast.ImportFrom:
+            if stmt.module in ("mlog.content", "src.mlog.content", "content"):
+                for alias in stmt.names:
+                    imported = alias.name
+                    target = alias.asname or alias.name
+                    if imported == "content":
+                        content_module_aliases.add(target)
+                    elif imported in CONTENT_COLLECTION_NAMES:
+                        content_collection_aliases[target] = imported
+                    elif imported == "*":
+                        content_module_aliases.add("content")
+                        for cname in CONTENT_COLLECTION_NAMES:
+                            content_collection_aliases[cname] = cname
+            elif stmt.module in ("mlog.beta", "src.mlog.beta", "beta"):
+                for alias in stmt.names:
+                    imported = alias.name
+                    target = alias.asname or alias.name
+                    if imported == "Array":
+                        beta_array_symbols.add(target)
+                        legacy_array_symbols.discard(target)
+                    elif imported == "LocalArray":
+                        beta_local_array_symbols.add(target)
+                    elif imported == "BlockArray":
+                        beta_block_array_symbols.add(target)
+                    elif imported == "*":
+                        beta_array_symbols.add("Array")
+                        legacy_array_symbols.discard("Array")
+                        beta_local_array_symbols.add("LocalArray")
+                        beta_block_array_symbols.add("BlockArray")
+            elif stmt.module in ("mlog", "src.mlog"):
+                for alias in stmt.names:
+                    imported = alias.name
+                    target = alias.asname or alias.name
+                    if imported == "Array":
+                        legacy_array_symbols.add(target)
+                        beta_array_symbols.discard(target)
+                    elif imported == "*":
+                        legacy_array_symbols.add("Array")
+                        beta_array_symbols.discard("Array")
+                        content_module_aliases.add("content")
+                    elif imported == "content":
+                        content_module_aliases.add(target)
+
 
 def get_loc(node: ast.AST, filename: str) -> SourceLocation:
     """Extract SourceLocation from an AST node."""
-    line = getattr(node, "lineno", 1)
-    col = getattr(node, "col_offset", 0) + 1
-    end_line = getattr(node, "end_lineno", None)
-    end_col = getattr(node, "end_col_offset", None)
-    if end_col is not None:
-        end_col += 1
-    return SourceLocation(
-        filename=filename,
-        line=line,
-        col=col,
-        end_line=end_line,
-        end_col=end_col,
-    )
+    try:
+        end_col = node.end_col_offset
+        return SourceLocation(
+            filename=filename,
+            line=node.lineno,
+            col=node.col_offset + 1,
+            end_line=node.end_lineno,
+            end_col=end_col + 1 if end_col is not None else None,
+        )
+    except AttributeError:
+        line = getattr(node, "lineno", 1)
+        col = getattr(node, "col_offset", 0) + 1
+        end_line = getattr(node, "end_lineno", None)
+        end_col = getattr(node, "end_col_offset", None)
+        if end_col is not None:
+            end_col += 1
+        return SourceLocation(
+            filename=filename,
+            line=line,
+            col=col,
+            end_line=end_line,
+            end_col=end_col,
+        )
 
 
 class ASTValidator(ast.NodeVisitor):
@@ -215,65 +452,19 @@ class ASTValidator(ast.NodeVisitor):
 
     def visit_Module(self, node: ast.Module):
         from .constants import extract_int_enums
-        for stmt in node.body:
-            if isinstance(stmt, ast.ClassDef):
-                self._module_classes.add(stmt)
-            elif isinstance(stmt, ast.Import):
-                for alias in stmt.names:
-                    if alias.name in ("mlog.beta", "src.mlog.beta"):
-                        self.beta_module_aliases.add(alias.asname or "beta")
-                    elif alias.name in ("mlog.content", "src.mlog.content"):
-                        if alias.asname:
-                            self.content_module_aliases.add(alias.asname)
-                        else:
-                            self.content_module_aliases.add("content")
-            elif isinstance(stmt, ast.ImportFrom):
-                if stmt.module in ("mlog.content", "src.mlog.content", "content"):
-                    for alias in stmt.names:
-                        imported = alias.name
-                        target = alias.asname or alias.name
-                        if imported == "content":
-                            self.content_module_aliases.add(target)
-                        elif imported in CONTENT_COLLECTION_NAMES:
-                            self.content_collection_aliases[target] = imported
-                        elif imported == "*":
-                            self.content_module_aliases.add("content")
-                            for cname in CONTENT_COLLECTION_NAMES:
-                                self.content_collection_aliases[cname] = cname
-                elif stmt.module in ("mlog.beta", "src.mlog.beta", "beta"):
-                    for alias in stmt.names:
-                        imported = alias.name
-                        target = alias.asname or alias.name
-                        if imported == "Array":
-                            self.beta_array_symbols.add(target)
-                            self.legacy_array_symbols.discard(target)
-                        elif imported == "LocalArray":
-                            self.beta_local_array_symbols.add(target)
-                        elif imported == "BlockArray":
-                            self.beta_block_array_symbols.add(target)
-                        elif imported == "*":
-                            self.beta_array_symbols.add("Array")
-                            self.legacy_array_symbols.discard("Array")
-                            self.beta_local_array_symbols.add("LocalArray")
-                            self.beta_block_array_symbols.add("BlockArray")
-                elif stmt.module in ("mlog", "src.mlog"):
-                    for alias in stmt.names:
-                        imported = alias.name
-                        target = alias.asname or alias.name
-                        if imported == "Array":
-                            self.legacy_array_symbols.add(target)
-                            self.beta_array_symbols.discard(target)
-                        elif imported == "*":
-                            self.legacy_array_symbols.add("Array")
-                            self.beta_array_symbols.discard("Array")
-                            self.content_module_aliases.add("content")
-                        elif imported == "content":
-                            self.content_module_aliases.add(target)
+        scan_module_imports(
+            node.body,
+            beta_array_symbols=self.beta_array_symbols,
+            beta_local_array_symbols=self.beta_local_array_symbols,
+            beta_block_array_symbols=self.beta_block_array_symbols,
+            legacy_array_symbols=self.legacy_array_symbols,
+            beta_module_aliases=self.beta_module_aliases,
+            content_module_aliases=self.content_module_aliases,
+            content_collection_aliases=self.content_collection_aliases,
+            module_classes=self._module_classes,
+            defined_functions=self.defined_functions if self.allow_functions else None,
+        )
         extract_int_enums(node, self.filename, registry=self.constant_registry)
-        if self.allow_functions:
-            for stmt in node.body:
-                if isinstance(stmt, ast.FunctionDef):
-                    self.defined_functions.add(stmt.name)
         self.generic_visit(node)
 
     def visit_ClassDef(self, node: ast.ClassDef):
@@ -298,13 +489,15 @@ class ASTValidator(ast.NodeVisitor):
     def visit_Return(self, node: ast.Return):
         if not self.allow_functions:
             self.error("unsupported Python feature: return statement", node)
+        if node.value is not None and isinstance(node.value, ast.JoinedStr):
+            self.error("f-strings cannot be returned from functions (Mindustry Logic only supports string formatting via the print buffer)", node.value)
         self.generic_visit(node)
 
     def generic_visit(self, node: ast.AST):
         # Check against explicitly known unsupported nodes
         node_type = type(node)
         if node_type in UNSUPPORTED_NAMES:
-            if self.allow_functions and node_type in (ast.FunctionDef, ast.Return):
+            if self.allow_functions and (node_type is ast.FunctionDef or node_type is ast.Return):
                 pass
             elif node_type is ast.ClassDef:
                 pass
@@ -313,54 +506,15 @@ class ASTValidator(ast.NodeVisitor):
                 hint = UNSUPPORTED_HINTS.get(node_type, "")
                 self.error(f"unsupported Python feature: {name}{hint}", node)
 
-        # Disallow any node that is not in the whitelist
-        allowed_nodes = (
-            ast.Module,
-            ast.Assign,
-            ast.AugAssign,
-            ast.Expr,
-            ast.If,
-            ast.While,
-            ast.For,
-            ast.Break,
-            ast.Continue,
-            ast.Pass,
-            ast.Import,
-            ast.ImportFrom,
-            ast.alias,
-            ast.ClassDef,
-            # Expressions
-            ast.Constant,
-            ast.Name,
-            ast.BinOp,
-            ast.UnaryOp,
-            ast.Compare,
-            ast.BoolOp,
-            ast.Call,
-            ast.Attribute,
-            ast.Subscript,
-            ast.IfExp,
-            ast.JoinedStr,
-            ast.FormattedValue,
-            # Operators
-            ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod,
-            ast.Pow, ast.LShift, ast.RShift, ast.BitOr, ast.BitAnd, ast.BitXor,
-            ast.USub, ast.UAdd, ast.Invert, ast.Not,
-            ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE,
-            ast.Is, ast.IsNot,
-            ast.And, ast.Or,
-            # Contexts
-            ast.Load, ast.Store,
-        )
-        if self.allow_functions:
-            allowed_nodes = allowed_nodes + (ast.FunctionDef, ast.Return, ast.arguments, ast.arg)
-
-        if not isinstance(node, allowed_nodes):
+        # Disallow any node that is not in the O(1) type whitelist
+        allowed_types = _ALLOWED_NODE_TYPES_WITH_FUNCS if self.allow_functions else _ALLOWED_NODE_TYPES
+        if node_type not in allowed_types:
             self.error(
                 f"unsupported Python feature: {node_type.__name__}", node
             )
 
-        super().generic_visit(node)
+        if node_type not in _LEAF_NODE_TYPES:
+            super().generic_visit(node)
 
     def visit_Import(self, node: ast.Import):
         for alias in node.names:
@@ -401,11 +555,10 @@ class ASTValidator(ast.NodeVisitor):
             return
 
         if node.module in ("mlog.beta", "src.mlog.beta", "beta"):
-            BETA_EXPORTS = {"LocalArray", "BlockArray", "Array"}
             for alias in node.names:
                 if alias.name == "*":
                     continue
-                if alias.name not in BETA_EXPORTS:
+                if alias.name not in _BETA_EXPORTS:
                     self.error(f"cannot import name '{alias.name}' from '{node.module}'", node)
             return
 
@@ -429,7 +582,6 @@ class ASTValidator(ast.NodeVisitor):
                     self.error(f"cannot import name '{alias.name}' from '{node.module}'", node)
 
     def visit_Attribute(self, node: ast.Attribute):
-        from .mlog_registry import ENUM_CLASS_TO_REGISTRY, BUILTIN_VARIABLES_DATA
         if resolve_content_attr_chain(
             node,
             self.content_module_aliases,
@@ -439,172 +591,49 @@ class ASTValidator(ast.NodeVisitor):
             return
         if isinstance(node.value, ast.Attribute) and isinstance(node.value.value, ast.Name):
             if node.value.value.id in ("mlog", "src.mlog") and node.value.attr == "beta":
-                BETA_METHODS = {"LocalArray", "BlockArray", "Array"}
-                if node.attr not in BETA_METHODS:
+                if node.attr not in _BETA_EXPORTS:
                     self.error(f"unknown beta feature: 'mlog.beta.{node.attr}'", node)
                 return
         if isinstance(node.value, ast.Name):
-            if node.value.id in self.beta_module_aliases or node.value.id == "beta":
-                BETA_METHODS = {"LocalArray", "BlockArray", "Array"}
-                if node.attr not in BETA_METHODS:
+            ns_name = node.value.id
+            if ns_name in self.beta_module_aliases or ns_name == "beta":
+                if node.attr not in _BETA_EXPORTS:
                     self.error(f"unknown beta feature: 'beta.{node.attr}'", node)
                 return
-            if node.value.id in ("mlog", "src.mlog") and node.attr == "beta":
+            if ns_name in ("mlog", "src.mlog") and node.attr == "beta":
                 return
-            if node.attr in ("size", "capacity", "block", "fill", "dtype"):
+            if node.attr in _ARRAY_MEMBER_ATTRS:
                 return
-            if node.value.id == "Vars":
+            if ns_name == "Vars":
                 if node.attr not in BUILTIN_VARIABLES_DATA:
                     matches = difflib.get_close_matches(node.attr, BUILTIN_VARIABLES_DATA, n=1)
                     hint = f". Did you mean 'Vars.{matches[0]}'?" if matches else ""
                     self.error(f"unknown Mindustry built-in variable: 'Vars.{node.attr}'{hint}", node)
                 return
-            if node.value.id == "draw":
-                DRAW_METHODS = {
-                    "clear", "color", "col", "stroke", "line", "rect",
-                    "line_rect", "lineRect", "poly", "line_poly", "linePoly",
-                    "triangle", "image", "print", "translate", "scale", "rotate", "reset", "flush",
-                }
-                if node.attr not in DRAW_METHODS:
-                    matches = difflib.get_close_matches(node.attr, DRAW_METHODS, n=1)
-                    hint = f". Did you mean 'draw.{matches[0]}'?" if matches else f" (valid methods: {', '.join(sorted(DRAW_METHODS))})"
-                    self.error(f"unknown draw method: 'draw.{node.attr}'{hint}", node)
+            ns_entry = _NAMESPACE_METHOD_SETS.get(ns_name)
+            if ns_entry is not None:
+                valid_methods, label, include_valid_list = ns_entry
+                if node.attr not in valid_methods:
+                    matches = difflib.get_close_matches(node.attr, valid_methods, n=1)
+                    if matches:
+                        hint = f". Did you mean '{label}.{matches[0]}'?"
+                    elif include_valid_list:
+                        hint = f" (valid methods: {', '.join(sorted(valid_methods))})"
+                    else:
+                        hint = ""
+                    err_prefix = f"{label}.{node.attr}" if label in ("draw", "control", "cutscene", "sound", "music", "marker", "op", "status", "fetch", "lookup", "query", "message") else f"{ns_name}.{node.attr}"
+                    self.error(f"unknown {label} method: '{err_prefix}'{hint}", node)
                 return
-            if node.value.id == "control":
-                CONTROL_METHODS = {"enabled", "shoot", "shootp", "config", "color"}
-                if node.attr not in CONTROL_METHODS:
-                    matches = difflib.get_close_matches(node.attr, CONTROL_METHODS, n=1)
-                    hint = f". Did you mean 'control.{matches[0]}'?" if matches else f" (valid methods: {', '.join(sorted(CONTROL_METHODS))})"
-                    self.error(f"unknown control method: 'control.{node.attr}'{hint}", node)
+            if ns_name in ENUM_CLASS_TO_REGISTRY:
                 return
-            if node.value.id == "ucontrol":
-                UCONTROL_METHODS = {
-                    "idle", "stop", "move", "approach", "pathfind", "auto_pathfind", "autoPathfind",
-                    "boost", "target", "targetp", "item_drop", "itemDrop", "item_take", "itemTake",
-                    "pay_drop", "payDrop", "pay_take", "payTake", "pay_enter", "payEnter",
-                    "mine", "flag", "build", "deconstruct", "get_block", "getBlock", "within", "unbind",
-                }
-                if node.attr not in UCONTROL_METHODS:
-                    matches = difflib.get_close_matches(node.attr, UCONTROL_METHODS, n=1)
-                    hint = f". Did you mean 'ucontrol.{matches[0]}'?" if matches else f" (valid methods: {', '.join(sorted(UCONTROL_METHODS))})"
-                    self.error(f"unknown ucontrol method: '{node.value.id}.{node.attr}'{hint}", node)
-                return
-            if node.value.id == "ulocate":
-                ULOCATE_METHODS = {"ore", "building", "spawn", "damaged"}
-                if node.attr not in ULOCATE_METHODS:
-                    matches = difflib.get_close_matches(node.attr, ULOCATE_METHODS, n=1)
-                    hint = f". Did you mean 'ulocate.{matches[0]}'?" if matches else f" (valid methods: {', '.join(sorted(ULOCATE_METHODS))})"
-                    self.error(f"unknown ulocate method: '{node.value.id}.{node.attr}'{hint}", node)
-                return
-            if node.value.id == "op":
-                OP_METHODS = {
-                    "abs", "sign", "log", "log10", "log_10", "floor", "ceil",
-                    "round", "sqrt", "rand", "sin", "cos", "tan", "asin", "acos", "atan",
-                    "add", "sub", "mul", "div", "idiv", "mod", "emod", "pow",
-                    "equal", "not_equal", "notEqual", "land", "less_than", "lessThan",
-                    "less_than_eq", "lessThanEq", "greater_than", "greaterThan",
-                    "greater_than_eq", "greaterThanEq", "strict_equal", "strictEqual",
-                    "shl", "shr", "ushr", "xor",
-                    "max", "min", "angle", "angle_diff", "angleDiff", "len", "length",
-                    "noise", "logn",
-                }
-                if node.attr not in OP_METHODS:
-                    matches = difflib.get_close_matches(node.attr, OP_METHODS, n=1)
-                    hint = f". Did you mean 'op.{matches[0]}'?" if matches else ""
-                    self.error(f"unknown op method: 'op.{node.attr}'{hint}", node)
-                return
-            if node.value.id == "cutscene":
-                CUTSCENE_METHODS = {
-                    "active", "pan", "zoom", "stop", "shake", "get_hud", "getHud", "set_hud", "setHud",
-                }
-                if node.attr not in CUTSCENE_METHODS:
-                    matches = difflib.get_close_matches(node.attr, CUTSCENE_METHODS, n=1)
-                    hint = f". Did you mean 'cutscene.{matches[0]}'?" if matches else f" (valid methods: {', '.join(sorted(CUTSCENE_METHODS))})"
-                    self.error(f"unknown cutscene method: 'cutscene.{node.attr}'{hint}", node)
-                return
-            if node.value.id == "sound":
-                SOUND_METHODS = {"play", "play_at", "playAt"}
-                if node.attr not in SOUND_METHODS:
-                    matches = difflib.get_close_matches(node.attr, SOUND_METHODS, n=1)
-                    hint = f". Did you mean 'sound.{matches[0]}'?" if matches else f" (valid methods: {', '.join(sorted(SOUND_METHODS))})"
-                    self.error(f"unknown sound method: 'sound.{node.attr}'{hint}", node)
-                return
-            if node.value.id == "music":
-                MUSIC_METHODS = {"play", "stop"}
-                if node.attr not in MUSIC_METHODS:
-                    matches = difflib.get_close_matches(node.attr, MUSIC_METHODS, n=1)
-                    hint = f". Did you mean 'music.{matches[0]}'?" if matches else f" (valid methods: {', '.join(sorted(MUSIC_METHODS))})"
-                    self.error(f"unknown music method: 'music.{node.attr}'{hint}", node)
-                return
-            if node.value.id == "marker":
-                MARKER_METHODS = {
-                    "make", "remove", "world", "minimap", "light", "autoscale",
-                    "pos", "end_pos", "endPos", "draw_layer", "drawLayer", "color",
-                    "radius", "stroke", "outline", "rotation", "shape", "arc",
-                    "flush_text", "flushText", "font_size", "fontSize",
-                    "text_height", "textHeight", "text_align", "textAlign",
-                    "line_align", "lineAlign", "label_flags", "labelFlags",
-                    "texture", "texture_size", "textureSize", "posi", "uvi", "colori",
-                }
-                if node.attr not in MARKER_METHODS:
-                    matches = difflib.get_close_matches(node.attr, MARKER_METHODS, n=1)
-                    hint = f". Did you mean 'marker.{matches[0]}'?" if matches else f" (valid methods: {', '.join(sorted(MARKER_METHODS))})"
-                    self.error(f"unknown marker method: 'marker.{node.attr}'{hint}", node)
-                return
-            if node.value.id == "status":
-                STATUS_METHODS = {"apply", "clear"}
-                if node.attr not in STATUS_METHODS:
-                    matches = difflib.get_close_matches(node.attr, STATUS_METHODS, n=1)
-                    hint = f". Did you mean 'status.{matches[0]}'?" if matches else f" (valid methods: {', '.join(sorted(STATUS_METHODS))})"
-                    self.error(f"unknown status method: 'status.{node.attr}'{hint}", node)
-                return
-            if node.value.id == "fetch":
-                FETCH_METHODS = {
-                    "unit", "unit_count", "unitCount",
-                    "player", "player_count", "playerCount",
-                    "core", "core_count", "coreCount",
-                    "build", "build_count", "buildCount",
-                }
-                if node.attr not in FETCH_METHODS:
-                    matches = difflib.get_close_matches(node.attr, FETCH_METHODS, n=1)
-                    hint = f". Did you mean 'fetch.{matches[0]}'?" if matches else f" (valid methods: {', '.join(sorted(FETCH_METHODS))})"
-                    self.error(f"unknown fetch method: 'fetch.{node.attr}'{hint}", node)
-                return
-            if node.value.id == "lookup":
-                LOOKUP_METHODS = {"item", "block", "unit", "liquid", "team"}
-                if node.attr not in LOOKUP_METHODS:
-                    matches = difflib.get_close_matches(node.attr, LOOKUP_METHODS, n=1)
-                    hint = f". Did you mean 'lookup.{matches[0]}'?" if matches else f" (valid methods: {', '.join(sorted(LOOKUP_METHODS))})"
-                    self.error(f"unknown lookup method: 'lookup.{node.attr}'{hint}", node)
-                return
-            if node.value.id == "query":
-                QUERY_METHODS = {"circle", "rect"}
-                if node.attr not in QUERY_METHODS:
-                    matches = difflib.get_close_matches(node.attr, QUERY_METHODS, n=1)
-                    hint = f". Did you mean 'query.{matches[0]}'?" if matches else f" (valid methods: {', '.join(sorted(QUERY_METHODS))})"
-                    self.error(f"unknown query method: 'query.{node.attr}'{hint}", node)
-                return
-            if node.value.id == "message":
-                MESSAGE_METHODS = {"announce", "notify", "toast"}
-                if node.attr not in MESSAGE_METHODS:
-                    matches = difflib.get_close_matches(node.attr, MESSAGE_METHODS, n=1)
-                    hint = f". Did you mean 'message.{matches[0]}'?" if matches else f" (valid methods: {', '.join(sorted(MESSAGE_METHODS))})"
-                    self.error(f"unknown message method: 'message.{node.attr}'{hint}", node)
-                return
-            if node.value.id in ENUM_CLASS_TO_REGISTRY:
-                return
-            if self.constant_registry.has_namespace(node.value.id):
-                if not self.constant_registry.has_member(node.value.id, node.attr):
-                    ns_members = list(self.constant_registry._namespaces.get(node.value.id, {}).keys())
+            if self.constant_registry.has_namespace(ns_name):
+                if not self.constant_registry.has_member(ns_name, node.attr):
+                    ns_members = list(self.constant_registry._namespaces.get(ns_name, {}).keys())
                     matches = difflib.get_close_matches(node.attr, ns_members, n=1)
                     hint = f". Did you mean '{matches[0]}'?" if matches else ""
-                    self.error(f"enum '{node.value.id}' has no member '{node.attr}'{hint}", node)
+                    self.error(f"enum '{ns_name}' has no member '{node.attr}'{hint}", node)
                 return
-        SUPPORTED_NAMESPACES = {
-            "Vars", "draw", "control", "ucontrol", "ulocate",
-            "cutscene", "sound", "music", "marker", "op", "status", "fetch", "lookup", "query", "message",
-        } | set(ENUM_CLASS_TO_REGISTRY.keys())
-        close = difflib.get_close_matches(node.value.id, SUPPORTED_NAMESPACES, n=1) if isinstance(node.value, ast.Name) else []
+        close = difflib.get_close_matches(node.value.id, _SUPPORTED_ATTR_NAMESPACES, n=1) if isinstance(node.value, ast.Name) else []
         hint = f". Did you mean '{close[0]}'?" if close else ""
         self.error(
             f"attribute access is only supported on DSL enum types ({', '.join(sorted(ENUM_CLASS_TO_REGISTRY.keys()))}), user-defined IntEnums, 'Vars', 'draw', 'control', 'ucontrol', 'ulocate', 'cutscene', 'sound', 'music', 'marker', 'op', 'status', 'fetch', 'lookup', 'query', and 'message'{hint}",
@@ -772,7 +801,6 @@ class ASTValidator(ast.NodeVisitor):
         elif isinstance(node.target, ast.Name):
             pass
         elif isinstance(node.target, ast.Attribute) and isinstance(node.target.value, ast.Name) and node.target.value.id == "Vars":
-            from .mlog_registry import BUILTIN_VARIABLES_DATA
             token = BUILTIN_VARIABLES_DATA.get(node.target.attr)
             if token is None:
                 self.error(f"unknown Mindustry built-in variable: 'Vars.{node.target.attr}'", node.target)
@@ -786,10 +814,7 @@ class ASTValidator(ast.NodeVisitor):
                 node.target,
             )
         op_cls = type(node.op)
-        if op_cls not in (
-            ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod,
-            ast.Pow, ast.LShift, ast.RShift, ast.BitOr, ast.BitAnd, ast.BitXor,
-        ):
+        if op_cls not in _ALLOWED_AUGASSIGN_OPS:
             op_name = "@=" if op_cls is ast.MatMult else f"{op_cls.__name__}="
             self.error(f"unsupported augmented assignment operator: '{op_name}'", node)
         if isinstance(node.value, ast.JoinedStr):
@@ -887,12 +912,8 @@ class ASTValidator(ast.NodeVisitor):
             self.visit(node.args[0])
             return
 
-        CALLABLE_NAMESPACES = (
-            "draw", "control", "ucontrol", "ulocate", "op",
-            "cutscene", "sound", "music", "marker", "status", "fetch", "lookup", "query", "message",
-        )
         if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
-            if node.func.value.id in CALLABLE_NAMESPACES:
+            if node.func.value.id in _CALLABLE_NAMESPACES:
                 self.visit(node.func)
                 for arg in node.args:
                     if isinstance(arg, ast.JoinedStr):
@@ -904,7 +925,7 @@ class ASTValidator(ast.NodeVisitor):
                     self.visit(kw.value)
                 return
             else:
-                matches = difflib.get_close_matches(node.func.value.id, CALLABLE_NAMESPACES, n=1)
+                matches = difflib.get_close_matches(node.func.value.id, _CALLABLE_NAMESPACES, n=1)
                 hint = f". Did you mean '{matches[0]}.{node.func.attr}()'?" if matches else ""
                 self.error(f"unknown namespace or function call: '{node.func.value.id}.{node.func.attr}()'{hint}", node)
 
@@ -939,8 +960,7 @@ class ASTValidator(ast.NodeVisitor):
                     f"Allowed intrinsics: {', '.join(sorted(ALLOWED_INTRINSICS))}",
                     node,
                 )
-        INTRINSICS_WITH_KEYWORDS = {"read", "sensor", "uradar"}
-        if node.keywords and func_name not in INTRINSICS_WITH_KEYWORDS:
+        if node.keywords and func_name not in _INTRINSICS_WITH_KEYWORDS:
             self.error("keyword arguments are not supported in intrinsics", node)
         if func_name != "print":
             for arg in node.args:
@@ -979,13 +999,7 @@ class ASTValidator(ast.NodeVisitor):
             self.error("f-strings cannot be compared (Mindustry Logic only supports string formatting via the print buffer)", node)
         self.generic_visit(node)
 
-    def visit_Return(self, node: ast.Return):
-        if node.value is not None and isinstance(node.value, ast.JoinedStr):
-            self.error("f-strings cannot be returned from functions (Mindustry Logic only supports string formatting via the print buffer)", node.value)
-        self.generic_visit(node)
-
     def visit_JoinedStr(self, node: ast.JoinedStr):
-        import re
         formatted_count = sum(1 for v in node.values if isinstance(v, ast.FormattedValue))
         if formatted_count > 10:
             self.error(
@@ -995,7 +1009,7 @@ class ASTValidator(ast.NodeVisitor):
         if formatted_count > 0:
             for part in node.values:
                 if isinstance(part, ast.Constant) and isinstance(part.value, str):
-                    if re.search(r'\{[0-9]\}', part.value):
+                    if _FSTRING_PLACEHOLDER_RE.search(part.value):
                         self.error(
                             "literal '{...}' matching placeholder syntax '{0}'-'{9}' is not supported inside f-strings in Mindustry Logic",
                             part,
@@ -1036,4 +1050,14 @@ def parse_and_validate(
     validator = ASTValidator(filename, allow_functions=allow_functions)
     validator.visit(tree)
     tree.constant_registry = validator.constant_registry
+    tree._validated_module_meta = ValidatedModuleMetadata(
+        constant_registry=validator.constant_registry,
+        beta_array_symbols=validator.beta_array_symbols,
+        beta_local_array_symbols=validator.beta_local_array_symbols,
+        beta_block_array_symbols=validator.beta_block_array_symbols,
+        legacy_array_symbols=validator.legacy_array_symbols,
+        beta_module_aliases=validator.beta_module_aliases,
+        content_module_aliases=validator.content_module_aliases,
+        content_collection_aliases=validator.content_collection_aliases,
+    )
     return tree

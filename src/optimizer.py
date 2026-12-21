@@ -54,10 +54,10 @@ def _collect_label_names(instructions: List[IRNode]) -> Tuple[Set[str], bool]:
     return names, False
 
 
-def _has_unsafe_layout_dependencies(instructions: List[IRNode]) -> bool:
-    """Return True if IR uses address-sensitive constructs outside compiler call protocol.
+def _check_safe_layout(instructions: List[IRNode]) -> Tuple[bool, Set[str]]:
+    """Return (is_unsafe, label_names) for IR layout-dependency checks.
 
-    Conservatively returns True when:
+    Conservatively marks IR unsafe when:
     - Duplicate IRLabel definitions exist.
     - Any IRJump uses a numeric target address.
     - Any instruction reads or modifies '@counter' outside the compiler's
@@ -65,7 +65,7 @@ def _has_unsafe_layout_dependencies(instructions: List[IRNode]) -> bool:
     """
     label_names, has_dups = _collect_label_names(instructions)
     if has_dups:
-        return True
+        return True, label_names
 
     ret_vars_written_labels_only: Dict[str, bool] = {}
     ret_vars_read_in_counter: Set[str] = set()
@@ -74,36 +74,36 @@ def _has_unsafe_layout_dependencies(instructions: List[IRNode]) -> bool:
     for instr in instructions:
         if isinstance(instr, IRJump):
             if _is_numeric_target(instr.target):
-                return True
+                return True, label_names
             if instr.cond != "always":
                 if instr.a == "@counter" or instr.b == "@counter":
-                    return True
+                    return True, label_names
                 other_var_uses.add(instr.a)
                 other_var_uses.add(instr.b)
         elif isinstance(instr, IROp):
             if instr.dest == "@counter" or instr.a == "@counter":
-                return True
+                return True, label_names
             if instr.op not in UNARY_LOGIC_OPS and instr.b == "@counter":
-                return True
+                return True, label_names
             other_var_uses.add(instr.dest)
             other_var_uses.add(instr.a)
             if instr.op not in UNARY_LOGIC_OPS:
                 other_var_uses.add(instr.b)
         elif isinstance(instr, IRRaw):
             if "@counter" in instr.args:
-                return True
+                return True, label_names
             for arg in instr.args:
                 other_var_uses.add(arg)
         elif isinstance(instr, IRSet):
             if instr.from_ == "@counter":
-                return True
+                return True, label_names
             if instr.to == "@counter":
                 if not instr.from_.startswith("__ret_"):
-                    return True
+                    return True, label_names
                 ret_vars_read_in_counter.add(instr.from_)
             elif instr.to.startswith("__ret_"):
                 if instr.from_ not in label_names:
-                    return True
+                    return True, label_names
                 ret_vars_written_labels_only.setdefault(instr.to, True)
             else:
                 other_var_uses.add(instr.to)
@@ -111,20 +111,26 @@ def _has_unsafe_layout_dependencies(instructions: List[IRNode]) -> bool:
 
     for rv in ret_vars_read_in_counter:
         if rv in other_var_uses:
-            return True
+            return True, label_names
         if rv in ret_vars_written_labels_only and not ret_vars_written_labels_only[rv]:
-            return True
+            return True, label_names
 
     for rv in ret_vars_written_labels_only:
         if rv in other_var_uses:
-            return True
+            return True, label_names
 
-    return False
+    return False, label_names
+
+
+def _has_unsafe_layout_dependencies(instructions: List[IRNode]) -> bool:
+    """Return True if IR uses address-sensitive constructs outside compiler call protocol."""
+    is_unsafe, _ = _check_safe_layout(instructions)
+    return is_unsafe
 
 
 def _is_compiler_temp(name: str) -> bool:
     """Return True if token is a compiler-generated temporary (__tmpN)."""
-    return name.startswith("__tmp") and len(name) > 5 and name[5:].isdigit()
+    return len(name) > 5 and name.startswith("__tmp") and name[5:].isdigit()
 
 
 def _is_literal_or_constant_token(token: str, label_names: Set[str]) -> bool:
@@ -133,11 +139,15 @@ def _is_literal_or_constant_token(token: str, label_names: Set[str]) -> bool:
         return True
     if token in label_names or token in ("true", "false", "null"):
         return True
-    if len(token) >= 2 and token.startswith('"') and token.endswith('"'):
+    c0 = token[0]
+    if c0 == '"':
+        return len(token) >= 2 and token[-1] == '"'
+    if c0 == "%":
         return True
-    if token.startswith("%"):
-        return True
-    if token.isdigit() or (token.startswith("-") and token[1:].isdigit()):
+    # Finite float literals never begin with '_', '@', or an alphabetic character.
+    if c0 == "_" or c0 == "@" or c0.isalpha():
+        return False
+    if token.isdigit() or (c0 == "-" and token[1:].isdigit()):
         return True
     try:
         val = float(token)
@@ -380,11 +390,11 @@ class FallthroughJumpEliminationPass(IROptimizer):
     - Programs with numeric jump targets or non-protocol '@counter' accesses.
     """
 
-    def optimize(self, instructions: List[IRNode]) -> List[IRNode]:
-        ir = list(instructions)
-        if not ir or _has_unsafe_layout_dependencies(ir):
-            return ir
+    def _optimize_impl(self, ir: List[IRNode]) -> Tuple[List[IRNode], bool]:
+        if not any(isinstance(x, IRJump) and x.cond == "always" for x in ir):
+            return ir, False
 
+        any_changed = False
         # Iterate until no more fallthrough unconditional jumps can be removed
         # (removing one jump can expose an immediately preceding jump to the same label).
         changed = True
@@ -405,10 +415,18 @@ class FallthroughJumpEliminationPass(IROptimizer):
                         j += 1
                     if is_fallthrough:
                         changed = True
+                        any_changed = True
                         continue
                 kept.append(instr)
             ir = kept
-        return ir
+        return ir, any_changed
+
+    def optimize(self, instructions: List[IRNode]) -> List[IRNode]:
+        ir = list(instructions)
+        if not ir or _has_unsafe_layout_dependencies(ir):
+            return ir
+        out, _ = self._optimize_impl(ir)
+        return out
 
 
 class JumpThreadingPass(IROptimizer):
@@ -420,24 +438,31 @@ class JumpThreadingPass(IROptimizer):
     never crosses function entry labels, conditional jumps, or raw instructions.
     """
 
-    def optimize(self, instructions: List[IRNode]) -> List[IRNode]:
-        ir = list(instructions)
-        if not ir or _has_unsafe_layout_dependencies(ir):
-            return ir
-
-        n = len(ir)
-        # Map each IRLabel name to the index of the first non-label instruction at or after it.
+    def _optimize_impl(self, ir: List[IRNode]) -> Tuple[List[IRNode], bool]:
+        # Map each IRLabel name to the index of the first non-label instruction at or after it,
+        # and collect jump indices in the same pass.
         first_exec_idx: Dict[str, Optional[int]] = {}
         pending_labels: List[str] = []
+        uncond_jumps: List[int] = []
+        cond_jumps: List[int] = []
         for idx, instr in enumerate(ir):
             if isinstance(instr, IRLabel):
                 pending_labels.append(instr.name)
             else:
-                for lbl in pending_labels:
-                    first_exec_idx[lbl] = idx
-                pending_labels.clear()
+                if pending_labels:
+                    for lbl in pending_labels:
+                        first_exec_idx[lbl] = idx
+                    pending_labels.clear()
+                if isinstance(instr, IRJump):
+                    if instr.cond == "always":
+                        uncond_jumps.append(idx)
+                    else:
+                        cond_jumps.append(idx)
         for lbl in pending_labels:
             first_exec_idx[lbl] = None
+
+        if not uncond_jumps and not cond_jumps:
+            return ir, False
 
         def resolve_chain(start_target: str) -> str:
             if start_target not in first_exec_idx:
@@ -450,7 +475,7 @@ class JumpThreadingPass(IROptimizer):
                 exec_idx = first_exec_idx.get(curr)
                 if exec_idx is None:
                     return curr
-                target_instr = ir[exec_idx]
+                target_instr = result[exec_idx]
                 if not (isinstance(target_instr, IRJump) and target_instr.cond == "always"):
                     return curr
                 nxt = target_instr.target
@@ -464,33 +489,43 @@ class JumpThreadingPass(IROptimizer):
                 curr = nxt
 
         result: List[IRNode] = list(ir)
+        changed = False
         # Pass 1: thread unconditional jumps first.
-        for idx, instr in enumerate(result):
-            if isinstance(instr, IRJump) and instr.cond == "always":
-                new_target = resolve_chain(instr.target)
-                if new_target != instr.target:
-                    result[idx] = IRJump(
-                        target=new_target,
-                        cond=instr.cond,
-                        a=instr.a,
-                        b=instr.b,
-                        loc=instr.loc,
-                    )
+        for idx in uncond_jumps:
+            instr = result[idx]
+            new_target = resolve_chain(instr.target)
+            if new_target != instr.target:
+                result[idx] = IRJump(
+                    target=new_target,
+                    cond=instr.cond,
+                    a=instr.a,
+                    b=instr.b,
+                    loc=instr.loc,
+                )
+                changed = True
 
         # Pass 2: thread conditional jumps targeting unconditional jump chains.
-        for idx, instr in enumerate(result):
-            if isinstance(instr, IRJump) and instr.cond != "always":
-                new_target = resolve_chain(instr.target)
-                if new_target != instr.target:
-                    result[idx] = IRJump(
-                        target=new_target,
-                        cond=instr.cond,
-                        a=instr.a,
-                        b=instr.b,
-                        loc=instr.loc,
-                    )
+        for idx in cond_jumps:
+            instr = result[idx]
+            new_target = resolve_chain(instr.target)
+            if new_target != instr.target:
+                result[idx] = IRJump(
+                    target=new_target,
+                    cond=instr.cond,
+                    a=instr.a,
+                    b=instr.b,
+                    loc=instr.loc,
+                )
+                changed = True
 
-        return result
+        return (result, True) if changed else (ir, False)
+
+    def optimize(self, instructions: List[IRNode]) -> List[IRNode]:
+        ir = list(instructions)
+        if not ir or _has_unsafe_layout_dependencies(ir):
+            return ir
+        out, _ = self._optimize_impl(ir)
+        return out
 
 
 class SelfCopyEliminationPass(IROptimizer):
@@ -500,13 +535,11 @@ class SelfCopyEliminationPass(IROptimizer):
     raw instructions, literals, or labels.
     """
 
-    def optimize(self, instructions: List[IRNode]) -> List[IRNode]:
-        ir = list(instructions)
-        if not ir or _has_unsafe_layout_dependencies(ir):
-            return ir
-
-        label_names, _ = _collect_label_names(ir)
+    def _optimize_impl(
+        self, ir: List[IRNode], label_names: Set[str]
+    ) -> Tuple[List[IRNode], bool]:
         kept: List[IRNode] = []
+        changed = False
         for instr in ir:
             if (
                 isinstance(instr, IRSet)
@@ -516,9 +549,20 @@ class SelfCopyEliminationPass(IROptimizer):
                 and instr.to not in ("true", "false", "null")
                 and instr.to not in label_names
             ):
+                changed = True
                 continue
             kept.append(instr)
-        return kept
+        return (kept, True) if changed else (ir, False)
+
+    def optimize(self, instructions: List[IRNode]) -> List[IRNode]:
+        ir = list(instructions)
+        if not ir:
+            return ir
+        is_unsafe, label_names = _check_safe_layout(ir)
+        if is_unsafe:
+            return ir
+        out, _ = self._optimize_impl(ir, label_names)
+        return out
 
 
 class SingleUseTempPropagationPass(IROptimizer):
@@ -534,191 +578,252 @@ class SingleUseTempPropagationPass(IROptimizer):
     function call/return boundaries, branch/loop boundaries, and opaque IRRaw barriers.
     """
 
-    def optimize(self, instructions: List[IRNode]) -> List[IRNode]:
-        ir = list(instructions)
-        if not ir or _has_unsafe_layout_dependencies(ir):
-            return ir
+    def _optimize_impl(
+        self, ir_in: List[IRNode], label_names: Set[str]
+    ) -> Tuple[List[IRNode], bool]:
+        n = len(ir_in)
+        if n == 0:
+            return ir_in, False
 
-        changed = True
-        while changed:
-            changed = False
-            label_names, _ = _collect_label_names(ir)
-            bb_ids = _compute_basic_block_ids(ir, label_names)
-            n = len(ir)
+        # Basic block boundaries are invariant under Rules 1-3 (labels, jumps,
+        # @counter writes, and opaque barriers are never inserted or removed).
+        bb_ids = _compute_basic_block_ids(ir_in, label_names)
+        ir: List[Optional[IRNode]] = list(ir_in)
 
-            def_sites: Dict[str, List[int]] = {}
-            use_sites: Dict[str, List[int]] = {}
-            untouchable_temps: Set[str] = set()
-            instr_defs: List[List[str]] = []
-            instr_uses: List[List[str]] = []
-            instr_barriers: List[bool] = []
+        def_sites: Dict[str, List[int]] = {}
+        use_sites: Dict[str, List[int]] = {}
+        untouchable_temps: Set[str] = set()
+        instr_defs: List[List[str]] = []
+        instr_uses: List[List[str]] = []
+        instr_barriers: List[bool] = []
 
-            for idx, instr in enumerate(ir):
-                defs, uses, is_barrier = _get_ir_defs_uses(instr, label_names)
-                instr_defs.append(defs)
-                instr_uses.append(uses)
-                instr_barriers.append(is_barrier)
-                if is_barrier:
-                    for tok in defs + uses:
-                        if _is_compiler_temp(tok):
-                            untouchable_temps.add(tok)
-                for d in defs:
-                    if _is_compiler_temp(d):
-                        def_sites.setdefault(d, []).append(idx)
-                for u in uses:
-                    if _is_compiler_temp(u):
-                        use_sites.setdefault(u, []).append(idx)
+        for idx, instr in enumerate(ir_in):
+            defs, uses, is_barrier = _get_ir_defs_uses(instr, label_names)
+            instr_defs.append(defs)
+            instr_uses.append(uses)
+            instr_barriers.append(is_barrier)
+            if is_barrier:
+                for tok in defs:
+                    if _is_compiler_temp(tok):
+                        untouchable_temps.add(tok)
+                for tok in uses:
+                    if _is_compiler_temp(tok):
+                        untouchable_temps.add(tok)
+            for d in defs:
+                if _is_compiler_temp(d):
+                    def_sites.setdefault(d, []).append(idx)
+            for u in uses:
+                if _is_compiler_temp(u):
+                    use_sites.setdefault(u, []).append(idx)
 
-            for i, instr in enumerate(ir):
-                # Find single compiler temp defined by instruction i
-                t_defs = [d for d in instr_defs[i] if _is_compiler_temp(d)]
-                if len(t_defs) != 1 or len(instr_defs[i]) != 1:
-                    continue
-                tmp = t_defs[0]
-                if tmp in untouchable_temps:
-                    continue
-                if len(def_sites.get(tmp, [])) != 1:
-                    continue
+        if not def_sites:
+            return ir_in, False
 
-                uses_of_tmp = use_sites.get(tmp, [])
-
-                # 1. Dead pure temporary elimination
-                if len(uses_of_tmp) == 0:
-                    is_pure_producer = False
-                    if isinstance(instr, IRSet) and not instr.to.startswith("@"):
-                        is_pure_producer = True
-                    elif (
-                        isinstance(instr, IROp)
-                        and instr.op != "rand"
-                        and not instr.dest.startswith("@")
-                    ):
-                        is_pure_producer = True
-                    if is_pure_producer:
-                        ir.pop(i)
-                        changed = True
+        any_changed = False
+        sweep_changed = True
+        while sweep_changed:
+            sweep_changed = False
+            for i in range(n):
+                while ir[i] is not None:
+                    instr = ir[i]
+                    defs_i = instr_defs[i]
+                    if len(defs_i) != 1:
                         break
-                    continue
+                    tmp = defs_i[0]
+                    if not _is_compiler_temp(tmp) or tmp in untouchable_temps:
+                        break
+                    d_sites = def_sites.get(tmp)
+                    if not d_sites or len(d_sites) != 1:
+                        break
 
-                if len(uses_of_tmp) != 1:
-                    continue
-                j = uses_of_tmp[0]
-                if j <= i or bb_ids[j] != bb_ids[i]:
-                    continue
+                    uses_of_tmp = use_sites.get(tmp, ())
 
-                # Ensure no barrier exists between i and j
-                if any(instr_barriers[k] for k in range(i + 1, j)):
-                    continue
+                    # 1. Dead pure temporary elimination
+                    if len(uses_of_tmp) == 0:
+                        is_pure_producer = False
+                        if isinstance(instr, IRSet) and not instr.to.startswith("@"):
+                            is_pure_producer = True
+                        elif (
+                            isinstance(instr, IROp)
+                            and instr.op != "rand"
+                            and not instr.dest.startswith("@")
+                        ):
+                            is_pure_producer = True
+                        if is_pure_producer:
+                            for u in instr_uses[i]:
+                                if _is_compiler_temp(u):
+                                    u_list = use_sites.get(u)
+                                    if u_list and i in u_list:
+                                        u_list.remove(i)
+                            def_sites[tmp] = []
+                            instr_defs[i] = []
+                            instr_uses[i] = []
+                            instr_barriers[i] = False
+                            ir[i] = None
+                            sweep_changed = True
+                            any_changed = True
+                        break
 
-                # 2. Forward copy propagation: set tmp val; ... use(tmp)
-                if isinstance(instr, IRSet):
-                    val = instr.from_
-                    # Never propagate special @ registers (@time, @counter, @unit, ...) or labels
-                    if val.startswith("@") or val in label_names:
-                        continue
-                    val_is_var = not _is_literal_or_constant_token(val, label_names)
-                    if val_is_var and any(val in instr_defs[k] for k in range(i + 1, j)):
-                        continue
+                    if len(uses_of_tmp) != 1:
+                        break
+                    j = uses_of_tmp[0]
+                    if j <= i or bb_ids[j] != bb_ids[i]:
+                        break
 
-                    consumer = ir[j]
-                    new_consumer: Optional[IRNode] = None
-                    if isinstance(consumer, IRSet) and consumer.from_ == tmp:
-                        new_consumer = IRSet(to=consumer.to, from_=val, loc=consumer.loc)
-                    elif isinstance(consumer, IROp):
-                        a_new = val if consumer.a == tmp else consumer.a
-                        b_new = (
-                            val
-                            if (consumer.op not in UNARY_LOGIC_OPS and consumer.b == tmp)
-                            else consumer.b
-                        )
-                        if a_new != consumer.a or b_new != consumer.b:
-                            new_consumer = IROp(
-                                op=consumer.op,
-                                dest=consumer.dest,
-                                a=a_new,
-                                b=b_new,
-                                loc=consumer.loc,
+                    # Ensure no barrier exists between i and j
+                    if any(instr_barriers[k] for k in range(i + 1, j)):
+                        break
+
+                    # 2. Forward copy propagation: set tmp val; ... use(tmp)
+                    if isinstance(instr, IRSet):
+                        val = instr.from_
+                        # Never propagate special @ registers (@time, @counter, @unit, ...) or labels
+                        if val.startswith("@") or val in label_names:
+                            break
+                        val_is_var = not _is_literal_or_constant_token(val, label_names)
+                        if val_is_var and any(val in instr_defs[k] for k in range(i + 1, j)):
+                            break
+
+                        consumer = ir[j]
+                        new_consumer: Optional[IRNode] = None
+                        if isinstance(consumer, IRSet) and consumer.from_ == tmp:
+                            new_consumer = IRSet(to=consumer.to, from_=val, loc=consumer.loc)
+                        elif isinstance(consumer, IROp):
+                            a_new = val if consumer.a == tmp else consumer.a
+                            b_new = (
+                                val
+                                if (consumer.op not in UNARY_LOGIC_OPS and consumer.b == tmp)
+                                else consumer.b
                             )
-                    elif isinstance(consumer, IRJump) and consumer.cond != "always":
-                        a_new = val if consumer.a == tmp else consumer.a
-                        b_new = val if consumer.b == tmp else consumer.b
-                        if a_new != consumer.a or b_new != consumer.b:
-                            new_consumer = IRJump(
-                                target=consumer.target,
-                                cond=consumer.cond,
-                                a=a_new,
-                                b=b_new,
-                                loc=consumer.loc,
-                            )
-                    elif isinstance(consumer, IRRaw):
-                        _, non_sub, is_known = _classify_ir_raw(consumer)
-                        if is_known:
-                            new_args = list(consumer.args)
-                            replaced = False
-                            for arg_idx, arg_val in enumerate(new_args):
-                                if arg_val == tmp and arg_idx not in non_sub:
-                                    new_args[arg_idx] = val
-                                    replaced = True
-                            if replaced:
-                                new_consumer = IRRaw(
-                                    opcode=consumer.opcode,
-                                    args=new_args,
+                            if a_new != consumer.a or b_new != consumer.b:
+                                new_consumer = IROp(
+                                    op=consumer.op,
+                                    dest=consumer.dest,
+                                    a=a_new,
+                                    b=b_new,
                                     loc=consumer.loc,
                                 )
+                        elif isinstance(consumer, IRJump) and consumer.cond != "always":
+                            a_new = val if consumer.a == tmp else consumer.a
+                            b_new = val if consumer.b == tmp else consumer.b
+                            if a_new != consumer.a or b_new != consumer.b:
+                                new_consumer = IRJump(
+                                    target=consumer.target,
+                                    cond=consumer.cond,
+                                    a=a_new,
+                                    b=b_new,
+                                    loc=consumer.loc,
+                                )
+                        elif isinstance(consumer, IRRaw):
+                            _, non_sub, is_known = _classify_ir_raw(consumer)
+                            if is_known:
+                                new_args = list(consumer.args)
+                                replaced = False
+                                for arg_idx, arg_val in enumerate(new_args):
+                                    if arg_val == tmp and arg_idx not in non_sub:
+                                        new_args[arg_idx] = val
+                                        replaced = True
+                                if replaced:
+                                    new_consumer = IRRaw(
+                                        opcode=consumer.opcode,
+                                        args=new_args,
+                                        loc=consumer.loc,
+                                    )
 
-                    if new_consumer is not None:
-                        ir[j] = new_consumer
-                        ir.pop(i)
-                        changed = True
+                        if new_consumer is not None:
+                            ir[j] = new_consumer
+                            new_uses_j: List[str] = []
+                            for u in instr_uses[j]:
+                                if u == tmp:
+                                    if val_is_var:
+                                        new_uses_j.append(val)
+                                else:
+                                    new_uses_j.append(u)
+                            instr_uses[j] = new_uses_j
+                            if val_is_var and _is_compiler_temp(val):
+                                val_u = use_sites.get(val)
+                                if val_u is not None and i in val_u:
+                                    val_u[val_u.index(i)] = j
+                            def_sites[tmp] = []
+                            use_sites[tmp] = []
+                            instr_defs[i] = []
+                            instr_uses[i] = []
+                            instr_barriers[i] = False
+                            ir[i] = None
+                            sweep_changed = True
+                            any_changed = True
+                            break
+
+                    # 3. Direct-destination folding: producer(dest=tmp); ... set x tmp
+                    consumer = ir[j]
+                    if not isinstance(consumer, IRSet) or consumer.from_ != tmp:
+                        break
+                    x = consumer.to
+                    if (
+                        not x.isidentifier()
+                        or x.startswith("@")
+                        or x in ("true", "false", "null")
+                        or x in label_names
+                        or x.startswith("__ret_")
+                    ):
+                        break
+                    # Ensure x is not read or written by any intervening instruction in (i, j)
+                    if any(
+                        x in instr_defs[k] or x in instr_uses[k] for k in range(i + 1, j)
+                    ):
                         break
 
-                # 3. Direct-destination folding: producer(dest=tmp); ... set x tmp
-                consumer = ir[j]
-                if not isinstance(consumer, IRSet) or consumer.from_ != tmp:
-                    continue
-                x = consumer.to
-                if (
-                    not x.isidentifier()
-                    or x.startswith("@")
-                    or x in ("true", "false", "null")
-                    or x in label_names
-                    or x.startswith("__ret_")
-                ):
-                    continue
-                # Ensure x is not read or written by any intervening instruction in (i, j)
-                if any(
-                    x in instr_defs[k] or x in instr_uses[k] for k in range(i + 1, j)
-                ):
-                    continue
+                    new_producer: Optional[IRNode] = None
+                    if isinstance(instr, IROp) and instr.dest == tmp:
+                        new_producer = IROp(
+                            op=instr.op,
+                            dest=x,
+                            a=instr.a,
+                            b=instr.b,
+                            loc=instr.loc,
+                        )
+                    elif isinstance(instr, IRRaw):
+                        def_indices, _, is_known = _classify_ir_raw(instr)
+                        if is_known and instr.opcode in _SINGLE_DEST_RAW_OPCODES and len(def_indices) == 1:
+                            d_idx = def_indices[0]
+                            if instr.args[d_idx] == tmp:
+                                new_args = list(instr.args)
+                                new_args[d_idx] = x
+                                new_producer = IRRaw(
+                                    opcode=instr.opcode,
+                                    args=new_args,
+                                    loc=instr.loc,
+                                )
 
-                new_producer: Optional[IRNode] = None
-                if isinstance(instr, IROp) and instr.dest == tmp:
-                    new_producer = IROp(
-                        op=instr.op,
-                        dest=x,
-                        a=instr.a,
-                        b=instr.b,
-                        loc=instr.loc,
-                    )
-                elif isinstance(instr, IRRaw):
-                    def_indices, _, is_known = _classify_ir_raw(instr)
-                    if is_known and instr.opcode in _SINGLE_DEST_RAW_OPCODES and len(def_indices) == 1:
-                        d_idx = def_indices[0]
-                        if instr.args[d_idx] == tmp:
-                            new_args = list(instr.args)
-                            new_args[d_idx] = x
-                            new_producer = IRRaw(
-                                opcode=instr.opcode,
-                                args=new_args,
-                                loc=instr.loc,
-                            )
-
-                if new_producer is not None:
-                    ir[i] = new_producer
-                    ir.pop(j)
-                    changed = True
+                    if new_producer is not None:
+                        ir[i] = new_producer
+                        instr_defs[i] = [x]
+                        def_sites[tmp] = []
+                        use_sites[tmp] = []
+                        instr_defs[j] = []
+                        instr_uses[j] = []
+                        instr_barriers[j] = False
+                        ir[j] = None
+                        sweep_changed = True
+                        any_changed = True
+                        if _is_compiler_temp(x):
+                            def_sites.setdefault(x, []).append(i)
+                            continue
                     break
 
-        return ir
+        if not any_changed:
+            return ir_in, False
+        return [node for node in ir if node is not None], True
+
+    def optimize(self, instructions: List[IRNode]) -> List[IRNode]:
+        ir = list(instructions)
+        if not ir:
+            return ir
+        is_unsafe, label_names = _check_safe_layout(ir)
+        if is_unsafe:
+            return ir
+        out, _ = self._optimize_impl(ir, label_names)
+        return out
 
 
 @dataclass
@@ -756,7 +861,9 @@ class LivenessResult:
     all_temps: List[str]
 
 
-def build_ir_cfg(instructions: List[IRNode]) -> IRCFG:
+def build_ir_cfg(
+    instructions: List[IRNode], label_names: Optional[Set[str]] = None
+) -> IRCFG:
     """Construct basic blocks and directed CFG edges over symbolic IR.
 
     Models:
@@ -769,7 +876,6 @@ def build_ir_cfg(instructions: List[IRNode]) -> IRCFG:
     if n == 0:
         return IRCFG(blocks=[], idx_to_block={}, label_to_block={})
 
-    label_names, _ = _collect_label_names(instructions)
     label_to_idx: Dict[str, int] = {
         instr.name: i for i, instr in enumerate(instructions) if isinstance(instr, IRLabel)
     }
@@ -843,35 +949,43 @@ def build_ir_cfg(instructions: List[IRNode]) -> IRCFG:
     return IRCFG(blocks=blocks, idx_to_block=idx_to_block, label_to_block=label_to_block)
 
 
-def analyze_liveness(instructions: List[IRNode]) -> LivenessResult:
+def analyze_liveness(
+    instructions: List[IRNode], label_names: Optional[Set[str]] = None
+) -> LivenessResult:
     """Compute backward liveness and interference graph for compiler temporaries (__tmpN)."""
-    cfg = build_ir_cfg(instructions)
+    if label_names is None:
+        label_names, _ = _collect_label_names(instructions)
+    cfg = build_ir_cfg(instructions, label_names=label_names)
     if not instructions:
         return LivenessResult(cfg=cfg, interference={}, pinned_temps=set(), all_temps=[])
 
-    label_names, _ = _collect_label_names(instructions)
-    instr_info: List[Tuple[List[str], List[str], bool]] = []
+    instr_t_info: List[Tuple[List[str], List[str], bool]] = []
     all_temps: List[str] = []
     seen_temps: Set[str] = set()
 
     for instr in instructions:
         defs, uses, is_barrier = _get_ir_defs_uses(instr, label_names)
-        instr_info.append((defs, uses, is_barrier))
-        for tok in uses + defs:
-            if _is_compiler_temp(tok) and tok not in seen_temps:
+        t_defs = [d for d in defs if _is_compiler_temp(d)]
+        t_uses = [u for u in uses if _is_compiler_temp(u)]
+        instr_t_info.append((t_defs, t_uses, is_barrier))
+        for tok in t_uses:
+            if tok not in seen_temps:
+                seen_temps.add(tok)
+                all_temps.append(tok)
+        for tok in t_defs:
+            if tok not in seen_temps:
                 seen_temps.add(tok)
                 all_temps.append(tok)
 
     # Compute per-block upward-exposed use_set and def_set (restricted to __tmpN)
     for blk in cfg.blocks:
         for idx in blk.instr_indices:
-            defs, uses, _ = instr_info[idx]
-            for u in uses:
-                if _is_compiler_temp(u) and u not in blk.def_set:
+            t_defs, t_uses, _ = instr_t_info[idx]
+            for u in t_uses:
+                if u not in blk.def_set:
                     blk.use_set.add(u)
-            for d in defs:
-                if _is_compiler_temp(d):
-                    blk.def_set.add(d)
+            for d in t_defs:
+                blk.def_set.add(d)
 
     # Backward dataflow fixed-point iteration
     changed = True
@@ -903,9 +1017,7 @@ def analyze_liveness(instructions: List[IRNode]) -> LivenessResult:
     for blk in cfg.blocks:
         live = set(blk.live_out)
         for idx in reversed(blk.instr_indices):
-            defs, uses, is_barrier = instr_info[idx]
-            t_defs = [d for d in defs if _is_compiler_temp(d)]
-            t_uses = [u for u in uses if _is_compiler_temp(u)]
+            t_defs, t_uses, is_barrier = instr_t_info[idx]
 
             if is_barrier:
                 pinned.update(live)
@@ -1015,14 +1127,37 @@ class TempRegisterReusePass(IROptimizer):
     Never reuses registers across opaque raw MLOG barriers or unsafe @counter/numeric jumps.
     """
 
-    def optimize(self, instructions: List[IRNode]) -> List[IRNode]:
-        ir = list(instructions)
-        if not ir or _has_unsafe_layout_dependencies(ir):
-            return ir
+    def _optimize_impl(
+        self, ir: List[IRNode], label_names: Set[str]
+    ) -> Tuple[List[IRNode], bool]:
+        has_any_temp = False
+        for instr in ir:
+            if isinstance(instr, IRSet):
+                if _is_compiler_temp(instr.to) or _is_compiler_temp(instr.from_):
+                    has_any_temp = True
+                    break
+            elif isinstance(instr, IROp):
+                if _is_compiler_temp(instr.dest) or _is_compiler_temp(instr.a) or (
+                    instr.op not in UNARY_LOGIC_OPS and _is_compiler_temp(instr.b)
+                ):
+                    has_any_temp = True
+                    break
+            elif isinstance(instr, IRJump):
+                if instr.cond != "always" and (
+                    _is_compiler_temp(instr.a) or _is_compiler_temp(instr.b)
+                ):
+                    has_any_temp = True
+                    break
+            elif isinstance(instr, IRRaw):
+                if any(_is_compiler_temp(a) for a in instr.args):
+                    has_any_temp = True
+                    break
+        if not has_any_temp:
+            return ir, False
 
-        liveness = analyze_liveness(ir)
+        liveness = analyze_liveness(ir, label_names=label_names)
         if not liveness.all_temps:
-            return ir
+            return ir, False
 
         reserved_colors: Set[int] = {
             int(t[5:]) for t in liveness.pinned_temps if _is_compiler_temp(t)
@@ -1047,10 +1182,19 @@ class TempRegisterReusePass(IROptimizer):
             if f"__tmp{color}" != tmp
         }
         if not mapping:
-            return ir
+            return ir, False
 
-        label_names, _ = _collect_label_names(ir)
-        return _rewrite_ir_temps(ir, mapping, label_names)
+        return _rewrite_ir_temps(ir, mapping, label_names), True
+
+    def optimize(self, instructions: List[IRNode]) -> List[IRNode]:
+        ir = list(instructions)
+        if not ir:
+            return ir
+        is_unsafe, label_names = _check_safe_layout(ir)
+        if is_unsafe:
+            return ir
+        out, _ = self._optimize_impl(ir, label_names)
+        return out
 
 
 class IROptimizerPipeline(IROptimizer):
@@ -1059,7 +1203,7 @@ class IROptimizerPipeline(IROptimizer):
     Phase 1 (bounded fixed-point):
       1. SelfCopyEliminationPass
       2. SingleUseTempPropagationPass
-      3. SelfCopyEliminationPass
+      3. SelfCopyEliminationPass (skipped when pass 2 made no changes)
       4. JumpThreadingPass
       5. FallthroughJumpEliminationPass
     Phase 2 (post-peephole, single pass):
@@ -1084,16 +1228,39 @@ class IROptimizerPipeline(IROptimizer):
 
     def optimize(self, instructions: List[IRNode]) -> List[IRNode]:
         ir = list(instructions)
-        if not ir or _has_unsafe_layout_dependencies(ir):
+        if not ir:
+            return ir
+        is_unsafe, label_names = _check_safe_layout(ir)
+        if is_unsafe:
             return ir
 
+        if self._custom_passes:
+            for _ in range(self.max_iterations):
+                prev = list(ir)
+                for p in self.passes:
+                    ir = p.optimize(ir)
+                if ir == prev:
+                    break
+            return ir
+
+        self_copy1 = self.passes[0]
+        single_use = self.passes[1]
+        self_copy2 = self.passes[2]
+        jump_thread = self.passes[3]
+        fallthrough = self.passes[4]
+
         for _ in range(self.max_iterations):
-            prev = list(ir)
-            for p in self.passes:
-                ir = p.optimize(ir)
-            if ir == prev:
+            ir, _ = self_copy1._optimize_impl(ir, label_names)
+            ir, c2 = single_use._optimize_impl(ir, label_names)
+            c2b = False
+            if c2:
+                ir, c2b = self_copy2._optimize_impl(ir, label_names)
+            ir, c3 = jump_thread._optimize_impl(ir)
+            ir, c4 = fallthrough._optimize_impl(ir)
+            # SingleUseTempPropagationPass already reaches its own fixed point;
+            # if nothing after it mutates IR, the full Phase 1 pipeline has converged.
+            if not (c2b or c3 or c4):
                 break
 
-        if not self._custom_passes:
-            ir = self.register_reuse_pass.optimize(ir)
+        ir, _ = self.register_reuse_pass._optimize_impl(ir, label_names)
         return ir

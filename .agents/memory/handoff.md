@@ -1,29 +1,30 @@
 # Task handoff
 
-- **Updated**: 2026-12-20
+- **Updated**: 2026-12-21
 - **Agent**: Antigravity / Gemini 4 Hydrogen
 - **Status**: done
-- **Goal**: Implement and verify Milestone C (Proposal 5: IR Peephole & CFG Optimizer C1-C4 and liveness-scoped temporary register reuse) in `mlog/optimizer.py` and `src/optimizer.py`, wired into `compile_py(..., optimize=True)` and CLI `-O`/`--optimize`.
+- **Goal**: Complete Milestone F: safe nested `continue` reconstruction and `__retval_<fn>` return-expression folding (`F1`), and profile/optimize `SourceLocation` and `ConstantFolder` overhead (`F2`), while keeping all uncommitted Milestone D and E changes intact.
 
 ## Done
 
-- **C1 (`FallthroughJumpEliminationPass`)** (`mlog/optimizer.py`, `src/optimizer.py`):
-  - Eliminated unconditional `IRJump(cond="always")` targeting the immediately following non-label instruction or EOF across consecutive `IRLabel`s while preserving conditional jumps, labels, loop latches, return labels, numeric jumps, and `@counter`-sensitive layouts.
-- **C2 (`JumpThreadingPass`)** (`mlog/optimizer.py`, `src/optimizer.py`):
-  - Implemented conservative jump threading across pure unconditional jump chains (unconditional jumps first, then conditional jumps), with cycle detection returning original target (no oscillation), `__fn_*` boundary preservation, and no crossing of `IRRaw` or conditional jumps.
-- **C3 (`SelfCopyEliminationPass`, `SingleUseTempPropagationPass`)** (`mlog/optimizer.py`, `src/optimizer.py`):
-  - Eliminated plain-identifier `set x x` self-copies (guarding `@` registers, literals, labels, and `IRRaw`).
-  - Added intra-block dead pure `__tmpN` elimination (preserving `op rand` and `IRRaw`), forward copy propagation (`set __tmpK val` -> consumer, guarding `@` registers/labels/writes/barriers), and direct-destination folding for `IROp` and known single-dest `IRRaw`.
-- **C4 (`build_ir_cfg`, `analyze_liveness`, `TempRegisterReusePass`)** (`mlog/optimizer.py`, `src/optimizer.py`):
-  - Built symbolic IR CFG (fallthrough, jumps, call/return `__ret_<fn>` edges, `stop`, `end`), backward `live_in`/`live_out` analysis, interference graph (including multi-output `IRRaw`, opaque `IRRaw` barrier pinning, and entry live-in pinning), and deterministic first-appearance greedy coloring.
-- **Pipeline, Integration, Tests & Docs**:
-  - Wired `IROptimizerPipeline` into `mlog/__init__.py` / `src/mlog.py` (`optimize=True` and CLI `-O`/`--optimize`, keeping default `optimize=False` contract intact).
-  - Added `tests/test_ir_optimizer.py` (36 unit tests) and `tests/test_milestone_c_jvm.py` (6 JVM differential tests including 23 `examples/compiler/*.py`, registered in `run_tests.py`).
-  - Created `docs/MILESTONE_C_OPTIMIZER.md`, `docs/MILESTONE_C_BENCHMARKS.md`, and updated `docs/HANDOFF.md`.
+- **Preserved Milestones D & E (uncommitted on `main` over `d3111f1`)**:
+  - Kept all Milestone D/E code, tests, docs, and pre-existing untracked `docs/COMPILER_PERFORMANCE_AUDIT.md`.
+- **F1 — Nested `continue` Reconstruction & Return-Expression Simplification (`mlog/decompiler/`, `src/decompiler/`)**:
+  - Preserved `WhileNode` (rejected `ForNode` because MLOG `for` allows loop-var reassignment, mutable `stop`, and post-loop reads of `i`).
+  - Added `_LoopLatchPlan`, `_build_loop_latch_plan()`, `_emit_continue_with_plan()`, `_allow_epilogue_continue` address-preservation guard (re-structuring without epilogue duplication when any `UnstructuredNode` remains in the region), multi-level outer-epilogue `UnstructuredNode` checks, and `Pattern C` loop-target deferred-else fallback in `CFGStructurer` (`mlog/decompiler/structurer.py`, `src/decompiler/structurer.py`).
+  - Updated `FunctionAnalyzer._analyze_candidate_parameters_and_returns()` to use `get_instruction_dest_var()` and added `_fold_retval_returns()` to fold adjacent `__retval_<fn> = expr; return` (`AssignNode`/`CallNode`) into `return expr` (`mlog/decompiler/function_analyzer.py`, `src/decompiler/function_analyzer.py`).
+  - Added 11 unit tests (`tests/test_milestone_f_decompiler.py`) and 4 Mindustry `v160.7` JVM differential tests (`tests/test_milestone_f_jvm.py`, registered in `run_tests.py`).
+- **F2 — `SourceLocation` & `ConstantFolder` Performance (`mlog/errors.py`, `mlog/parser.py`, `mlog/compiler.py` & `src/` mirrors)**:
+  - Added `slots=True` to `SourceLocation`; added direct attribute fast-path with `getattr` fallback in `get_loc()`.
+  - Removed eager/unused/duplicate `self.loc()` calls in `Compiler.compile_expr()`, `format_intrinsic_arg()`, `compile_condition()`, and added lazy `error_node` location creation to `format_constant()` (`-45.8% to -62.5%` `get_loc` calls, `1.00x–1.01x` unique ratio).
+  - Replaced `ast.NodeTransformer.generic_visit` in `ConstantFolder` with direct `type(node)` dispatch (`_fold_stmts`, `_fold_stmt`, `_fold_expr`), `_make_const_node()`, and fast `_extract_const_val()`, reducing `ConstantFolder` median time by `79.3%–98.4%` and total `optimize=False` compile time on `large_branchy`/`temp_heavy_30`/`func_heavy_10fn`/`enum_heavy_50` by `29.0%–48.2%` with byte-identical MLOG output.
+  - Added 7 unit tests in `tests/test_milestone_f_frontend_perf.py`.
+- **Docs**: Created `docs/MILESTONE_F_CONTROL_FLOW.md` and `docs/MILESTONE_F_COMPILER_PERFORMANCE.md`; updated `docs/HANDOFF.md`.
 
 ## Next
 
-1. Proceed to **Milestone D**: Proposal 6 host compiler speedups (`ASTValidator` `frozenset` node dispatch, deduplicated module scans, and direct IR validation) from `docs/COMPILER_PERFORMANCE_AUDIT.md`.
+1. Review and optionally commit Milestones D, E, and F changes cleanly (keeping pre-existing untracked `docs/COMPILER_PERFORMANCE_AUDIT.md` separate).
+2. For **Milestone G**: Evaluate direct type-dispatched AST traversal in `ASTValidator` (`mlog/parser.py`), multi-latch dynamic-step `range()` structuring if needed, and `dsl_symbols.py` user-function `main` import filtering.
 
 ## Blocked
 
@@ -31,8 +32,8 @@
 
 ## Verification
 
-- `diff -q mlog/optimizer.py src/optimizer.py` & `diff -q mlog/__init__.py src/mlog.py` -> **Pass (`MIRROR_SYNC_OK`)**.
-- `python3 tools/build_harness.py --test` -> **Pass** (`Sanity test passed! Assembled 3 instructions cleanly.`).
-- `python3 tests/test_agent_memory.py` -> **6 / 6 passed** (`0.011s`).
-- `python3 run_tests.py --jvm` -> **`Ran: 675 | Passed: 675 | Skipped: 0 | Failures: 0 | Errors: 0`** (`158.76s`).
-- `python3 run_tests.py --all` -> **`Ran: 1964 | Passed: 1964 | Skipped: 0 | Failures: 0 | Errors: 0`** (`332.71s`).
+- Mirror sync (`diff -rq mlog src`) -> **Pass** (only package shims/stubs/`__pycache__` differ; all modules byte-for-byte identical)
+- `python3 tools/build_harness.py --test` -> **Pass** (`Sanity test passed! Assembled 3 instructions cleanly.`)
+- `python3 tests/test_agent_memory.py` -> **Pass** (`6/6`)
+- `python3 run_tests.py --jvm` -> **`Ran: 689 | Passed: 689 | Skipped: 0 | Failures: 0 | Errors: 0`** (`236.21s`)
+- `python3 run_tests.py --all` -> **`Ran: 2030 | Passed: 2030 | Skipped: 0 | Failures: 0 | Errors: 0`** (`430.96s`)

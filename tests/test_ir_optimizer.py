@@ -701,5 +701,65 @@ class TestC4LivenessAndRegisterReuse(unittest.TestCase):
             compile_py(src, allow_functions=True, optimize=True)
 
 
+class TestD2OptimizerCorrectnessAndFixedPoint(unittest.TestCase):
+    """D2: Verify fixed-point scheduling, incremental temp propagation, and token fast-paths."""
+
+    def test_fallthrough_removal_exposes_cross_block_temp_propagation(self):
+        ir = [
+            IRSet(to="__tmp0", from_="a"),
+            IRJump(target="L1", cond="always", a="0", b="0"),
+            IRLabel(name="L1"),
+            IROp(op="add", dest="x", a="__tmp0", b="1"),
+        ]
+        out = IROptimizerPipeline().optimize(ir)
+        self.assertEqual(
+            out,
+            [IRLabel(name="L1"), IROp(op="add", dest="x", a="a", b="1")],
+        )
+        self.assertEqual(IROptimizerPipeline().optimize(out), out)
+
+    def test_single_use_temp_exposes_self_copy_cleaned_in_same_iteration(self):
+        ir = [
+            IRSet(to="__tmp0", from_="x"),
+            IRSet(to="x", from_="__tmp0"),
+        ]
+        out = IROptimizerPipeline().optimize(ir)
+        self.assertEqual(out, [])
+
+    def test_dead_temp_cascade_and_multi_use_drop_to_single_use(self):
+        ir_cascade = [
+            IROp(op="add", dest="__tmp0", a="a", b="1"),
+            IROp(op="add", dest="__tmp1", a="__tmp0", b="2"),
+            IROp(op="add", dest="__tmp2", a="__tmp1", b="3"),
+        ]
+        self.assertEqual(SingleUseTempPropagationPass().optimize(ir_cascade), [])
+
+        ir_drop = [
+            IROp(op="add", dest="__tmp0", a="a", b="1"),
+            IROp(op="add", dest="__tmp1", a="__tmp0", b="2"),
+            IRSet(to="res", from_="__tmp0"),
+        ]
+        out = SingleUseTempPropagationPass().optimize(ir_drop)
+        self.assertEqual(out, [IROp(op="add", dest="res", a="a", b="1")])
+
+    def test_literal_token_classification_edge_cases(self):
+        from mlog.optimizer import _is_literal_or_constant_token
+
+        labels = {"L_entry"}
+        for tok in ("true", "false", "null", "L_entry", '"str"', "%abc", "0", "-5", "-0.0", "+1.5", ".5", "1e-3"):
+            self.assertTrue(_is_literal_or_constant_token(tok, labels), tok)
+        for tok in ("x", "_x", "__tmp0", "@time", "@counter", "inf", "-inf", "nan", "-nan"):
+            self.assertFalse(_is_literal_or_constant_token(tok, labels), tok)
+
+    def test_linear_scaling_chain_of_60_temp_folds(self):
+        ir_chain = []
+        for i in range(60):
+            ir_chain.append(IROp(op="add", dest=f"__tmp{i}", a="a", b=str(i)))
+            ir_chain.append(IRSet(to=f"v{i}", from_=f"__tmp{i}"))
+        out = IROptimizerPipeline().optimize(ir_chain)
+        self.assertEqual(len(out), 60)
+        self.assertEqual(IROptimizerPipeline().optimize(out), out)
+
+
 if __name__ == "__main__":
     unittest.main()

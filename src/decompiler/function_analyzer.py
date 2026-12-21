@@ -8,13 +8,16 @@ Guarantees semantic correctness and strict Zero Guessing.
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Set, Tuple
 
-from .cfg import ControlFlowGraph
-from .dataflow import (
-    DataflowTransformer,
-    condition_to_expr,
-    parse_operand_to_expr,
+from .cfg import ControlFlowGraph, build_region_cfg
+from .dataflow import DataflowTransformer
+from .expression import (
+    BinaryExpr,
+    CallExpr,
+    ConstantExpr,
+    IfExpExpr,
+    UnaryExpr,
+    VariableExpr,
 )
-from .expression import Expr
 from .function_ir import CallNode, FunctionDef, FunctionProgram, Parameter, ReturnNode
 from .instruction import MlogInstruction
 from .semantics import (
@@ -22,16 +25,7 @@ from .semantics import (
     get_instruction_dest_vars,
     get_instruction_read_vars as sem_get_instruction_read_vars,
 )
-from .structured_ir import (
-    AssignNode,
-    BreakNode,
-    ContinueNode,
-    IfNode,
-    InstructionNode,
-    StructuredNode,
-    WhileNode,
-    condition_to_python,
-)
+from .structured_ir import AssignNode, IfNode, StructuredNode, WhileNode
 from .structurer import CFGStructurer
 
 
@@ -143,24 +137,33 @@ class FunctionAnalyzer:
         # Step 3: Decompile and structure each function body
         recovered_functions: List[FunctionDef] = []
         fn_address_ranges: List[Tuple[int, int]] = []
+        is_fully_structured = True
+        unstructured_reasons: List[str] = []
 
         for cand in candidates:
-            fn_def = self._reconstruct_function(cand)
+            fn_def, fn_structured, fn_reasons = self._reconstruct_function(cand)
             recovered_functions.append(fn_def)
             fn_address_ranges.append((cand.entry_address, cand.end_address))
+            if not fn_structured:
+                is_fully_structured = False
+                unstructured_reasons.extend(fn_reasons)
 
         # Step 4: Reconstruct global statements, replacing call sites with CallNodes
-        global_statements = self._reconstruct_global_code(
+        global_statements, global_structured, global_reasons = self._reconstruct_global_code(
             candidates,
             main_entry_jump_addr,
             global_start_addr,
             fn_address_ranges,
         )
+        if not global_structured:
+            is_fully_structured = False
+            unstructured_reasons.extend(global_reasons)
 
         return FunctionProgram(
             functions=recovered_functions,
             global_statements=global_statements,
-            is_fully_structured=True,
+            is_fully_structured=is_fully_structured,
+            unstructured_reasons=unstructured_reasons,
             instruction_by_address=self.instr_by_addr,
         )
 
@@ -454,357 +457,136 @@ class FunctionAnalyzer:
             prev_addr = ret_addr - 1
             if prev_addr in self.instr_by_addr:
                 pi = self.instr_by_addr[prev_addr]
-                if pi.opcode == "set" and len(pi.args) >= 2:
-                    dest = pi.args[0]
-                    if dest.startswith("__retval"):
+                dest = get_instruction_dest_var(pi)
+                if dest and dest.startswith("__retval"):
+                    if cand.retval_var is None or dest == f"__retval_{cand.name}":
                         cand.retval_var = dest
-                        cand.has_return_value = True
+                    cand.has_return_value = True
 
-    def _structure_range(
-        self,
-        start_addr: int,
-        stop_addr: int,
-        loop_stack: List[Tuple[int, int]],
-        fn_cand: Optional[FunctionCandidate] = None,
-        fn_ranges: Optional[List[Tuple[int, int]]] = None,
-        call_map: Optional[Dict[int, Tuple[FunctionCandidate, CallSiteInfo]]] = None,
-        call_start_map: Optional[Dict[int, Tuple[FunctionCandidate, CallSiteInfo]]] = None,
-        absorbed_addresses: Optional[Set[int]] = None,
+    @staticmethod
+    def _fold_retval_returns(
+        nodes: List[StructuredNode],
+        retval_var: Optional[str],
     ) -> List[StructuredNode]:
-        if fn_ranges is None:
-            fn_ranges = []
-        if call_map is None:
-            call_map = {}
-        if call_start_map is None:
-            call_start_map = {}
-        if absorbed_addresses is None:
-            absorbed_addresses = set()
+        """Fold adjacent ``__retval_fn = expr; return`` into ``return expr`` safely."""
+        for node in nodes:
+            if isinstance(node, IfNode):
+                node.then_body = FunctionAnalyzer._fold_retval_returns(node.then_body, retval_var)
+                node.else_body = FunctionAnalyzer._fold_retval_returns(node.else_body, retval_var)
+            elif isinstance(node, WhileNode):
+                node.body = FunctionAnalyzer._fold_retval_returns(node.body, retval_var)
 
-        nodes: List[StructuredNode] = []
-        curr_addr = start_addr
+        if not retval_var:
+            return nodes
 
-        while curr_addr < stop_addr:
-            if fn_cand is None:
-                in_fn = False
-                for f_start, f_end in fn_ranges:
-                    if f_start <= curr_addr <= f_end:
-                        curr_addr = f_end + 1
-                        in_fn = True
-                        break
-                if in_fn:
+        folded: List[StructuredNode] = []
+        i = 0
+        n = len(nodes)
+        while i < n:
+            curr = nodes[i]
+            if (
+                i + 1 < n
+                and isinstance(nodes[i + 1], ReturnNode)
+                and nodes[i + 1].value is None
+            ):
+                ret_node = nodes[i + 1]
+                if (
+                    isinstance(curr, AssignNode)
+                    and curr.target == retval_var
+                    and isinstance(
+                        curr.value,
+                        (ConstantExpr, VariableExpr, UnaryExpr, BinaryExpr, CallExpr, IfExpExpr),
+                    )
+                ):
+                    folded.append(
+                        ReturnNode(
+                            value=curr.value,
+                            source_addresses=sorted(
+                                set(curr.source_addresses) | set(ret_node.source_addresses)
+                            ),
+                        )
+                    )
+                    i += 2
                     continue
-
-            if curr_addr not in self.instr_by_addr:
-                curr_addr += 1
-                continue
-
-            # Check Call Site at call jump address
-            if curr_addr in call_map:
-                cand, cs = call_map[curr_addr]
-                args = [
-                    parse_operand_to_expr(cs.arg_values.get(p, p))
-                    for p in cand.parameters
-                ]
-                call_addrs = sorted(
-                    set(cs.parameter_set_addresses)
-                    | {cs.call_jump_address}
-                    | ({cs.return_site_address} if cs.target_var else set())
-                )
-                nodes.append(
-                    CallNode(
-                        func_name=cand.name,
-                        args=args,
-                        target=cs.target_var,
-                        source_addresses=call_addrs,
+                if isinstance(curr, CallNode) and curr.target == retval_var:
+                    folded.append(
+                        ReturnNode(
+                            value=CallExpr(func=curr.func_name, args=list(curr.args)),
+                            source_addresses=sorted(
+                                set(curr.source_addresses) | set(ret_node.source_addresses)
+                            ),
+                        )
                     )
-                )
-                if cs.target_var and cs.return_site_address > curr_addr:
-                    curr_addr = cs.return_site_address + 1
-                else:
-                    curr_addr += 1
-                continue
-
-            if curr_addr in absorbed_addresses:
-                curr_addr += 1
-                continue
-
-            instr = self.instr_by_addr[curr_addr]
-
-            # Check Return instruction in function
-            if fn_cand is not None:
-                is_ret = (
-                    curr_addr in fn_cand.return_addresses
-                    or (
-                        instr.opcode == "set"
-                        and len(instr.args) >= 2
-                        and instr.args[0] == "@counter"
-                    )
-                )
-                if is_ret:
-                    ret_val_expr: Optional[Expr] = None
-                    ret_addrs = [curr_addr]
-                    if nodes and isinstance(nodes[-1], AssignNode):
-                        last_assign = nodes[-1]
-                        if fn_cand.retval_var and last_assign.target == fn_cand.retval_var:
-                            ret_val_expr = last_assign.value
-                            ret_addrs = sorted(set(ret_addrs) | set(last_assign.source_addresses))
-                            nodes.pop()
-                    elif nodes and isinstance(nodes[-1], InstructionNode):
-                        last_instr = nodes[-1].instruction
-                        if (
-                            last_instr.opcode == "set"
-                            and len(last_instr.args) >= 2
-                            and fn_cand.retval_var
-                            and last_instr.args[0] == fn_cand.retval_var
-                        ):
-                            ret_val_expr = parse_operand_to_expr(last_instr.args[1])
-                            ret_addrs = sorted(set(ret_addrs) | set([last_instr.address]))
-                            nodes.pop()
-
-                    if not (nodes and isinstance(nodes[-1], ReturnNode) and ret_val_expr is None):
-                        nodes.append(ReturnNode(value=ret_val_expr, source_addresses=ret_addrs))
-                    curr_addr += 1
+                    i += 2
                     continue
+            folded.append(curr)
+            i += 1
+        return folded
 
-
-
-            # Check Break / Continue in loops
-            if instr.is_jump and instr.jump_type.name == "UNCONDITIONAL" and instr.jump_target is not None:
-                target = instr.jump_target
-                if loop_stack:
-                    curr_loop_start, curr_loop_end = loop_stack[-1]
-                    if target == curr_loop_start:
-                        nodes.append(ContinueNode(source_addresses=[curr_addr]))
-                        curr_addr += 1
-                        continue
-                    if target == curr_loop_end:
-                        nodes.append(BreakNode(source_addresses=[curr_addr]))
-                        curr_addr += 1
-                        continue
-                if target >= stop_addr:
-                    curr_addr += 1
-                    continue
-
-            # Check Loop Header
-            matching_latch: Optional[int] = None
-            is_conditional_latch = False
-            latch_cand_i: Optional[MlogInstruction] = None
-            if not any(h == curr_addr for h, _ in loop_stack):
-                for a in reversed(range(curr_addr + 1, stop_addr)):
-                    if a in self.instr_by_addr:
-                        cand_i = self.instr_by_addr[a]
-                        if cand_i.is_jump and cand_i.jump_target == curr_addr:
-                            if a in call_map:
-                                continue
-                            matching_latch = a
-                            latch_cand_i = cand_i
-                            is_conditional_latch = cand_i.is_conditional_jump
-                            break
-
-            if matching_latch is not None:
-                cond_str = "True"
-                cond_expr: Optional[Expr] = None
-                exit_addr = matching_latch + 1
-                loop_body_start = curr_addr
-
-                if instr.is_conditional_jump and instr.jump_target is not None:
-                    exit_addr = instr.jump_target
-                    cond_str = condition_to_python(
-                        instr.jump_condition or "always",
-                        instr.args[2] if len(instr.args) > 2 else "0",
-                        instr.args[3] if len(instr.args) > 3 else "0",
-                        invert=True,
-                    )
-                    cond_expr = condition_to_expr(
-                        instr.jump_condition or "always",
-                        instr.args[2] if len(instr.args) > 2 else "0",
-                        instr.args[3] if len(instr.args) > 3 else "0",
-                        invert=True,
-                    )
-                    loop_body_start = curr_addr + 1
-
-                loop_body = self._structure_range(
-                    start_addr=loop_body_start,
-                    stop_addr=matching_latch,
-                    loop_stack=loop_stack + [(curr_addr, exit_addr)],
-                    fn_cand=fn_cand,
-                    fn_ranges=fn_ranges,
-                    call_map=call_map,
-                    call_start_map=call_start_map,
-                    absorbed_addresses=absorbed_addresses,
-                )
-
-                if is_conditional_latch and not (instr.is_conditional_jump and instr.jump_target is not None) and latch_cand_i:
-                    cond_str_break = condition_to_python(
-                        latch_cand_i.jump_condition or "always",
-                        latch_cand_i.args[2] if len(latch_cand_i.args) > 2 else "0",
-                        latch_cand_i.args[3] if len(latch_cand_i.args) > 3 else "0",
-                        invert=True,
-                    )
-                    cond_expr_break = condition_to_expr(
-                        latch_cand_i.jump_condition or "always",
-                        latch_cand_i.args[2] if len(latch_cand_i.args) > 2 else "0",
-                        latch_cand_i.args[3] if len(latch_cand_i.args) > 3 else "0",
-                        invert=True,
-                    )
-                    loop_body.append(
-                        IfNode(
-                            condition_str=cond_str_break,
-                            then_body=[BreakNode(source_addresses=[latch_cand_i.address])],
-                            else_body=[],
-                            condition_expr=cond_expr_break,
-                            source_addresses=[latch_cand_i.address],
-                        )
-                    )
-
-                nodes.append(WhileNode(condition_str=cond_str, body=loop_body, condition_expr=cond_expr, source_addresses=sorted(set([curr_addr, matching_latch]))))
-                curr_addr = max(exit_addr, matching_latch + 1)
-                continue
-
-            # Check Conditional Branch (If / If-Else / Break / Continue)
-            if instr.is_conditional_jump and instr.jump_target is not None:
-                jump_target = instr.jump_target
-                fallthrough = curr_addr + 1
-
-                if loop_stack:
-                    curr_loop_start, curr_loop_end = loop_stack[-1]
-                    if jump_target == curr_loop_start:
-                        cond_str = condition_to_python(instr.jump_condition or "always", instr.args[2] if len(instr.args) > 2 else "0", instr.args[3] if len(instr.args) > 3 else "0", invert=False)
-                        cond_expr = condition_to_expr(instr.jump_condition or "always", instr.args[2] if len(instr.args) > 2 else "0", instr.args[3] if len(instr.args) > 3 else "0", invert=False)
-                        nodes.append(IfNode(condition_str=cond_str, then_body=[ContinueNode(source_addresses=[curr_addr])], else_body=[], condition_expr=cond_expr, source_addresses=[curr_addr]))
-                        curr_addr += 1
-                        continue
-                    if jump_target == curr_loop_end:
-                        cond_str = condition_to_python(instr.jump_condition or "always", instr.args[2] if len(instr.args) > 2 else "0", instr.args[3] if len(instr.args) > 3 else "0", invert=False)
-                        cond_expr = condition_to_expr(instr.jump_condition or "always", instr.args[2] if len(instr.args) > 2 else "0", instr.args[3] if len(instr.args) > 3 else "0", invert=False)
-                        nodes.append(IfNode(condition_str=cond_str, then_body=[BreakNode(source_addresses=[curr_addr])], else_body=[], condition_expr=cond_expr, source_addresses=[curr_addr]))
-                        curr_addr += 1
-                        continue
-
-                if jump_target > curr_addr and jump_target <= stop_addr:
-                    has_else = False
-                    merge_addr = jump_target
-                    if jump_target - 1 in self.instr_by_addr:
-                        prev_i = self.instr_by_addr[jump_target - 1]
-                        if (
-                            prev_i.is_jump
-                            and prev_i.jump_type.name == "UNCONDITIONAL"
-                            and prev_i.jump_target is not None
-                            and prev_i.jump_target > jump_target
-                            and prev_i.jump_target <= stop_addr
-                        ):
-                            has_else = True
-                            merge_addr = prev_i.jump_target
-
-                    if has_else:
-                        cond_str = condition_to_python(
-                            instr.jump_condition or "always",
-                            instr.args[2] if len(instr.args) > 2 else "0",
-                            instr.args[3] if len(instr.args) > 3 else "0",
-                            invert=False,
-                        )
-                        cond_expr = condition_to_expr(
-                            instr.jump_condition or "always",
-                            instr.args[2] if len(instr.args) > 2 else "0",
-                            instr.args[3] if len(instr.args) > 3 else "0",
-                            invert=False,
-                        )
-                        then_body = self._structure_range(
-                            start_addr=jump_target,
-                            stop_addr=merge_addr,
-                            loop_stack=loop_stack,
-                            fn_cand=fn_cand,
-                            fn_ranges=fn_ranges,
-                            call_map=call_map,
-                            call_start_map=call_start_map,
-                            absorbed_addresses=absorbed_addresses,
-                        )
-                        else_body = self._structure_range(
-                            start_addr=fallthrough,
-                            stop_addr=jump_target - 1,
-                            loop_stack=loop_stack,
-                            fn_cand=fn_cand,
-                            fn_ranges=fn_ranges,
-                            call_map=call_map,
-                            call_start_map=call_start_map,
-                            absorbed_addresses=absorbed_addresses,
-                        )
-                        nodes.append(IfNode(condition_str=cond_str, then_body=then_body, else_body=else_body, condition_expr=cond_expr, source_addresses=sorted(set([curr_addr, jump_target - 1]))))
-                        curr_addr = merge_addr
-                        continue
-                    else:
-                        cond_str = condition_to_python(
-                            instr.jump_condition or "always",
-                            instr.args[2] if len(instr.args) > 2 else "0",
-                            instr.args[3] if len(instr.args) > 3 else "0",
-                            invert=True,
-                        )
-                        cond_expr = condition_to_expr(
-                            instr.jump_condition or "always",
-                            instr.args[2] if len(instr.args) > 2 else "0",
-                            instr.args[3] if len(instr.args) > 3 else "0",
-                            invert=True,
-                        )
-                        then_body = self._structure_range(
-                            start_addr=fallthrough,
-                            stop_addr=jump_target,
-                            loop_stack=loop_stack,
-                            fn_cand=fn_cand,
-                            fn_ranges=fn_ranges,
-                            call_map=call_map,
-                            call_start_map=call_start_map,
-                            absorbed_addresses=absorbed_addresses,
-                        )
-                        nodes.append(IfNode(condition_str=cond_str, then_body=then_body, else_body=[], condition_expr=cond_expr, source_addresses=[curr_addr]))
-                        curr_addr = jump_target
-                        continue
-
-            # Standard linear instruction
-            nodes.append(InstructionNode(instruction=instr, defined_variables=self.defined_variables))
-            curr_addr += 1
-
-        return nodes
-
-    def _reconstruct_function(self, cand: FunctionCandidate) -> FunctionDef:
-        """Structure a candidate's body instructions into a FunctionDef."""
-        # Find internal call sites
+    def _reconstruct_function(self, cand: FunctionCandidate) -> Tuple[FunctionDef, bool, List[str]]:
+        """Structure a candidate's body instructions into a FunctionDef using CFGStructurer."""
         call_map: Dict[int, Tuple[FunctionCandidate, CallSiteInfo]] = {}
-        call_start_map: Dict[int, Tuple[FunctionCandidate, CallSiteInfo]] = {}
         absorbed_addresses: Set[int] = set()
 
         for target_cand in getattr(self, "candidates", [cand]):
             for cs in target_cand.call_sites:
                 if cand.entry_address <= cs.call_jump_address <= cand.end_address:
                     call_map[cs.call_jump_address] = (target_cand, cs)
-                    start_c = cs.parameter_set_addresses[0] if cs.parameter_set_addresses else cs.call_jump_address
-                    call_start_map[start_c] = (target_cand, cs)
                     absorbed_addresses.update(cs.parameter_set_addresses)
                     if cs.target_var is not None:
                         absorbed_addresses.add(cs.return_site_address)
 
-        raw_nodes = self._structure_range(
-            start_addr=cand.entry_address,
-            stop_addr=cand.end_address + 1,
-            loop_stack=[],
-            fn_cand=cand,
-            call_map=call_map,
-            call_start_map=call_start_map,
-            absorbed_addresses=absorbed_addresses,
-        )
+        return_addresses: Set[int] = set(cand.return_addresses)
+        for addr in range(cand.entry_address, cand.end_address + 1):
+            instr = self.instr_by_addr.get(addr)
+            if (
+                instr is not None
+                and instr.opcode == "set"
+                and len(instr.args) >= 2
+                and instr.args[0] == "@counter"
+            ):
+                return_addresses.add(addr)
 
-        transformer = DataflowTransformer()
-        optimized = transformer.transform_scope(raw_nodes)
+        fn_cfg = build_region_cfg(
+            self.instructions,
+            entry_address=cand.entry_address,
+            stop_address=cand.end_address + 1,
+            call_jump_addresses=call_map.keys(),
+            terminal_addresses=return_addresses,
+        )
+        structurer = CFGStructurer(
+            fn_cfg,
+            entry_address=cand.entry_address,
+            stop_address=cand.end_address + 1,
+            call_map=call_map,
+            absorbed_addresses=absorbed_addresses,
+            return_addresses=return_addresses,
+            retval_var=cand.retval_var,
+            is_function_body=True,
+        )
+        structured = structurer.structure(recover_expressions=False)
+        raw_nodes = structured.body
+
+        if structured.is_fully_structured:
+            optimized = DataflowTransformer().transform_scope(raw_nodes)
+            optimized = self._fold_retval_returns(optimized, cand.retval_var)
+        else:
+            optimized = raw_nodes
 
         params = [Parameter(name=p) for p in cand.parameters]
 
-        return FunctionDef(
-            name=cand.name,
-            parameters=params,
-            body=optimized,
-            return_var=cand.return_var,
-            retval_var=cand.retval_var,
-            entry_address=cand.entry_address,
-            source_addresses=list(range(cand.entry_address, cand.end_address + 1)),
+        return (
+            FunctionDef(
+                name=cand.name,
+                parameters=params,
+                body=optimized,
+                return_var=cand.return_var,
+                retval_var=cand.retval_var,
+                entry_address=cand.entry_address,
+                source_addresses=list(range(cand.entry_address, cand.end_address + 1)),
+            ),
+            structured.is_fully_structured,
+            structured.unstructured_reasons,
         )
 
     def _reconstruct_global_code(
@@ -813,33 +595,47 @@ class FunctionAnalyzer:
         preamble_jump_addr: Optional[int],
         global_start_addr: int,
         fn_ranges: List[Tuple[int, int]],
-    ) -> List[StructuredNode]:
-        """Structure global instructions outside function bodies, inlining CallNodes."""
+    ) -> Tuple[List[StructuredNode], bool, List[str]]:
+        """Structure global instructions outside function bodies using CFGStructurer."""
         call_map: Dict[int, Tuple[FunctionCandidate, CallSiteInfo]] = {}
-        call_start_map: Dict[int, Tuple[FunctionCandidate, CallSiteInfo]] = {}
         absorbed_addresses: Set[int] = set()
+
+        def _in_fn(addr: int) -> bool:
+            return any(f_start <= addr <= f_end for f_start, f_end in fn_ranges)
 
         for cand in candidates:
             for cs in cand.call_sites:
+                if _in_fn(cs.call_jump_address):
+                    continue
                 call_map[cs.call_jump_address] = (cand, cs)
-                start_c = cs.parameter_set_addresses[0] if cs.parameter_set_addresses else cs.call_jump_address
-                call_start_map[start_c] = (cand, cs)
                 absorbed_addresses.update(cs.parameter_set_addresses)
                 if cs.target_var is not None:
                     absorbed_addresses.add(cs.return_site_address)
 
         struct_start = global_start_addr if (preamble_jump_addr is not None and preamble_jump_addr == 0) else 0
 
-        raw_nodes = self._structure_range(
-            start_addr=struct_start,
-            stop_addr=self.n_instructions,
-            loop_stack=[],
-            fn_cand=None,
-            fn_ranges=fn_ranges,
-            call_map=call_map,
-            call_start_map=call_start_map,
-            absorbed_addresses=absorbed_addresses,
+        global_cfg = build_region_cfg(
+            self.instructions,
+            entry_address=struct_start,
+            stop_address=self.n_instructions,
+            excluded_ranges=fn_ranges,
+            call_jump_addresses=call_map.keys(),
         )
-
-        transformer = DataflowTransformer()
-        return transformer.transform_scope(raw_nodes)
+        structurer = CFGStructurer(
+            global_cfg,
+            entry_address=struct_start,
+            stop_address=self.n_instructions,
+            excluded_ranges=tuple(fn_ranges),
+            call_map=call_map,
+            absorbed_addresses=absorbed_addresses,
+            is_function_body=False,
+        )
+        structured = structurer.structure(recover_expressions=False)
+        raw_nodes = structured.body
+        if structured.is_fully_structured:
+            return (
+                DataflowTransformer().transform_scope(raw_nodes),
+                True,
+                [],
+            )
+        return raw_nodes, False, structured.unstructured_reasons
