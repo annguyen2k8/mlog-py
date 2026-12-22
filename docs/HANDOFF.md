@@ -1,62 +1,80 @@
-# Handoff: Milestone F — Control-Flow Completion & Compiler Frontend Profiling (with Milestones D & E Preserved)
+# Handoff: Milestones G, H, I, J & K — Frontend, Lexical Scope, Lowering, Intrinsics & Optimizer
 
-- **Updated**: 2026-12-21
-- **Status**: Done (Milestones D and E preserved; Milestone F1 + F2 implemented & verified green: `2030/2030` full suite, `689/689` JVM tier)
+- **Updated**: 2026-12-22
+- **Status**: Verified and finalized for commit on `main` (Milestones G, H, I, J, & K)
 - **Target Engine**: Mindustry v8 (`v160.7`)
-- **Repository / Branch**: `main` (HEAD `d3111f1` Milestone C; Milestones D, E, and F remain uncommitted on working tree; pre-existing untracked `docs/COMPILER_PERFORMANCE_AUDIT.md` preserved)
+- **Repository / Branch**: `main` tracking `origin/main` (`https://github.com/annguyen2k8/mlog-py`)
+- **Base Commit**: `0a7e914c4f20cbe09e178ee21d84255b1b750bd3` (`feat(decompiler): complete control-flow and frontend optimization milestones`)
+- **Artifact Inclusion**: `docs/COMPILER_PERFORMANCE_AUDIT.md` (pre-milestone roadmap referenced by Milestones A–E) inspected and included in repository history alongside Milestones G–K.
 
 ---
 
 ## 1. Goal & Summary
 
-Completed **Milestone F** across two workstreams on top of the preserved uncommitted **Milestone D** and **Milestone E** changes, keeping public APIs unchanged, keeping `optimize=False` as default, and preserving `mlog/` ↔ `src/` mirror parity:
-
-- **F1 — Safe Nested `continue` Reconstruction & Return-Expression Simplification** ([`docs/MILESTONE_F_CONTROL_FLOW.md`](MILESTONE_F_CONTROL_FLOW.md)):
-  - Evaluated `ForNode` vs `WhileNode` + verified latch-epilogue emission and chose `WhileNode` with `_LoopLatchPlan` because MLOG `compile_for` allows loop-variable reassignment, mutable `stop` bounds, and post-loop reads of `i` that diverge from Python `range()` semantics.
-  - Extended `CFGStructurer` (`mlog/decompiler/structurer.py` / `src/decompiler/structurer.py`) to reconstruct nested inner-`if` `continue` jumps targeting a single-latch loop epilogue (`op add i i step`), emit bottom exit checks (`if not C: break`) before `continue` on bottom-tested `while True:` loops, avoid false `else` creation on deferred-else nested `continue` patterns, and enforce an **address-preservation guard** (`_allow_epilogue_continue = False` re-structure when any `UnstructuredNode` remains in the region).
-  - Updated `FunctionAnalyzer` (`mlog/decompiler/function_analyzer.py` / `src/decompiler/function_analyzer.py`) to detect `retval_var` via `get_instruction_dest_var()` and safely fold adjacent `__retval_<fn> = expr; return` (`AssignNode` / `CallNode`) into `return expr` without removing non-adjacent or cross-function assignments.
-- **F2 — `SourceLocation` & `ConstantFolder` Profiling and Optimization** ([`docs/MILESTONE_F_COMPILER_PERFORMANCE.md`](MILESTONE_F_COMPILER_PERFORMANCE.md)):
-  - Independently profiled `SourceLocation`/`get_loc` (`1,440` calls / `0.401s` in `30x large_branchy`) and `ConstantFolder` (`14.382 ms` single-run / `32.1%` cumtime via `ast.NodeTransformer.generic_visit` and `66.7%–72.3%` leaf/operator visits).
-  - Added `slots=True` to `SourceLocation`, fast attribute extraction with `AttributeError` fallback to `get_loc()`, lazy/scoped `self.loc()` calls in `Compiler.compile_expr()`, `format_constant()`, `compile_condition()`, and removed dead `self.loc(arg)` in `format_intrinsic_arg()`.
-  - Replaced `ast.NodeTransformer.generic_visit` in `ConstantFolder` with direct `type(node)` dispatch (`_fold_stmts`, `_fold_stmt`, `_fold_expr`), fast `_make_const_node()`, and fast `_extract_const_val()`, while preserving full `ast.NodeTransformer` visitor compatibility and Mindustry v160.7 arithmetic/truthiness semantics.
-
----
-
-## 2. Implemented Changes
-
-- **F1 (`mlog/decompiler/structurer.py`, `mlog/decompiler/function_analyzer.py` & `src/decompiler/` mirrors)**:
-  - Added `_LoopLatchPlan`, `_build_loop_latch_plan()`, `_emit_continue_with_plan()`, `_allow_epilogue_continue` address-preservation guard, multi-level outer-epilogue `UnstructuredNode` detection, and `Pattern C` loop-target deferred-else fallback in `CFGStructurer`.
-  - Updated `FunctionAnalyzer._analyze_candidate_parameters_and_returns()` and added `_fold_retval_returns()`.
-- **F2 (`mlog/errors.py`, `mlog/parser.py`, `mlog/compiler.py` & `src/` mirrors)**:
-  - `@dataclass(frozen=True, slots=True)` on `SourceLocation`.
-  - Fast coordinate extraction in `get_loc()` with `getattr` fallback.
-  - Direct type-dispatched `ConstantFolder`, `_make_const_node()`, `_extract_const_val()`, and scoped/lazy `self.loc()` in `Compiler`.
-- **Tests & Documentation**:
-  - Added [`tests/test_milestone_f_decompiler.py`](../tests/test_milestone_f_decompiler.py) (11 unit tests), [`tests/test_milestone_f_frontend_perf.py`](../tests/test_milestone_f_frontend_perf.py) (7 unit tests), and [`tests/test_milestone_f_jvm.py`](../tests/test_milestone_f_jvm.py) (4 Mindustry `v160.7` JVM differential tests, registered in [`run_tests.py`](../run_tests.py)).
-  - Created [`docs/MILESTONE_F_CONTROL_FLOW.md`](MILESTONE_F_CONTROL_FLOW.md) and [`docs/MILESTONE_F_COMPILER_PERFORMANCE.md`](MILESTONE_F_COMPILER_PERFORMANCE.md).
+1. **Milestone G (Preserved in Working Tree)**:
+   - **G1 — `ASTValidator` Direct Dispatch** ([`docs/MILESTONE_G_AST_VALIDATION.md`](MILESTONE_G_AST_VALIDATION.md)): Replaced `ast.NodeVisitor.visit()` / `generic_visit()` reflection in `mlog/parser.py` (`src/parser.py`) with direct `type(node)` dispatch (`-84.6%` validator time on `large_branchy`), preserving all diagnostics and `optimize=False` default.
+   - **G2 — DSL Symbol Export Correctness** ([`docs/MILESTONE_G_DSL_SYMBOLS.md`](MILESTONE_G_DSL_SYMBOLS.md)): Separated `DSL_SYMBOLS` from `MLOG_EXPORTS` in `mlog/metadata.py` (`src/metadata.py`) and updated `mlog/decompiler/dsl_symbols.py` (`src/decompiler/dsl_symbols.py`) for user function/variable shadowing.
+   - **G3 — Multi-Latch Loop Investigation** ([`docs/MILESTONE_G_DSL_SYMBOLS.md`](MILESTONE_G_DSL_SYMBOLS.md)): Confirmed dynamic-step `for i in range(start, stop, step)` with nested `continue` must retain the `UnstructuredNode` fallback and complete `SourceMap`.
+2. **Milestone H (Preserved in Working Tree)**:
+   - **H1–H4 — `SourceMapEmitter` DSL Import Parity** ([`docs/MILESTONE_H_SOURCEMAP.md`](MILESTONE_H_SOURCEMAP.md)): Fixed missing `rendered_body` propagation in `SourceMapEmitter.emit_program()` under `content_aware=False` and shadowed `content`, audited `SourceMap` line shifting and coverage, and added 10 regression + 2 JVM tests.
+3. **Milestone I (Preserved in Working Tree)** ([`docs/MILESTONE_I_LEXICAL_SCOPE.md`](MILESTONE_I_LEXICAL_SCOPE.md)):
+   - **I1/I2 — Lexical-Scope-Aware DSL Resolution (`mlog/decompiler/dsl_symbols.py`, `src/decompiler/dsl_symbols.py`)**: Added `_LexicalScope` LEGB stack and per-scope `_collect_scope_defined_vars()` so function parameters/locals no longer leak across scopes.
+   - **I4 — `SourceMapEmitter.emit_program()` Single-Pass Emission (`mlog/decompiler/sourcemap.py`, `src/decompiler/sourcemap.py`)**: Eliminated duplicate body rendering and AST parsing passes (`-42.4%` to `-48.2%` runtime).
+4. **Milestone J (Preserved in Working Tree)** ([`docs/MILESTONE_J_COMPILER_LOWERING.md`](MILESTONE_J_COMPILER_LOWERING.md)):
+   - **Lowering & Allocation Optimizations (`mlog/ir.py`, `src/ir.py`, `mlog/compiler.py`, `src/compiler.py`)**: Added `slots=True` to `IRNode` hierarchy, `_TMP_NAMES`, direct AST traversals, unified `_array_constructor_kind()`, `_NAMESPACE_METHOD_MAP`, deferred `self.loc()`, and leaf operand fast-paths (`-21.0%` to `-56.4%` `Compiler.compile` time).
+5. **Milestone K — Intrinsic Dispatch Correctness & Optimizer Profiling**:
+   - **K1/K2 — Safe Intrinsic vs User-Function Resolution (`mlog/parser.py`, `src/parser.py`, `mlog/compiler.py`, `src/compiler.py`)** ([`docs/MILESTONE_K_INTRINSICS.md`](MILESTONE_K_INTRINSICS.md)): Resolved `def raw(...)` and `def len(...)` interception in `compile_expr()`, `compile_assignment()`, `compile_stmt()`, `format_intrinsic_arg()`, `_pure_expr_cost()`, and `ASTValidator.visit_Call()`; explicitly rejected nested/conditional `def`, parameter-call shadowing, keyword arguments on user functions, and shadowed `unpackcolor`/`ulocate`/namespace calls while preserving built-in `raw(...)` and `raw = raw("@time")` semantics.
+   - **K3/K4 — `IROptimizerPipeline` Profiling & Targeted Optimization (`mlog/optimizer.py`, `src/optimizer.py`)** ([`docs/MILESTONE_K_OPTIMIZER_PROFILE.md`](MILESTONE_K_OPTIMIZER_PROFILE.md)): Eliminated redundant Phase 1 `SingleUseTempPropagationPass` re-runs after `JumpThreadingPass`-only changes (`need_temp_pass`), deferred `_compute_basic_block_ids()` and IR list copying, specialized `analyze_liveness()` for `__tmpN` without `_get_ir_defs_uses()` / `_is_literal_or_constant_token()`, merged `build_ir_cfg()` into a single pass, added `_KNOWN_TMP_NAMES` and `type(instr) is ...` dispatch, cutting `IROptimizerPipeline` time by **-38.3% to -57.1%** (`large_branchy` `32.12 -> 13.79 ms`, `temp_heavy_30` `11.82 -> 5.62 ms`, `func_heavy_10fn` `2.55 -> 1.41 ms`) and `cProfile` calls by **-53.3% to -72.0%**.
 
 ---
 
-## 3. Key Benchmark & Verification Results
+## 2. Changed & Created Files
 
-- **F2 Compile Speedups (`5` warmups, `25` runs median)**:
-  - `large_branchy`: `optimize=False` `50.891 -> 34.028 ms (-33.1%)`; `optimize=True` `69.920 -> 45.318 ms (-35.2%)`; `ConstantFolder` `-79.3%`; `get_loc` calls `1,440 -> 540 (-62.5%)`.
-  - `temp_heavy_30`: `optimize=False` `15.225 -> 9.229 ms (-39.4%)`; `ConstantFolder` `-85.7%`; `get_loc` calls `486 -> 242 (-50.2%)`.
-  - `func_heavy_10fn`: `optimize=False` `11.443 -> 8.121 ms (-29.0%)`; `ConstantFolder` `-80.2%`; `get_loc` calls `284 -> 154 (-45.8%)`.
-  - `enum_heavy_50`: `optimize=False` `5.689 -> 2.946 ms (-48.2%)`; `ConstantFolder` `-98.4%`.
-- **Verification Suites**:
-  - Mirror sync (`mlog/` ↔ `src/` diff check) -> **Pass**
-  - `python3 tools/build_harness.py --test` -> **Pass** (`Sanity test passed! Assembled 3 instructions cleanly.`)
-  - `python3 tests/test_agent_memory.py` -> **Pass** (`6/6`)
-  - `python3 run_tests.py --jvm` -> **689 / 689 Pass** (`0` skipped, `0` failures, `0` errors, `236.21s`)
-  - `python3 run_tests.py --all` -> **2030 / 2030 Pass** (`0` skipped, `0` failures, `0` errors, `430.96s`)
+- **Milestone K Implementation (`mlog/` & `src/` byte-for-byte synchronized)**:
+  - `mlog/parser.py`, `src/parser.py` (intrinsic/function/parameter/nested-def validation)
+  - `mlog/compiler.py`, `src/compiler.py` (safe intrinsic vs user-function dispatch)
+  - `mlog/optimizer.py`, `src/optimizer.py` (`IROptimizerPipeline` & liveness/CFG optimizations)
+- **Milestone G, H, I & J Implementation (preserved, `mlog/` & `src/` synchronized)**:
+  - `mlog/ir.py`, `src/ir.py`
+  - `mlog/metadata.py`, `src/metadata.py`
+  - `mlog/decompiler/dsl_symbols.py`, `src/decompiler/dsl_symbols.py`
+  - `mlog/decompiler/sourcemap.py`, `src/decompiler/sourcemap.py`
+- **Tests & Runner**:
+  - [`tests/test_milestone_g_frontend.py`](../tests/test_milestone_g_frontend.py), [`tests/test_milestone_g_dsl_symbols.py`](../tests/test_milestone_g_dsl_symbols.py), [`tests/test_milestone_g_jvm.py`](../tests/test_milestone_g_jvm.py)
+  - [`tests/test_milestone_h_sourcemap.py`](../tests/test_milestone_h_sourcemap.py), [`tests/test_milestone_h_jvm.py`](../tests/test_milestone_h_jvm.py)
+  - [`tests/test_milestone_i_lexical_scope.py`](../tests/test_milestone_i_lexical_scope.py), [`tests/test_milestone_i_jvm.py`](../tests/test_milestone_i_jvm.py)
+  - [`tests/test_milestone_j_lowering.py`](../tests/test_milestone_j_lowering.py), [`tests/test_milestone_j_jvm.py`](../tests/test_milestone_j_jvm.py)
+  - [`tests/test_milestone_k_intrinsics.py`](../tests/test_milestone_k_intrinsics.py) (9 tests)
+  - [`tests/test_milestone_k_optimizer.py`](../tests/test_milestone_k_optimizer.py) (6 tests)
+  - [`tests/test_milestone_k_jvm.py`](../tests/test_milestone_k_jvm.py) (4 JVM tests)
+  - [`run_tests.py`](../run_tests.py) (registered `test_milestone_g_jvm` through `test_milestone_k_jvm` in `JVM_TEST_MODULES`)
+- **Documentation**:
+  - [`docs/MILESTONE_G_AST_VALIDATION.md`](MILESTONE_G_AST_VALIDATION.md), [`docs/MILESTONE_G_DSL_SYMBOLS.md`](MILESTONE_G_DSL_SYMBOLS.md)
+  - [`docs/MILESTONE_H_SOURCEMAP.md`](MILESTONE_H_SOURCEMAP.md), [`docs/MILESTONE_I_LEXICAL_SCOPE.md`](MILESTONE_I_LEXICAL_SCOPE.md)
+  - [`docs/MILESTONE_J_COMPILER_LOWERING.md`](MILESTONE_J_COMPILER_LOWERING.md)
+  - [`docs/MILESTONE_K_INTRINSICS.md`](MILESTONE_K_INTRINSICS.md), [`docs/MILESTONE_K_OPTIMIZER_PROFILE.md`](MILESTONE_K_OPTIMIZER_PROFILE.md)
+  - [`docs/HANDOFF.md`](HANDOFF.md), [`.agents/memory/handoff.md`](../.agents/memory/handoff.md)
+  - [`docs/COMPILER_PERFORMANCE_AUDIT.md`](COMPILER_PERFORMANCE_AUDIT.md) (pre-milestone compiler performance audit referenced by Milestones A–E)
+
+---
+
+## 3. Test & Verification Results
+
+*(Verified during final Milestones G–K review)*
+
+- `python3 tools/build_harness.py --test` → **Pass** (`Sanity test passed! Assembled 3 instructions cleanly.`)
+- `python3 -m unittest tests/test_agent_memory.py tests/test_milestone_{g,h,i,j,k}*.py -v` → **73 / 73 Pass** (`9.760s`; 6 agent-memory + 67 Milestone G–K unit & JVM tests)
+- `mlog/` ↔ `src/` module mirror byte-for-byte check (`diff -rq -x '__pycache__' mlog src`) → **Pass** (`0` code diffs; `mlog.pyi` ↔ `src/mlog.pyi` identical)
+- `python3 run_tests.py --all` → **2097 / 2097 Pass** (`0` skipped, `0` failures, `0` errors, `610.86s`)
+- `python3 run_tests.py --fast` → re-verified after final handoff doc updates (`1394 / 1394 Pass`)
 
 ---
 
 ## 4. Remaining Limitations & Recommended Next Milestone
 
 - **Remaining Limitations**:
-  - Dynamic-step `for i in range(a, b, step)` with nested `continue` remains `UnstructuredNode` because `compile_for` emits a multi-latch loop.
-  - Programs mixing structured loops with `UnstructuredNode` fallbacks intentionally suppress epilogue duplication so raw numeric `jump(addr, ...)` targets stay exact.
-- **Recommended Next Milestone (Milestone G)**:
-  - Evaluate direct type-dispatched child traversal in `ASTValidator` (`mlog/parser.py`) to cut the remaining `ast.iter_fields` reflection overhead, investigate multi-latch dynamic-step `range()` structuring if needed, and fix `dsl_symbols.py` user-function `main` import collision.
+  - `def raw(...):` shadows the unqualified built-in `raw(...)` escape hatch module-wide (no `mlog.raw(...)` or `import ... as ...` aliasing exists for `raw`).
+  - `is_content_shadowed()` remains program-wide in the decompiler, and `_DSLSymbolASTVisitor` retains `ast.NodeVisitor.generic_visit()`.
+  - `IROptimizerPipeline` still scans operands once in `SingleUseTempPropagationPass` and once for `__tmpN` in `analyze_liveness()` (required for standalone pass calls; `~19%–30%` of `optimize=True` total compile time), while C `ast.parse()` remains the largest single stage under `optimize=False`.
+- **Recommended Next Milestone (Milestone L)**:
+  - Address **lexical `is_content_shadowed()` scoping** (`mlog/decompiler/content_resolver.py`) and **`_DSLSymbolASTVisitor` direct `type(node)` dispatch** (`mlog/decompiler/dsl_symbols.py`), mirrored to `src/decompiler/`.

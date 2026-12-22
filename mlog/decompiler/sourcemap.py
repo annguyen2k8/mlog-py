@@ -500,26 +500,46 @@ class SourceMapEmitter:
         """Emit complete program with source mappings."""
         from .content_resolver import content_aware_render_context, is_content_shadowed
         from .dsl_symbols import (
-            extract_dsl_symbols_from_ast,
             format_import_header,
             get_required_dsl_imports,
         )
         from .function_ir import FunctionProgram
 
         effective_content_aware = self.content_aware and not is_content_shadowed(program)
-        symbols = get_required_dsl_imports(program)
-        if effective_content_aware:
-            rendered_preview = program.to_python(debug=False, content_aware=True)
-            symbols.update(extract_dsl_symbols_from_ast(rendered_preview))
-        header = format_import_header(symbols)
-        if header:
-            self.emit_line(header)
-            self.emit_line("")
+        body_start_line_idx = len(self.lines)
+        mapping_start_idx = len(self.mappings)
 
         with content_aware_render_context(effective_content_aware):
-            return self._emit_program_body(program, FunctionProgram)
+            self._emit_body_nodes(program, FunctionProgram)
+
+        rendered_body = "\n".join(self.lines[body_start_line_idx:])
+        symbols = get_required_dsl_imports(program, rendered_body=rendered_body)
+        header = format_import_header(symbols)
+        if header:
+            self.lines[body_start_line_idx:body_start_line_idx] = [header, ""]
+            for mapping in self.mappings[mapping_start_idx:]:
+                mapping.python_line += 2
+                mapping.python_end_line += 2
+
+        code = "\n".join(self.lines) + "\n"
+        source_map = SourceMap(
+            version="1.0",
+            mappings=self.mappings,
+            instruction_by_address=self.instruction_by_address,
+        )
+        return code, source_map
 
     def _emit_program_body(self, program: Any, FunctionProgram: Any) -> Tuple[str, SourceMap]:
+        self._emit_body_nodes(program, FunctionProgram)
+        code = "\n".join(self.lines) + "\n"
+        source_map = SourceMap(
+            version="1.0",
+            mappings=self.mappings,
+            instruction_by_address=self.instruction_by_address,
+        )
+        return code, source_map
+
+    def _emit_body_nodes(self, program: Any, FunctionProgram: Any) -> None:
 
         if isinstance(program, FunctionProgram) and program.functions:
             # The function-table preamble jump at address 0 has no emitted
@@ -565,11 +585,3 @@ class SourceMapEmitter:
             else:
                 for stmt in body:
                     self.emit_node(stmt, indent=0)
-
-        code = "\n".join(self.lines) + "\n"
-        source_map = SourceMap(
-            version="1.0",
-            mappings=self.mappings,
-            instruction_by_address=self.instruction_by_address,
-        )
-        return code, source_map

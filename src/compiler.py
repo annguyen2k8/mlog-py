@@ -3,6 +3,7 @@
 import ast
 import difflib
 import math
+import re
 from typing import Any, Callable, List, Optional, Set, Tuple, Union
 
 from .content import ContentDef, ContentType
@@ -80,7 +81,12 @@ AUG_ASSIGN_OPS = {
     ast.BitXor: ("xor", "^="),
 }
 
-BITWISE_BIN_OPS = (ast.BitAnd, ast.BitOr, ast.BitXor, ast.LShift, ast.RShift)
+BITWISE_BIN_OPS = frozenset((ast.BitAnd, ast.BitOr, ast.BitXor, ast.LShift, ast.RShift))
+# Precomputed immutable temporary register names to avoid per-temp f-string allocations.
+_TMP_NAMES: Tuple[str, ...] = tuple(f"__tmp{i}" for i in range(512))
+_STR_NEEDS_ESCAPE_SEARCH = re.compile(r'[\r\n\\"]').search
+_BASE_ARRAY_CTOR_NAMES = frozenset({"Array", "LocalArray", "BlockArray"})
+
 MIN_INT64 = -9223372036854775808
 MAX_INT64 = 9223372036854775807
 # IEEE-754 double safe integer limits (Mindustry runtime uses double for all numbers)
@@ -121,11 +127,12 @@ def _constant_truthiness(node: ast.AST) -> Optional[bool]:
     """
     ok, val = _extract_const_val(node)
     if ok:
-        if isinstance(val, bool):
+        vt = type(val)
+        if vt is bool:
             return val is True
-        if isinstance(val, int):
+        if vt is int:
             return val != 0
-        if isinstance(val, float):
+        if vt is float:
             if math.isnan(val) or math.isinf(val):
                 return None
             return val != 0.0
@@ -134,12 +141,14 @@ def _constant_truthiness(node: ast.AST) -> Optional[bool]:
         # Strings (including "") are truthy in Mindustry; defer to runtime.
         return None
 
-    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+    nt = type(node)
+    if nt is ast.UnaryOp and type(node.op) is ast.Not:
         inner = _constant_truthiness(node.operand)
         return None if inner is None else (not inner)
 
-    if isinstance(node, ast.BoolOp):
-        if isinstance(node.op, ast.And):
+    if nt is ast.BoolOp:
+        op_t = type(node.op)
+        if op_t is ast.And:
             for val_node in node.values:
                 t = _constant_truthiness(val_node)
                 if t is False:
@@ -147,7 +156,7 @@ def _constant_truthiness(node: ast.AST) -> Optional[bool]:
                 if t is None:
                     return None
             return True
-        elif isinstance(node.op, ast.Or):
+        elif op_t is ast.Or:
             for val_node in node.values:
                 t = _constant_truthiness(val_node)
                 if t is True:
@@ -167,23 +176,33 @@ def _is_constant_true(node: ast.AST) -> bool:
 
 def _is_literal_float(node: ast.AST) -> bool:
     """Check if node is an explicit float literal."""
-    if isinstance(node, ast.Constant) and isinstance(node.value, float):
-        return True
-    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
-        return isinstance(node.operand, ast.Constant) and isinstance(node.operand.value, float)
+    t = type(node)
+    if t is ast.Constant:
+        return type(node.value) is float
+    if t is ast.UnaryOp:
+        op_t = type(node.op)
+        if op_t is ast.USub or op_t is ast.UAdd:
+            operand = node.operand
+            return type(operand) is ast.Constant and type(operand.value) is float
     return False
 
 
 def _get_literal_int(node: ast.AST) -> Optional[int]:
     """Extract integer value if node is a literal integer or negated literal integer."""
-    if isinstance(node, ast.Constant) and isinstance(node.value, int) and not isinstance(node.value, bool):
-        return node.value
-    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
-        if isinstance(node.operand, ast.Constant) and isinstance(node.operand.value, int) and not isinstance(node.operand.value, bool):
-            return -node.operand.value
-    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.UAdd):
-        if isinstance(node.operand, ast.Constant) and isinstance(node.operand.value, int) and not isinstance(node.operand.value, bool):
-            return node.operand.value
+    t = type(node)
+    if t is ast.Constant:
+        val = node.value
+        return val if type(val) is int else None
+    if t is ast.UnaryOp:
+        op_t = type(node.op)
+        operand = node.operand
+        if type(operand) is ast.Constant:
+            val = operand.value
+            if type(val) is int:
+                if op_t is ast.USub:
+                    return -val
+                if op_t is ast.UAdd:
+                    return val
     return None
 
 
@@ -1092,6 +1111,7 @@ class Compiler:
         self._loop_stack: List[Tuple[str, str]] = []  # (start_label, end_label)
         self.functions: dict = {}  # name -> ast.FunctionDef
         self._current_function: Optional[str] = None
+        self._current_param_names: Set[str] = set()
         self.allocator = MemoryBlockAllocator()
         self._pre_allocated_arrays: Set[str] = set()
         self.constant_registry = NamedConstantRegistry()
@@ -1103,82 +1123,158 @@ class Compiler:
         self.content_module_aliases: Set[str] = set()
         self.content_collection_aliases: dict = {}
 
+    def _array_constructor_kind(self, func_node: ast.AST) -> Optional[str]:
+        """Return 'beta', 'legacy', 'local', 'block', or None if func_node is not an Array constructor."""
+        if type(func_node) is ast.Subscript:
+            func_node = func_node.value
+        t = type(func_node)
+        if t is ast.Name:
+            fid = func_node.id
+            if (
+                fid not in _BASE_ARRAY_CTOR_NAMES
+                and fid not in self.beta_array_symbols
+                and fid not in self.beta_local_array_symbols
+                and fid not in self.beta_block_array_symbols
+                and fid not in self.legacy_array_symbols
+            ):
+                return None
+            if fid in self.beta_array_symbols:
+                return "beta"
+            if fid in self.legacy_array_symbols or (
+                fid == "Array" and fid not in self.beta_array_symbols
+            ):
+                return "legacy"
+            if fid == "LocalArray" or fid in self.beta_local_array_symbols:
+                return "local"
+            if fid == "BlockArray" or fid in self.beta_block_array_symbols:
+                return "block"
+            return None
+        if t is ast.Attribute:
+            attr = func_node.attr
+            if attr not in _BASE_ARRAY_CTOR_NAMES:
+                return None
+            val = func_node.value
+            vt = type(val)
+            if attr == "Array":
+                if vt is ast.Name:
+                    vid = val.id
+                    if vid in self.beta_module_aliases or vid == "beta":
+                        return "beta"
+                    if vid in ("mlog", "src.mlog"):
+                        return "legacy"
+                elif vt is ast.Attribute and val.attr == "beta":
+                    return "beta"
+                return None
+            if attr == "LocalArray":
+                return "local"
+            if attr == "BlockArray":
+                return "block"
+        return None
+
     def _is_beta_array_constructor(self, func_node: ast.AST) -> bool:
         """Check if an AST node represents a beta.Array constructor call."""
-        if isinstance(func_node, ast.Subscript):
-            func_node = func_node.value
-        if isinstance(func_node, ast.Name):
-            return func_node.id in self.beta_array_symbols
-        if isinstance(func_node, ast.Attribute):
-            if func_node.attr == "Array":
-                if isinstance(func_node.value, ast.Name) and (func_node.value.id in self.beta_module_aliases or func_node.value.id == "beta"):
-                    return True
-                if isinstance(func_node.value, ast.Attribute) and func_node.value.attr == "beta":
-                    return True
-        return False
+        return self._array_constructor_kind(func_node) == "beta"
 
     def _is_legacy_array_constructor(self, func_node: ast.AST) -> bool:
         """Check if an AST node represents a legacy from mlog import Array constructor call."""
-        if isinstance(func_node, ast.Subscript):
-            func_node = func_node.value
-        if isinstance(func_node, ast.Name):
-            if func_node.id in self.legacy_array_symbols:
-                return True
-            if func_node.id == "Array" and func_node.id not in self.beta_array_symbols:
-                return True
-        if isinstance(func_node, ast.Attribute):
-            if func_node.attr == "Array" and isinstance(func_node.value, ast.Name) and func_node.value.id in ("mlog", "src.mlog"):
-                return True
-        return False
+        return self._array_constructor_kind(func_node) == "legacy"
 
     def _is_local_array_constructor(self, func_node: ast.AST) -> bool:
         """Check if an AST node represents a LocalArray constructor call."""
-        if isinstance(func_node, ast.Subscript):
-            func_node = func_node.value
-        if isinstance(func_node, ast.Name):
-            return func_node.id == "LocalArray" or func_node.id in self.beta_local_array_symbols
-        if isinstance(func_node, ast.Attribute) and func_node.attr == "LocalArray":
-            return True
-        return False
+        return self._array_constructor_kind(func_node) == "local"
 
     def _is_block_array_constructor(self, func_node: ast.AST) -> bool:
         """Check if an AST node represents a BlockArray constructor call."""
-        if isinstance(func_node, ast.Subscript):
-            func_node = func_node.value
-        if isinstance(func_node, ast.Name):
-            return func_node.id == "BlockArray" or func_node.id in self.beta_block_array_symbols
-        if isinstance(func_node, ast.Attribute) and func_node.attr == "BlockArray":
-            return True
-        return False
+        return self._array_constructor_kind(func_node) == "block"
 
     def _expr_may_read_var(self, expr: ast.AST, var_name: str) -> bool:
         """Return True if ``expr`` may read ``var_name`` (directly, via LocalArray, or via a call)."""
-        for node in ast.walk(expr):
-            if isinstance(node, ast.Name):
-                if node.id == var_name or self.format_name(node.id, node) == var_name:
+        t = type(expr)
+        if t is ast.Constant:
+            return False
+        if t is ast.Name:
+            return expr.id == var_name or self.format_name(expr.id, expr) == var_name
+        has_local_arrays = bool(self.allocator.local_arrays)
+        allow_funcs = self.allow_functions
+        functions = self.functions
+        stack: List[ast.AST] = [expr]
+        while stack:
+            node = stack.pop()
+            nt = type(node)
+            if nt is ast.Constant:
+                continue
+            if nt is ast.Name:
+                nid = node.id
+                if nid == var_name or self.format_name(nid, node) == var_name:
                     return True
-            elif isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name):
-                larr_name = node.value.id
-                if self.allocator.get_local_array(larr_name) is not None:
-                    lit_idx = _get_literal_int(node.slice)
-                    if lit_idx is not None:
-                        if f"{larr_name}_{lit_idx}" == var_name:
+                continue
+            if nt is ast.BinOp:
+                stack.append(node.right)
+                stack.append(node.left)
+                continue
+            if nt is ast.UnaryOp:
+                stack.append(node.operand)
+                continue
+            if nt is ast.Attribute:
+                stack.append(node.value)
+                continue
+            if nt is ast.Compare:
+                stack.extend(node.comparators)
+                stack.append(node.left)
+                continue
+            if nt is ast.BoolOp:
+                stack.extend(node.values)
+                continue
+            if nt is ast.IfExp:
+                stack.append(node.orelse)
+                stack.append(node.body)
+                stack.append(node.test)
+                continue
+            if nt is ast.Subscript:
+                val = node.value
+                if has_local_arrays and type(val) is ast.Name:
+                    larr_name = val.id
+                    if self.allocator.get_local_array(larr_name) is not None:
+                        lit_idx = _get_literal_int(node.slice)
+                        if lit_idx is not None:
+                            if f"{larr_name}_{lit_idx}" == var_name:
+                                return True
+                        elif var_name.startswith(f"{larr_name}_"):
                             return True
-                    elif var_name.startswith(f"{larr_name}_"):
+                stack.append(node.slice)
+                stack.append(val)
+                continue
+            if nt is ast.Call:
+                fn_node = node.func
+                if type(fn_node) is ast.Name:
+                    fn_id = fn_node.id
+                    if fn_id == "raw":
                         return True
-            elif isinstance(node, ast.Call):
-                if isinstance(node.func, ast.Name):
-                    if node.func.id == "raw":
+                    if allow_funcs and fn_id in functions:
                         return True
-                    if self.allow_functions and node.func.id in self.functions:
-                        return True
+                for kw in node.keywords:
+                    stack.append(kw.value)
+                stack.extend(node.args)
+                stack.append(fn_node)
+                continue
+            if nt is ast.JoinedStr:
+                stack.extend(node.values)
+                continue
+            if nt is ast.FormattedValue:
+                if node.format_spec is not None:
+                    stack.append(node.format_spec)
+                stack.append(node.value)
+                continue
+            stack.extend(ast.iter_child_nodes(node))
         return False
 
     def new_temp(self, loc: Optional[SourceLocation] = None) -> str:
         """Allocate a new deterministic temporary variable name."""
-        name = f"__tmp{self._temp_counter}"
-        self._temp_counter += 1
-        return name
+        idx = self._temp_counter
+        self._temp_counter = idx + 1
+        if idx < 512:
+            return _TMP_NAMES[idx]
+        return f"__tmp{idx}"
 
     def new_label(self, prefix: str = "L") -> str:
         """Allocate a new deterministic internal label name."""
@@ -1211,14 +1307,16 @@ class Compiler:
                 f"variable name '{name}' is reserved for compiler temporaries",
                 node,
             )
-        for larr_name, larr in self.allocator.local_arrays.items():
-            if name.startswith(f"{larr_name}_"):
-                suffix = name[len(larr_name) + 1:]
-                if suffix.isdigit() and 0 <= int(suffix) < larr.size:
-                    self.error(
-                        f"variable name '{name}' conflicts with element register of LocalArray '{larr_name}'",
-                        node,
-                    )
+        local_arrays = self.allocator.local_arrays
+        if local_arrays:
+            for larr_name, larr in local_arrays.items():
+                if name.startswith(f"{larr_name}_"):
+                    suffix = name[len(larr_name) + 1:]
+                    if suffix.isdigit() and 0 <= int(suffix) < larr.size:
+                        self.error(
+                            f"variable name '{name}' conflicts with element register of LocalArray '{larr_name}'",
+                            node,
+                        )
         return name
 
     def format_constant(
@@ -1229,12 +1327,44 @@ class Compiler:
         error_node: Optional[ast.AST] = None,
     ) -> str:
         """Format a constant literal for mlog."""
-        if isinstance(val, bool):
+        t = type(val)
+        if t is int:
+            max_limit = -MIN_INT64 if is_negated else MAX_INT64
+            if val < MIN_INT64 or val > max_limit:
+                err_loc = loc if loc is not None else (self.loc(error_node) if error_node is not None else SourceLocation(self.filename))
+                raise CompileError(
+                    f"integer literal {val} exceeds signed 64-bit integer range [{MIN_INT64}, {MAX_INT64}]",
+                    err_loc,
+                )
+            return str(val)
+        elif t is str:
+            if _STR_NEEDS_ESCAPE_SEARCH(val) is None:
+                return f'"{val}"'
+            escaped = (
+                val.replace("\r\n", "\n")
+                .replace("\r", "\n")
+                .replace("\\", "\\\\")
+                .replace('"', '\\"')
+                .replace("\n", "\\n")
+            )
+            return f'"{escaped}"'
+        elif t is float:
+            return str(val)
+        elif t is bool:
+            return "true" if val else "false"
+        elif val is None:
+            return "null"
+        elif val is Ellipsis:
+            err_loc = loc if loc is not None else (self.loc(error_node) if error_node is not None else SourceLocation(self.filename))
+            raise CompileError(
+                "Ellipsis (...) is only supported as a placeholder statement, not as an expression value",
+                err_loc,
+            )
+        elif isinstance(val, bool):
             return "true" if val else "false"
         elif isinstance(val, int):
             max_limit = -MIN_INT64 if is_negated else MAX_INT64
-            min_limit = MIN_INT64
-            if val < min_limit or val > max_limit:
+            if val < MIN_INT64 or val > max_limit:
                 err_loc = loc if loc is not None else (self.loc(error_node) if error_node is not None else SourceLocation(self.filename))
                 raise CompileError(
                     f"integer literal {val} exceeds signed 64-bit integer range [{MIN_INT64}, {MAX_INT64}]",
@@ -1244,6 +1374,8 @@ class Compiler:
         elif isinstance(val, float):
             return str(val)
         elif isinstance(val, str):
+            if _STR_NEEDS_ESCAPE_SEARCH(val) is None:
+                return f'"{val}"'
             escaped = (
                 val.replace("\r\n", "\n")
                 .replace("\r", "\n")
@@ -1252,14 +1384,6 @@ class Compiler:
                 .replace("\n", "\\n")
             )
             return f'"{escaped}"'
-        elif val is None:
-            return "null"
-        elif val is Ellipsis:
-            err_loc = loc if loc is not None else (self.loc(error_node) if error_node is not None else SourceLocation(self.filename))
-            raise CompileError(
-                "Ellipsis (...) is only supported as a placeholder statement, not as an expression value",
-                err_loc,
-            )
         else:
             err_loc = loc if loc is not None else (self.loc(error_node) if error_node is not None else SourceLocation(self.filename))
             raise CompileError(f"unsupported constant value: {val!r}", err_loc)
@@ -1272,7 +1396,17 @@ class Compiler:
         """
         t = type(expr)
 
-        if t is ast.Constant:
+        if t is ast.Name:
+            expr_id = expr.id
+            if expr_id in self.allocator.arrays:
+                self.error(f"cannot use Array '{expr_id}' directly in an expression; use element indexing '{expr_id}[i]'", expr)
+            name_str = self.format_name(expr_id, expr)
+            if target_dest is not None:
+                self.instructions.append(IRSet(to=target_dest, from_=name_str, loc=self.loc(expr)))
+                return target_dest
+            return name_str
+
+        elif t is ast.Constant:
             if target_dest is not None:
                 loc = self.loc(expr)
                 val_str = self.format_constant(expr.value, loc)
@@ -1280,20 +1414,11 @@ class Compiler:
                 return target_dest
             return self.format_constant(expr.value, None, error_node=expr)
 
-        elif t is ast.Name:
-            if expr.id in self.allocator.arrays:
-                self.error(f"cannot use Array '{expr.id}' directly in an expression; use element indexing '{expr.id}[i]'", expr)
-            name_str = self.format_name(expr.id, expr)
-            if target_dest is not None:
-                self.instructions.append(IRSet(to=target_dest, from_=name_str, loc=self.loc(expr)))
-                return target_dest
-            return name_str
-
         elif t is ast.BinOp:
             op_cls = type(expr.op)
-            if op_cls not in BIN_OP_MAP:
+            op_name = BIN_OP_MAP.get(op_cls)
+            if op_name is None:
                 self.error(f"unsupported binary operator: {op_cls.__name__}", expr)
-            op_name = BIN_OP_MAP[op_cls]
 
             # Semantic hardening: bitwise operator checks on literal operands
             if op_cls in BITWISE_BIN_OPS:
@@ -1302,7 +1427,7 @@ class Compiler:
                         f"unsupported operand type for bitwise operator {op_cls.__name__}: float literal",
                         expr,
                     )
-                if op_cls in (ast.LShift, ast.RShift):
+                if op_cls is ast.LShift or op_cls is ast.RShift:
                     shift_val = _get_literal_int(expr.right)
                     if shift_val is not None:
                         if shift_val < 0:
@@ -1314,8 +1439,27 @@ class Compiler:
                             )
 
             # Compile left and right operands to temporary or literal values
-            left_val = self.compile_expr(expr.left)
-            right_val = self.compile_expr(expr.right)
+            arrays = self.allocator.arrays
+            local_arrays = self.allocator.local_arrays
+            no_arrays = not arrays and not local_arrays
+
+            left_node = expr.left
+            lt = type(left_node)
+            if lt is ast.Name and no_arrays and not left_node.id.startswith("__tmp"):
+                left_val = left_node.id
+            elif lt is ast.Constant and type(left_node.value) is int and MIN_INT64 <= left_node.value <= MAX_INT64:
+                left_val = str(left_node.value)
+            else:
+                left_val = self.compile_expr(left_node)
+
+            right_node = expr.right
+            rt = type(right_node)
+            if rt is ast.Name and no_arrays and not right_node.id.startswith("__tmp"):
+                right_val = right_node.id
+            elif rt is ast.Constant and type(right_node.value) is int and MIN_INT64 <= right_node.value <= MAX_INT64:
+                right_val = str(right_node.value)
+            else:
+                right_val = self.compile_expr(right_node)
 
             loc = self.loc(expr)
             dest = target_dest if target_dest is not None else self.new_temp(loc)
@@ -1325,44 +1469,45 @@ class Compiler:
             return dest
 
         elif t is ast.UnaryOp:
-            if isinstance(expr.op, ast.USub):
-                if isinstance(expr.operand, ast.Constant):
-                    val = expr.operand.value
+            op_t = type(expr.op)
+            if op_t is ast.USub:
+                operand = expr.operand
+                if type(operand) is ast.Constant:
+                    val = operand.value
                     # -2**63 (-9223372036854775808): Arc/Mindustry parser fails on token
                     # "9223372036854775808" / "-9223372036854775808".
                     # Lowering -2**63 to `op shl dest 1 63` produces exact Long.MIN_VALUE
                     # in Mindustry runtime without relying on the problematic token.
-                    if isinstance(val, int) and not isinstance(val, bool) and val == -MIN_INT64:
+                    if type(val) is int and val == -MIN_INT64:
                         loc = self.loc(expr)
                         dest = target_dest if target_dest is not None else self.new_temp(loc)
                         self.instructions.append(
                             IROp(op="shl", dest=dest, a="1", b="63", loc=loc)
                         )
                         return dest
+                    vt = type(val)
                     if (
-                        isinstance(val, (int, float))
-                        and not isinstance(val, bool)
-                        and not (isinstance(val, float) and (math.isnan(val) or math.isinf(val)))
+                        (vt is int or (vt is float and not (math.isnan(val) or math.isinf(val))))
                     ):
-                        self.format_constant(val, None, is_negated=True, error_node=expr.operand)
+                        self.format_constant(val, None, is_negated=True, error_node=operand)
                         if target_dest is not None:
                             loc = self.loc(expr)
                             neg_str = self.format_constant(-val, loc)
                             self.instructions.append(IRSet(to=target_dest, from_=neg_str, loc=loc))
                             return target_dest
                         return self.format_constant(-val, None, error_node=expr)
-                    val_str = self.format_constant(val, None, is_negated=True, error_node=expr.operand)
+                    val_str = self.format_constant(val, None, is_negated=True, error_node=operand)
                 else:
-                    val_str = self.compile_expr(expr.operand)
+                    val_str = self.compile_expr(operand)
                 loc = self.loc(expr)
                 dest = target_dest if target_dest is not None else self.new_temp(loc)
                 self.instructions.append(
                     IROp(op="sub", dest=dest, a="0", b=val_str, loc=loc)
                 )
                 return dest
-            elif isinstance(expr.op, ast.UAdd):
+            elif op_t is ast.UAdd:
                 return self.compile_expr(expr.operand, target_dest=target_dest)
-            elif isinstance(expr.op, ast.Invert):
+            elif op_t is ast.Invert:
                 if _is_literal_float(expr.operand):
                     self.error(
                         "unsupported operand type for bitwise Invert (~): float literal",
@@ -1375,7 +1520,7 @@ class Compiler:
                     IROp(op="not", dest=dest, a=val, b="0", loc=loc)
                 )
                 return dest
-            elif isinstance(expr.op, ast.Not):
+            elif op_t is ast.Not:
                 val = self.compile_expr(expr.operand)
                 loc = self.loc(expr)
                 dest = target_dest if target_dest is not None else self.new_temp(loc)
@@ -1384,7 +1529,7 @@ class Compiler:
                 )
                 return dest
             else:
-                self.error(f"unsupported unary operator: {type(expr.op).__name__}", expr)
+                self.error(f"unsupported unary operator: {op_t.__name__}", expr)
 
         elif t is ast.Compare:
             if len(expr.ops) != 1 or len(expr.comparators) != 1:
@@ -1392,8 +1537,23 @@ class Compiler:
             cmp_cls = type(expr.ops[0])
             loc = self.loc(expr)
             dest = target_dest if target_dest is not None else self.new_temp(loc)
-            left_val = self.compile_expr(expr.left)
-            right_val = self.compile_expr(expr.comparators[0])
+            left_node = expr.left
+            right_node = expr.comparators[0]
+            no_arrays = not self.allocator.arrays and not self.allocator.local_arrays
+            lt = type(left_node)
+            if lt is ast.Name and no_arrays and not left_node.id.startswith("__tmp"):
+                left_val = left_node.id
+            elif lt is ast.Constant and type(left_node.value) is int and MIN_INT64 <= left_node.value <= MAX_INT64:
+                left_val = str(left_node.value)
+            else:
+                left_val = self.compile_expr(left_node)
+            rt = type(right_node)
+            if rt is ast.Name and no_arrays and not right_node.id.startswith("__tmp"):
+                right_val = right_node.id
+            elif rt is ast.Constant and type(right_node.value) is int and MIN_INT64 <= right_node.value <= MAX_INT64:
+                right_val = str(right_node.value)
+            else:
+                right_val = self.compile_expr(right_node)
 
             if cmp_cls is ast.IsNot:
                 # Mindustry lacks op strictNotEqual. Emitting op notEqual causes engine bugs when
@@ -1408,11 +1568,11 @@ class Compiler:
                 )
                 return dest
 
-            if cmp_cls not in CMP_OP_MAP:
+            op_name = CMP_OP_MAP.get(cmp_cls)
+            if op_name is None:
                 self.error(
                     f"unsupported comparison operator: {cmp_cls.__name__}", expr
                 )
-            op_name = CMP_OP_MAP[cmp_cls]
             self.instructions.append(
                 IROp(op=op_name, dest=dest, a=left_val, b=right_val, loc=loc)
             )
@@ -1431,23 +1591,17 @@ class Compiler:
             )
             accum = target_dest if can_use_target_directly else self.new_temp(loc)
             end_lbl = self.new_label("boolop_end")
-            if isinstance(expr.op, ast.And):
+            op_t = type(expr.op)
+            jump_cond = "equal" if op_t is ast.And else ("notEqual" if op_t is ast.Or else None)
+            if jump_cond is not None:
+                last_idx = len(expr.values) - 1
                 for i, val in enumerate(expr.values):
                     v = self.compile_expr(val, target_dest=accum)
                     if v != accum:
                         self.instructions.append(IRSet(to=accum, from_=v, loc=loc))
-                    if i < len(expr.values) - 1:
+                    if i < last_idx:
                         self.instructions.append(
-                            IRJump(target=end_lbl, cond="equal", a=accum, b="0", loc=loc)
-                        )
-            elif isinstance(expr.op, ast.Or):
-                for i, val in enumerate(expr.values):
-                    v = self.compile_expr(val, target_dest=accum)
-                    if v != accum:
-                        self.instructions.append(IRSet(to=accum, from_=v, loc=loc))
-                    if i < len(expr.values) - 1:
-                        self.instructions.append(
-                            IRJump(target=end_lbl, cond="notEqual", a=accum, b="0", loc=loc)
+                            IRJump(target=end_lbl, cond=jump_cond, a=accum, b="0", loc=loc)
                         )
             self.instructions.append(IRLabel(name=end_lbl, loc=loc))
             if target_dest is not None:
@@ -1457,26 +1611,35 @@ class Compiler:
             return accum
 
         elif t is ast.Call:
-            if isinstance(expr.func, ast.Name) and expr.func.id == "raw":
-                return self.compile_raw_value(expr, target_dest=target_dest)
-            if isinstance(expr.func, ast.Name) and expr.func.id == "len":
-                if len(expr.args) == 1 and isinstance(expr.args[0], ast.Name):
-                    arg_name = expr.args[0].id
-                    if arg_name in self.allocator.arrays:
-                        arr = self.allocator.arrays[arg_name]
-                        size_str = str(arr.size)
-                        if target_dest is not None:
-                            self.instructions.append(IRSet(to=target_dest, from_=size_str, loc=self.loc(expr)))
-                            return target_dest
-                        return size_str
-                    elif arg_name in self.allocator.local_arrays:
-                        larr = self.allocator.local_arrays[arg_name]
-                        size_str = str(larr.size)
-                        if target_dest is not None:
-                            self.instructions.append(IRSet(to=target_dest, from_=size_str, loc=self.loc(expr)))
-                            return target_dest
-                        return size_str
-                self.error("len() is only supported on Array objects", expr)
+            fn_node = expr.func
+            if type(fn_node) is ast.Name:
+                fn_id = fn_node.id
+                if self._current_param_names and fn_id in self._current_param_names:
+                    self.error(
+                        f"cannot call parameter '{fn_id}' as a function inside '{self._current_function}'",
+                        expr,
+                    )
+                if not (self.allow_functions and fn_id in self.functions):
+                    if fn_id == "raw":
+                        return self.compile_raw_value(expr, target_dest=target_dest)
+                    if fn_id == "len":
+                        if len(expr.args) == 1 and type(expr.args[0]) is ast.Name:
+                            arg_name = expr.args[0].id
+                            if arg_name in self.allocator.arrays:
+                                arr = self.allocator.arrays[arg_name]
+                                size_str = str(arr.size)
+                                if target_dest is not None:
+                                    self.instructions.append(IRSet(to=target_dest, from_=size_str, loc=self.loc(expr)))
+                                    return target_dest
+                                return size_str
+                            elif arg_name in self.allocator.local_arrays:
+                                larr = self.allocator.local_arrays[arg_name]
+                                size_str = str(larr.size)
+                                if target_dest is not None:
+                                    self.instructions.append(IRSet(to=target_dest, from_=size_str, loc=self.loc(expr)))
+                                    return target_dest
+                                return size_str
+                        self.error("len() is only supported on Array objects", expr)
             return self.compile_call(
                 expr, target_dest=target_dest, is_statement=is_statement
             )
@@ -1710,7 +1873,6 @@ class Compiler:
 
     def compile_attribute(self, node: ast.Attribute) -> str:
         """Compile a DSL Enum, user-defined IntEnum, Vars, or mlog.content attribute access."""
-        loc = self.loc(node)
         resolved = resolve_content_attr_chain(
             node,
             self.content_module_aliases,
@@ -1736,7 +1898,7 @@ class Compiler:
             val = getattr(cdef, prop_name)
             if prop_name == "mlog_token":
                 return "null" if val is None else str(val)
-            return self.format_constant(val, loc)
+            return self.format_constant(val, self.loc(node))
         if isinstance(node.value, ast.Name):
             cls_name = node.value.id
             if node.attr == "size":
@@ -1802,43 +1964,17 @@ class Compiler:
         is_string_literal: bool = False,
     ) -> Union[str, RawValue]:
         """Format an argument to a compiler intrinsic."""
-        # Explicit raw() escape hatch
-        if (
-            isinstance(arg, ast.Call)
-            and isinstance(arg.func, ast.Name)
-            and arg.func.id == "raw"
-        ):
-            if len(arg.args) != 1:
-                self.error("raw() takes exactly 1 argument", arg)
-            raw_str = self.format_intrinsic_arg(arg.args[0], is_ident=True)
-            return RawValue(str(raw_str))
-
-        if isinstance(arg, ast.Attribute):
-            return self.compile_attribute(arg)
-
-        is_const, const_val = _extract_const_val(arg)
-        if is_const and isinstance(const_val, (int, float)) and not isinstance(const_val, bool):
-            return str(const_val)
-
-        if isinstance(arg, ast.Constant):
+        t = type(arg)
+        if t is ast.Constant:
             val = arg.value
-            if val is Ellipsis:
-                self.error(
-                    "Ellipsis (...) is only supported as a placeholder statement, not as an expression value",
-                    arg,
-                )
-            if isinstance(val, str):
-                if is_string_literal:
-                    escaped = (
-                        val.replace("\r\n", "\n")
-                        .replace("\r", "\n")
-                        .replace("\\", "\\\\")
-                        .replace('"', '\\"')
-                        .replace("\n", "\\n")
-                    )
-                    return f'"{escaped}"'
-                if is_ident:
+            vt = type(val)
+            if vt is int or vt is float:
+                return str(val)
+            if vt is str:
+                if is_ident and not is_string_literal:
                     return val
+                if _STR_NEEDS_ESCAPE_SEARCH(val) is None:
+                    return f'"{val}"'
                 escaped = (
                     val.replace("\r\n", "\n")
                     .replace("\r", "\n")
@@ -1847,16 +1983,38 @@ class Compiler:
                     .replace("\n", "\\n")
                 )
                 return f'"{escaped}"'
-            elif isinstance(val, bool):
+            if vt is bool:
                 return "true" if val else "false"
-            elif val is None:
+            if val is None:
                 return "null"
-            else:
-                return str(val)
-        elif isinstance(arg, ast.Name):
+            if val is Ellipsis:
+                self.error(
+                    "Ellipsis (...) is only supported as a placeholder statement, not as an expression value",
+                    arg,
+                )
+            return str(val)
+        if t is ast.Name:
             return self.format_name(arg.id, arg)
-        else:
-            return self.compile_expr(arg)
+        if t is ast.Attribute:
+            return self.compile_attribute(arg)
+        # Explicit raw() escape hatch (unless shadowed by a parameter or user function)
+        if t is ast.Call and type(arg.func) is ast.Name and arg.func.id == "raw":
+            if self._current_param_names and "raw" in self._current_param_names:
+                self.error(
+                    f"cannot call parameter 'raw' as a function inside '{self._current_function}'",
+                    arg,
+                )
+            if not (self.allow_functions and "raw" in self.functions):
+                if len(arg.args) != 1:
+                    self.error("raw() takes exactly 1 argument", arg)
+                raw_str = self.format_intrinsic_arg(arg.args[0], is_ident=True)
+                return RawValue(str(raw_str))
+
+        is_const, const_val = _extract_const_val(arg)
+        if is_const and isinstance(const_val, (int, float)) and not isinstance(const_val, bool):
+            return str(const_val)
+
+        return self.compile_expr(arg)
 
     def format_team_operand(self, node: ast.AST) -> str:
         """Format and validate a team operand, preserving user identifiers (ast.Name)."""
@@ -1971,92 +2129,92 @@ class Compiler:
         call: ast.Call,
         target_dest: Optional[str] = None,
         is_statement: bool = False,
+        _check_array_ctor: bool = True,
     ) -> str:
         """Compile a compiler intrinsic function call."""
-        loc = self.loc(call)
-        if self._is_beta_array_constructor(call.func):
-            self.error("Array declaration must be assigned to a variable, e.g. 'a = Array(...)'", call)
-        if self._is_local_array_constructor(call.func):
-            self.error("LocalArray declaration must be assigned to a variable, e.g. 'a = LocalArray(...)'", call)
-        if self._is_block_array_constructor(call.func):
-            self.error("BlockArray declaration must be assigned to a variable, e.g. 'a = BlockArray(...)'", call)
-        if self._is_legacy_array_constructor(call.func):
-            self.error("Array declaration must be assigned to a variable, e.g. 'a = Array(...)'", call)
-        if isinstance(call.func, ast.Attribute) and call.func.attr == "fill":
-            if not isinstance(call.func.value, ast.Name):
-                self.error("fill() must be called on a simple array variable", call)
-            arr_name = call.func.value.id
-            if len(call.args) != 1 or call.keywords:
-                self.error("fill() takes exactly 1 argument", call)
-            fill_arg = call.args[0]
-            larr = self.allocator.get_local_array(arr_name)
-            if larr is not None:
-                val = self.compile_expr(fill_arg)
-                for i in range(larr.size):
-                    self.instructions.append(IRSet(to=f"{arr_name}_{i}", from_=val, loc=loc))
-                return "0"
-            arr = self.allocator.get_array(arr_name)
-            if arr is not None:
-                val = self.compile_expr(fill_arg)
-                if arr.size <= 4:
-                    for i in range(arr.size):
-                        phys_addr = str(arr.base_offset + i)
-                        self.instructions.append(IRRaw(opcode="write", args=[val, arr.block, phys_addr], loc=loc))
-                else:
-                    idx_var = self.new_temp(loc)
-                    loop_lbl = self.new_label("fill_loop")
-                    start_addr = str(arr.base_offset)
-                    end_addr = str(arr.base_offset + arr.size)
-                    self.instructions.append(IRSet(to=idx_var, from_=start_addr, loc=loc))
-                    self.instructions.append(IRLabel(name=loop_lbl, loc=loc))
-                    self.instructions.append(IRRaw(opcode="write", args=[val, arr.block, idx_var], loc=loc))
-                    self.instructions.append(IROp(op="add", dest=idx_var, a=idx_var, b="1", loc=loc))
-                    self.instructions.append(IRJump(target=loop_lbl, cond="lessThan", a=idx_var, b=end_addr, loc=loc))
-                return "0"
-            self.error(f"'{arr_name}' is not an Array or LocalArray", call)
-        if isinstance(call.func, ast.Attribute):
-            if isinstance(call.func.value, ast.Name):
-                ns = call.func.value.id
-                if ns == "draw":
-                    return self.compile_draw_method(call, target_dest=target_dest, is_statement=is_statement)
-                elif ns == "control":
-                    return self.compile_control_method(call, target_dest=target_dest, is_statement=is_statement)
-                elif ns == "ucontrol":
-                    return self.compile_ucontrol_method(call, target_dest=target_dest, is_statement=is_statement)
-                elif ns == "ulocate":
-                    return self.compile_ulocate_method(call, target_dest=target_dest, is_statement=is_statement)
-                elif ns == "op":
-                    return self.compile_op_method(call, target_dest=target_dest, is_statement=is_statement)
-                elif ns == "cutscene":
-                    return self.compile_cutscene_method(call, target_dest=target_dest, is_statement=is_statement)
-                elif ns == "sound":
-                    return self.compile_sound_method(call, target_dest=target_dest, is_statement=is_statement)
-                elif ns == "music":
-                    return self.compile_music_method(call, target_dest=target_dest, is_statement=is_statement)
-                elif ns == "marker":
-                    return self.compile_marker_method(call, target_dest=target_dest, is_statement=is_statement)
-                elif ns == "status":
-                    return self.compile_status_method(call, target_dest=target_dest, is_statement=is_statement)
-                elif ns == "fetch":
-                    return self.compile_fetch_method(call, target_dest=target_dest, is_statement=is_statement)
-                elif ns == "lookup":
-                    return self.compile_lookup_method(call, target_dest=target_dest, is_statement=is_statement)
-                elif ns == "query":
-                    return self.compile_query_method(call, target_dest=target_dest, is_statement=is_statement)
-                elif ns == "message":
-                    return self.compile_message_method(call, target_dest=target_dest, is_statement=is_statement)
+        func_node = call.func
+        if _check_array_ctor:
+            ctor_kind = self._array_constructor_kind(func_node)
+            if ctor_kind is not None:
+                if ctor_kind == "local":
+                    self.error("LocalArray declaration must be assigned to a variable, e.g. 'a = LocalArray(...)'", call)
+                if ctor_kind == "block":
+                    self.error("BlockArray declaration must be assigned to a variable, e.g. 'a = BlockArray(...)'", call)
+                self.error("Array declaration must be assigned to a variable, e.g. 'a = Array(...)'", call)
+        ft = type(func_node)
+        if ft is ast.Attribute:
+            if func_node.attr == "fill":
+                if type(func_node.value) is not ast.Name:
+                    self.error("fill() must be called on a simple array variable", call)
+                arr_name = func_node.value.id
+                if len(call.args) != 1 or call.keywords:
+                    self.error("fill() takes exactly 1 argument", call)
+                fill_arg = call.args[0]
+                loc = self.loc(call)
+                larr = self.allocator.get_local_array(arr_name)
+                if larr is not None:
+                    val = self.compile_expr(fill_arg)
+                    for i in range(larr.size):
+                        self.instructions.append(IRSet(to=f"{arr_name}_{i}", from_=val, loc=loc))
+                    return "0"
+                arr = self.allocator.get_array(arr_name)
+                if arr is not None:
+                    val = self.compile_expr(fill_arg)
+                    if arr.size <= 4:
+                        for i in range(arr.size):
+                            phys_addr = str(arr.base_offset + i)
+                            self.instructions.append(IRRaw(opcode="write", args=[val, arr.block, phys_addr], loc=loc))
+                    else:
+                        idx_var = self.new_temp(loc)
+                        loop_lbl = self.new_label("fill_loop")
+                        start_addr = str(arr.base_offset)
+                        end_addr = str(arr.base_offset + arr.size)
+                        self.instructions.append(IRSet(to=idx_var, from_=start_addr, loc=loc))
+                        self.instructions.append(IRLabel(name=loop_lbl, loc=loc))
+                        self.instructions.append(IRRaw(opcode="write", args=[val, arr.block, idx_var], loc=loc))
+                        self.instructions.append(IROp(op="add", dest=idx_var, a=idx_var, b="1", loc=loc))
+                        self.instructions.append(IRJump(target=loop_lbl, cond="lessThan", a=idx_var, b=end_addr, loc=loc))
+                    return "0"
+                self.error(f"'{arr_name}' is not an Array or LocalArray", call)
+            if type(func_node.value) is ast.Name:
+                ns_name = func_node.value.id
+                ns_handler = _NAMESPACE_METHOD_MAP.get(ns_name)
+                if ns_handler is not None:
+                    if self._current_param_names and ns_name in self._current_param_names:
+                        self.error(
+                            f"cannot access namespace method '{ns_name}.{func_node.attr}()' on function parameter '{ns_name}'",
+                            call,
+                        )
+                    if self.allow_functions and ns_name in self.functions:
+                        self.error(
+                            f"cannot access namespace method '{ns_name}.{func_node.attr}()' because '{ns_name}' is shadowed by a user-defined function",
+                            call,
+                        )
+                    return ns_handler(self, call, target_dest=target_dest, is_statement=is_statement)
             self.error(
-                f"unsupported method call on '{call.func.value.id if isinstance(call.func.value, ast.Name) else 'object'}'",
+                f"unsupported method call on '{func_node.value.id if isinstance(func_node.value, ast.Name) else 'object'}'",
                 call,
             )
 
-        if not isinstance(call.func, ast.Name):
+        if ft is not ast.Name:
             self.error("unsupported function call expression", call)
 
-        func_name = call.func.id
+        loc = self.loc(call)
+        func_name = func_node.id
         args = call.args
 
+        if self._current_param_names and func_name in self._current_param_names:
+            self.error(
+                f"cannot call parameter '{func_name}' as a function inside '{self._current_function}'",
+                call,
+            )
+
         if self.allow_functions and func_name in self.functions:
+            if call.keywords:
+                self.error(
+                    f"keyword arguments are not supported in call to function '{func_name}'",
+                    call.keywords[0],
+                )
             fn_def = self.functions[func_name]
             param_names = [arg.arg for arg in fn_def.args.args]
             if len(args) != len(param_names):
@@ -5342,6 +5500,19 @@ class Compiler:
 
         target_names = [self.format_name(elt.id, elt) for elt in target.elts]
 
+        if isinstance(call.func, ast.Name) and call.func.id in ("unpackcolor", "ulocate"):
+            fn_id = call.func.id
+            if self._current_param_names and fn_id in self._current_param_names:
+                self.error(
+                    f"cannot call parameter '{fn_id}' as a function inside '{self._current_function}'",
+                    call,
+                )
+            if self.allow_functions and fn_id in self.functions:
+                self.error(
+                    f"tuple unpacking is not supported for user-defined function '{fn_id}()'",
+                    call,
+                )
+
         if isinstance(call.func, ast.Name) and call.func.id == "unpackcolor":
             args = call.args
             if call.keywords:
@@ -5531,15 +5702,16 @@ class Compiler:
     def compile_assignment(self, node: ast.Assign):
         """Compile an assignment statement: target = value"""
         target = node.targets[0]
-        loc = self.loc(node)
+        tt = type(target)
 
         # Case 0: Tuple / List unpacking: core_x, core_y, found_core, core_build = ulocate.building(...)
-        if isinstance(target, (ast.Tuple, ast.List)):
+        if tt is ast.Tuple or tt is ast.List:
             self.compile_unpacking_assignment(node, target)
             return
 
         # Case 1: Array element assignment: a[i] = value
-        if isinstance(target, ast.Subscript):
+        if tt is ast.Subscript:
+            loc = self.loc(node)
             if not isinstance(target.value, ast.Name):
                 self.error("subscript assignment is only supported on simple array names", target.value)
             arr_name = target.value.id
@@ -5673,7 +5845,7 @@ class Compiler:
             return
 
         # Case 2: Target is Vars attribute: Vars.counter = value
-        if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == "Vars":
+        if tt is ast.Attribute and type(target.value) is ast.Name and target.value.id == "Vars":
             token = BUILTIN_VARIABLES_DATA.get(target.attr)
             if token is None:
                 self.error(f"unknown Mindustry built-in variable: 'Vars.{target.attr}'", target)
@@ -5682,107 +5854,131 @@ class Compiler:
             self.compile_expr(node.value, target_dest=token.token)
             return
 
-        if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and self.constant_registry.has_namespace(target.value.id):
+        if tt is ast.Attribute and type(target.value) is ast.Name and self.constant_registry.has_namespace(target.value.id):
             self.error(f"cannot assign to enum member '{target.value.id}.{target.attr}'", target)
 
         # Case 3: Target is a simple Name
-        assert isinstance(target, ast.Name)
+        assert tt is ast.Name
         target_name = target.id
+        val_node = node.value
+        vt = type(val_node)
 
-        # Check if value is a beta.Array declaration: arr = beta.Array(...) or Array(...)
-        if isinstance(node.value, ast.Call) and self._is_beta_array_constructor(node.value.func):
-            if self._current_function is not None:
-                self.error("Array declaration is not allowed inside functions; declare arrays at the module level", node)
-            if self._loop_stack:
-                self.error("Array declaration is not allowed inside loops; declare arrays at the module level", node)
+        # Check if value is an Array / LocalArray / BlockArray declaration
+        if vt is ast.Call:
+            ctor_kind = self._array_constructor_kind(val_node.func)
+            if ctor_kind is not None:
+                loc = self.loc(node)
+                if ctor_kind == "beta":
+                    if self._current_function is not None:
+                        self.error("Array declaration is not allowed inside functions; declare arrays at the module level", node)
+                    if self._loop_stack:
+                        self.error("Array declaration is not allowed inside loops; declare arrays at the module level", node)
 
-            backend, params = _parse_beta_array_call(self, node.value, loc)
-            if backend == "local":
-                size_val, dtype_val, default_node = params
-                if target_name not in self._pre_allocated_arrays:
-                    self.allocator.allocate_local(name=target_name, size=size_val, dtype=dtype_val, default=default_node, loc=loc)
-                else:
-                    sym = self.allocator.get_local_array(target_name)
-                    default_node = sym.default if sym else None
-                    size_val = sym.size if sym else 0
+                    backend, params = _parse_beta_array_call(self, val_node, loc)
+                    if backend == "local":
+                        size_val, dtype_val, default_node = params
+                        if target_name not in self._pre_allocated_arrays:
+                            self.allocator.allocate_local(name=target_name, size=size_val, dtype=dtype_val, default=default_node, loc=loc)
+                        else:
+                            sym = self.allocator.get_local_array(target_name)
+                            default_node = sym.default if sym else None
+                            size_val = sym.size if sym else 0
 
-                if default_node is not None:
-                    for i in range(size_val):
-                        reg = f"{target_name}_{i}"
-                        self.compile_expr(default_node, target_dest=reg)
-            else:
-                if target_name not in self._pre_allocated_arrays:
-                    block_name, size_val, dtype_val = params
+                        if default_node is not None:
+                            for i in range(size_val):
+                                reg = f"{target_name}_{i}"
+                                self.compile_expr(default_node, target_dest=reg)
+                    else:
+                        if target_name not in self._pre_allocated_arrays:
+                            block_name, size_val, dtype_val = params
+                            self.allocator.allocate_block(name=target_name, block=block_name, size=size_val, dtype=dtype_val, loc=loc)
+                    return
+
+                if ctor_kind == "local":
+                    if self._current_function is not None:
+                        self.error("LocalArray declaration is not allowed inside functions; declare arrays at the module level", node)
+                    if self._loop_stack:
+                        self.error("LocalArray declaration is not allowed inside loops; declare arrays at the module level", node)
+
+                    if target_name not in self._pre_allocated_arrays:
+                        size_val, dtype_val, default_node = _parse_local_array_call(self, val_node, loc)
+                        self.allocator.allocate_local(name=target_name, size=size_val, dtype=dtype_val, default=default_node, loc=loc)
+                    else:
+                        sym = self.allocator.get_local_array(target_name)
+                        default_node = sym.default if sym else None
+                        size_val = sym.size if sym else 0
+
+                    # If default value was specified, initialize each element
+                    if default_node is not None:
+                        for i in range(size_val):
+                            reg = f"{target_name}_{i}"
+                            self.compile_expr(default_node, target_dest=reg)
+                    return
+
+                if ctor_kind == "block":
+                    if self._current_function is not None:
+                        self.error("BlockArray declaration is not allowed inside functions; declare arrays at the module level", node)
+                    if self._loop_stack:
+                        self.error("BlockArray declaration is not allowed inside loops; declare arrays at the module level", node)
+                    if target_name in self._pre_allocated_arrays:
+                        return
+                    block_name, size_val, dtype_val = _parse_block_array_call(self, val_node, loc)
                     self.allocator.allocate_block(name=target_name, block=block_name, size=size_val, dtype=dtype_val, loc=loc)
-            return
+                    return
 
-        # Check if value is a LocalArray declaration: arr = LocalArray(...)
-        if isinstance(node.value, ast.Call) and self._is_local_array_constructor(node.value.func):
-            if self._current_function is not None:
-                self.error("LocalArray declaration is not allowed inside functions; declare arrays at the module level", node)
-            if self._loop_stack:
-                self.error("LocalArray declaration is not allowed inside loops; declare arrays at the module level", node)
-
-            if target_name not in self._pre_allocated_arrays:
-                size_val, dtype_val, default_node = _parse_local_array_call(self, node.value, loc)
-                self.allocator.allocate_local(name=target_name, size=size_val, dtype=dtype_val, default=default_node, loc=loc)
-            else:
-                sym = self.allocator.get_local_array(target_name)
-                default_node = sym.default if sym else None
-                size_val = sym.size if sym else 0
-
-            # If default value was specified, initialize each element
-            if default_node is not None:
-                for i in range(size_val):
-                    reg = f"{target_name}_{i}"
-                    self.compile_expr(default_node, target_dest=reg)
-            return
-
-        # Check if value is a BlockArray declaration: arr = BlockArray(...)
-        if isinstance(node.value, ast.Call) and self._is_block_array_constructor(node.value.func):
-            if self._current_function is not None:
-                self.error("BlockArray declaration is not allowed inside functions; declare arrays at the module level", node)
-            if self._loop_stack:
-                self.error("BlockArray declaration is not allowed inside loops; declare arrays at the module level", node)
-            if target_name in self._pre_allocated_arrays:
+                # ctor_kind == "legacy"
+                if self._current_function is not None:
+                    self.error("Array declaration is not allowed inside functions; declare arrays at the module level", node)
+                if self._loop_stack:
+                    self.error("Array declaration is not allowed inside loops; declare arrays at the module level", node)
+                if target_name in self._pre_allocated_arrays:
+                    return
+                block_name, size_val, dtype_val = _parse_array_call(self, val_node, loc)
+                self.allocator.allocate(name=target_name, block=block_name, size=size_val, dtype=dtype_val, loc=loc)
                 return
-            block_name, size_val, dtype_val = _parse_block_array_call(self, node.value, loc)
-            self.allocator.allocate_block(name=target_name, block=block_name, size=size_val, dtype=dtype_val, loc=loc)
-            return
-
-        # Check if value is an Array declaration: arr = Array(...)
-        if isinstance(node.value, ast.Call) and self._is_legacy_array_constructor(node.value.func):
-            if self._current_function is not None:
-                self.error("Array declaration is not allowed inside functions; declare arrays at the module level", node)
-            if self._loop_stack:
-                self.error("Array declaration is not allowed inside loops; declare arrays at the module level", node)
-            if target_name in self._pre_allocated_arrays:
-                return
-            block_name, size_val, dtype_val = _parse_array_call(self, node.value, loc)
-            self.allocator.allocate(name=target_name, block=block_name, size=size_val, dtype=dtype_val, loc=loc)
-            return
 
         # Cannot reassign an existing Array or LocalArray variable
         if target_name in self.allocator.arrays or target_name in self.allocator.local_arrays:
             self.error(f"cannot reassign Array variable '{target_name}'", target)
 
         # Cannot assign an Array, BlockArray, or LocalArray directly to another variable
-        if isinstance(node.value, ast.Name):
-            if node.value.id in self.allocator.arrays:
-                arr_sym = self.allocator.arrays[node.value.id]
+        if vt is ast.Name:
+            if val_node.id in self.allocator.arrays:
+                arr_sym = self.allocator.arrays[val_node.id]
                 arr_type = "BlockArray" if arr_sym.is_block_array else "Array"
                 self.error(
-                    f"cannot assign {arr_type} '{node.value.id}' directly to a variable; use element indexing '{node.value.id}[i]'",
-                    node.value,
+                    f"cannot assign {arr_type} '{val_node.id}' directly to a variable; use element indexing '{val_node.id}[i]'",
+                    val_node,
                 )
-            if node.value.id in self.allocator.local_arrays:
+            if val_node.id in self.allocator.local_arrays:
                 self.error(
-                    f"cannot assign LocalArray '{node.value.id}' directly to a variable; use element indexing '{node.value.id}[i]'",
-                    node.value,
+                    f"cannot assign LocalArray '{val_node.id}' directly to a variable; use element indexing '{val_node.id}[i]'",
+                    val_node,
                 )
 
         formatted_target = self.format_name(target_name, target)
-        self.compile_expr(node.value, target_dest=formatted_target)
+        if vt is ast.Call:
+            fn_node = val_node.func
+            if type(fn_node) is ast.Name:
+                fn_id = fn_node.id
+                if self._current_param_names and fn_id in self._current_param_names:
+                    self.error(
+                        f"cannot call parameter '{fn_id}' as a function inside '{self._current_function}'",
+                        val_node,
+                    )
+                if self.allow_functions and fn_id in self.functions:
+                    self.compile_call(val_node, target_dest=formatted_target, _check_array_ctor=False)
+                    return
+                if fn_id == "raw":
+                    self.compile_raw_value(val_node, target_dest=formatted_target)
+                    return
+                if fn_id != "len":
+                    self.compile_call(val_node, target_dest=formatted_target, _check_array_ctor=False)
+                    return
+            elif type(fn_node) is ast.Attribute:
+                self.compile_call(val_node, target_dest=formatted_target, _check_array_ctor=False)
+                return
+        self.compile_expr(val_node, target_dest=formatted_target)
 
     def compile_aug_assign(self, node: ast.AugAssign):
         """Compile an augmented assignment statement: target op= value"""
@@ -5995,63 +6191,81 @@ class Compiler:
         false_label: Optional[str] = None,
     ):
         """Compile a boolean condition for control flow with strict short-circuiting."""
+        tt = type(test)
         # 1. 'not' expression
-        if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        if tt is ast.UnaryOp and type(test.op) is ast.Not:
             self.compile_condition(
                 test.operand, true_label=false_label, false_label=true_label
             )
             return
 
-        # 2. 'and' expression: short-circuit on false
-        if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And):
-            need_false_label = false_label is None
-            f_lbl = (
-                false_label if not need_false_label else self.new_label("and_false")
-            )
-            for i, val in enumerate(test.values):
-                if i < len(test.values) - 1:
-                    self.compile_condition(val, true_label=None, false_label=f_lbl)
-                else:
-                    last_false = f_lbl if not need_false_label else None
-                    self.compile_condition(
-                        val, true_label=true_label, false_label=last_false
-                    )
-            if need_false_label:
-                self.instructions.append(IRLabel(name=f_lbl, loc=self.loc(test)))
-            return
-
-        # 3. 'or' expression: short-circuit on true
-        if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.Or):
-            need_true_label = true_label is None
-            t_lbl = true_label if not need_true_label else self.new_label("or_true")
-            for i, val in enumerate(test.values):
-                if i < len(test.values) - 1:
-                    self.compile_condition(val, true_label=t_lbl, false_label=None)
-                else:
-                    last_true = t_lbl if not need_true_label else None
-                    self.compile_condition(
-                        val, true_label=last_true, false_label=false_label
-                    )
-            if need_true_label:
-                self.instructions.append(IRLabel(name=t_lbl, loc=self.loc(test)))
-            return
+        # 2. 'and' / 'or' expression: short-circuit
+        if tt is ast.BoolOp:
+            op_t = type(test.op)
+            if op_t is ast.And:
+                need_false_label = false_label is None
+                f_lbl = (
+                    false_label if not need_false_label else self.new_label("and_false")
+                )
+                last_idx = len(test.values) - 1
+                for i, val in enumerate(test.values):
+                    if i < last_idx:
+                        self.compile_condition(val, true_label=None, false_label=f_lbl)
+                    else:
+                        last_false = f_lbl if not need_false_label else None
+                        self.compile_condition(
+                            val, true_label=true_label, false_label=last_false
+                        )
+                if need_false_label:
+                    self.instructions.append(IRLabel(name=f_lbl, loc=self.loc(test)))
+                return
+            if op_t is ast.Or:
+                need_true_label = true_label is None
+                t_lbl = true_label if not need_true_label else self.new_label("or_true")
+                last_idx = len(test.values) - 1
+                for i, val in enumerate(test.values):
+                    if i < last_idx:
+                        self.compile_condition(val, true_label=t_lbl, false_label=None)
+                    else:
+                        last_true = t_lbl if not need_true_label else None
+                        self.compile_condition(
+                            val, true_label=last_true, false_label=false_label
+                        )
+                if need_true_label:
+                    self.instructions.append(IRLabel(name=t_lbl, loc=self.loc(test)))
+                return
 
         loc = self.loc(test)
 
         # 4. Comparison expression (e.g. a == b, a < b)
-        if isinstance(test, ast.Compare):
+        if tt is ast.Compare:
             if len(test.ops) != 1 or len(test.comparators) != 1:
                 self.error("chained comparisons are not supported", test)
             cmp_cls = type(test.ops[0])
-            if cmp_cls not in CMP_OP_MAP:
+            fwd_cond = CMP_OP_MAP.get(cmp_cls)
+            if fwd_cond is None:
                 self.error(
                     f"unsupported comparison operator: {cmp_cls.__name__}", test
                 )
-            fwd_cond = CMP_OP_MAP[cmp_cls]
             inv_cond = CMP_OP_INVERSE_MAP[cmp_cls]
 
-            left_val = self.compile_expr(test.left)
-            right_val = self.compile_expr(test.comparators[0])
+            left_node = test.left
+            right_node = test.comparators[0]
+            no_arrays = not self.allocator.arrays and not self.allocator.local_arrays
+            lt = type(left_node)
+            if lt is ast.Name and no_arrays and not left_node.id.startswith("__tmp"):
+                left_val = left_node.id
+            elif lt is ast.Constant and type(left_node.value) is int and MIN_INT64 <= left_node.value <= MAX_INT64:
+                left_val = str(left_node.value)
+            else:
+                left_val = self.compile_expr(left_node)
+            rt = type(right_node)
+            if rt is ast.Name and no_arrays and not right_node.id.startswith("__tmp"):
+                right_val = right_node.id
+            elif rt is ast.Constant and type(right_node.value) is int and MIN_INT64 <= right_node.value <= MAX_INT64:
+                right_val = str(right_node.value)
+            else:
+                right_val = self.compile_expr(right_node)
 
             if cmp_cls is ast.IsNot:
                 # 'left is not right' is TRUE when left !== right, and FALSE when left === right.
@@ -6241,12 +6455,28 @@ class Compiler:
         if start_idx >= end_idx:
             return False
 
-        slice_ir = self.instructions[start_idx:end_idx]
-        n = len(slice_ir)
+        instructions = self.instructions
+        # Fast-path: every non-terminator instruction falls through to idx + 1, so a range
+        # without any unconditional terminator can never avoid reaching end_idx.
+        has_terminator = False
+        for abs_idx in range(start_idx, end_idx):
+            instr = instructions[abs_idx]
+            it = type(instr)
+            if (
+                (it is IRJump and instr.cond == "always")
+                or (it is IRRaw and instr.opcode in ("stop", "end"))
+                or (it is IRSet and instr.to == "@counter")
+            ):
+                has_terminator = True
+                break
+        if not has_terminator:
+            return False
+
+        n = end_idx - start_idx
         local_labels = {
-            instr.name: idx
-            for idx, instr in enumerate(slice_ir)
-            if isinstance(instr, IRLabel)
+            instructions[start_idx + idx].name: idx
+            for idx in range(n)
+            if type(instructions[start_idx + idx]) is IRLabel
         }
 
         visited: Set[int] = set()
@@ -6259,10 +6489,11 @@ class Compiler:
                 continue
             visited.add(idx)
 
-            instr = slice_ir[idx]
-            if isinstance(instr, IRLabel):
+            instr = instructions[start_idx + idx]
+            it = type(instr)
+            if it is IRLabel:
                 worklist.append(idx + 1)
-            elif isinstance(instr, IRJump):
+            elif it is IRJump:
                 if instr.target in local_labels:
                     worklist.append(local_labels[instr.target])
                 if instr.cond != "always":
@@ -6271,12 +6502,12 @@ class Compiler:
                     # Preserve downstream jumps after raw numeric jump(...) calls
                     # whose target addresses may depend on static layout.
                     return False
-            elif isinstance(instr, IRRaw) and instr.opcode in ("stop", "end"):
+            elif it is IRRaw and instr.opcode in ("stop", "end"):
                 continue
-            elif isinstance(instr, IRSet) and instr.to == "@counter":
+            elif it is IRSet and instr.to == "@counter":
                 continue
             else:
-                if isinstance(instr, IRSet) and instr.from_ in local_labels:
+                if it is IRSet and instr.from_ in local_labels:
                     # User function call stores return-site label before jumping to __fn_*.
                     worklist.append(local_labels[instr.from_])
                 worklist.append(idx + 1)
@@ -6371,6 +6602,8 @@ class Compiler:
             if (
                 isinstance(node.func, ast.Name)
                 and node.func.id == "raw"
+                and not (self.allow_functions and "raw" in self.functions)
+                and "raw" not in self._current_param_names
                 and len(node.args) == 1
                 and not node.keywords
                 and isinstance(node.args[0], ast.Constant)
@@ -6518,9 +6751,14 @@ class Compiler:
 
     def compile_while(self, node: ast.While):
         """Compile a while loop, rotating pure conditions into a post-test loop."""
-        loc = self.loc(node)
-
         const_cond = _constant_truthiness(node.test) if self.fold_constants else None
+        # Constant-false loop: skip loop body and compile only else clause (if any).
+        if const_cond is False:
+            for stmt in node.orelse:
+                self.compile_stmt(stmt)
+            return
+
+        loc = self.loc(node)
         # Constant-true loop: emit minimal loop with no redundant condition guard.
         if const_cond is True or (not self.fold_constants and _is_constant_true(node.test)):
             self._compile_loop(
@@ -6530,11 +6768,6 @@ class Compiler:
                 orelse=node.orelse,
                 rotate=False,
             )
-            return
-        # Constant-false loop: skip loop body and compile only else clause (if any).
-        if const_cond is False:
-            for stmt in node.orelse:
-                self.compile_stmt(stmt)
             return
 
         rot_cost = self._condition_rotation_cost(node.test)
@@ -6720,22 +6953,26 @@ class Compiler:
         """Compile a user function definition."""
         fn_name = node.name
         self._current_function = fn_name
+        self._current_param_names = {arg.arg for arg in node.args.args}
         fn_lbl = f"__fn_{fn_name}"
         self.instructions.append(IRLabel(name=fn_lbl, loc=self.loc(node)))
 
         has_explicit_return = False
-        for stmt in node.body:
-            if isinstance(stmt, ast.Return):
-                has_explicit_return = True
-            self.compile_stmt(stmt)
+        try:
+            for stmt in node.body:
+                if isinstance(stmt, ast.Return):
+                    has_explicit_return = True
+                self.compile_stmt(stmt)
 
-        # If last statement was not an explicit return, emit fallback return
-        if not has_explicit_return:
-            ret_var = f"__ret_{fn_name}"
-            self.instructions.append(
-                IRSet(to="@counter", from_=ret_var, loc=self.loc(node))
-            )
-        self._current_function = None
+            # If last statement was not an explicit return, emit fallback return
+            if not has_explicit_return:
+                ret_var = f"__ret_{fn_name}"
+                self.instructions.append(
+                    IRSet(to="@counter", from_=ret_var, loc=self.loc(node))
+                )
+        finally:
+            self._current_function = None
+            self._current_param_names = set()
 
     def compile_return(self, node: ast.Return):
         """Compile a return statement inside a function."""
@@ -6753,68 +6990,89 @@ class Compiler:
 
     def compile_stmt(self, stmt: ast.stmt):
         """Compile a single statement."""
-        if isinstance(stmt, ast.Assign):
+        st = type(stmt)
+        if st is ast.Assign:
             self.compile_assignment(stmt)
-        elif isinstance(stmt, ast.AugAssign):
+        elif st is ast.AugAssign:
             self.compile_aug_assign(stmt)
-        elif isinstance(stmt, ast.If):
+        elif st is ast.If:
             self.compile_if(stmt)
-        elif isinstance(stmt, ast.While):
+        elif st is ast.While:
             self.compile_while(stmt)
-        elif isinstance(stmt, ast.For):
+        elif st is ast.For:
             self.compile_for(stmt)
-        elif isinstance(stmt, ast.Break):
+        elif st is ast.Break:
             self.compile_break(stmt)
-        elif isinstance(stmt, ast.Continue):
+        elif st is ast.Continue:
             self.compile_continue(stmt)
-        elif isinstance(stmt, ast.Expr):
-            if isinstance(stmt.value, ast.Constant) and stmt.value.value is Ellipsis:
-                pass
-            elif isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str):
-                if self.comments_to_print:
-                    text = stmt.value.value
-                    chunks = [text[k : k + 400] for k in range(0, max(1, len(text)), 400)] if text else [""]
-                    for chunk in chunks:
-                        self.compile_expr(
-                            ast.Call(
-                                func=ast.Name(id="print", ctx=ast.Load()),
-                                args=[ast.Constant(value=chunk)],
-                                keywords=[],
-                            ),
-                            is_statement=True,
-                        )
-                else:
-                    pass
-            else:
-                if isinstance(stmt.value, ast.Call):
-                    if self._is_beta_array_constructor(stmt.value.func):
-                        self.error("Array declaration must be assigned to a variable, e.g. 'a = Array(...)'", stmt)
-                    elif self._is_legacy_array_constructor(stmt.value.func):
-                        self.error("Array declaration must be assigned to a variable, e.g. 'a = Array(...)'", stmt)
-                    elif self._is_local_array_constructor(stmt.value.func):
+        elif st is ast.Expr:
+            stmt_val = stmt.value
+            vt = type(stmt_val)
+            if vt is ast.Constant:
+                cval = stmt_val.value
+                if cval is Ellipsis:
+                    return
+                if type(cval) is str:
+                    if self.comments_to_print:
+                        chunks = [cval[k : k + 400] for k in range(0, max(1, len(cval)), 400)] if cval else [""]
+                        for chunk in chunks:
+                            self.compile_expr(
+                                ast.Call(
+                                    func=ast.Name(id="print", ctx=ast.Load()),
+                                    args=[ast.Constant(value=chunk)],
+                                    keywords=[],
+                                ),
+                                is_statement=True,
+                            )
+                    return
+            if vt is ast.Call:
+                ctor_kind = self._array_constructor_kind(stmt_val.func)
+                if ctor_kind is not None:
+                    if ctor_kind == "local":
                         self.error("LocalArray declaration must be assigned to a variable, e.g. 'a = LocalArray(...)'", stmt)
-                    elif self._is_block_array_constructor(stmt.value.func):
+                    if ctor_kind == "block":
                         self.error("BlockArray declaration must be assigned to a variable, e.g. 'a = BlockArray(...)'", stmt)
-                self.compile_expr(stmt.value, is_statement=True)
+                    self.error("Array declaration must be assigned to a variable, e.g. 'a = Array(...)'", stmt)
+                fn_node = stmt_val.func
+                if type(fn_node) is ast.Name:
+                    fn_id = fn_node.id
+                    if self._current_param_names and fn_id in self._current_param_names:
+                        self.error(
+                            f"cannot call parameter '{fn_id}' as a function inside '{self._current_function}'",
+                            stmt_val,
+                        )
+                    if self.allow_functions and fn_id in self.functions:
+                        self.compile_call(stmt_val, target_dest=None, is_statement=True, _check_array_ctor=False)
+                        return
+                    if fn_id == "raw":
+                        self.compile_raw_value(stmt_val, target_dest=None)
+                        return
+                    if fn_id != "len":
+                        self.compile_call(stmt_val, target_dest=None, is_statement=True, _check_array_ctor=False)
+                        return
+                elif type(fn_node) is ast.Attribute:
+                    self.compile_call(stmt_val, target_dest=None, is_statement=True, _check_array_ctor=False)
+                    return
+            self.compile_expr(stmt_val, is_statement=True)
 
-        elif isinstance(stmt, ast.Pass):
+        elif st is ast.Pass or st is ast.Import or st is ast.ImportFrom or st is ast.ClassDef:
             pass
-        elif isinstance(stmt, (ast.Import, ast.ImportFrom)):
-            pass
-        elif isinstance(stmt, ast.ClassDef):
-            pass
-        elif isinstance(stmt, ast.FunctionDef):
+        elif st is ast.FunctionDef:
             if not self.allow_functions:
                 self.error("function definitions are not supported", stmt)
+            if self._current_function is not None or self.functions.get(stmt.name) is not stmt:
+                self.error(
+                    "nested or conditional function definitions are not supported; define functions at module level",
+                    stmt,
+                )
             self.compile_function_def(stmt)
-        elif isinstance(stmt, ast.Return):
+        elif st is ast.Return:
             if not self.allow_functions:
                 self.error("return statements are not supported", stmt)
             self.compile_return(stmt)
         else:
-
             self.error(
-                f"statement type '{type(stmt).__name__}' not supported in this phase",
+                f"statement type '{st.__name__}' not supported in this phase",
                 stmt,
             )
 
@@ -6822,13 +7080,100 @@ class Compiler:
         self, fn: ast.FunctionDef
     ) -> "List[ast.Call]":
         """Return call sites inside ``fn`` that target another user function."""
-        return [
-            node
-            for node in ast.walk(fn)
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id in self.functions
-        ]
+        calls: List[ast.Call] = []
+        functions = self.functions
+        stack: List[ast.AST] = list(reversed(fn.body))
+        while stack:
+            node = stack.pop()
+            nt = type(node)
+            if nt is ast.Constant or nt is ast.Name or nt is ast.Pass or nt is ast.Break or nt is ast.Continue:
+                continue
+            if nt is ast.Call:
+                fn_node = node.func
+                if type(fn_node) is ast.Name and fn_node.id in functions:
+                    calls.append(node)
+                else:
+                    stack.append(fn_node)
+                for kw in node.keywords:
+                    stack.append(kw.value)
+                stack.extend(node.args)
+                continue
+            if nt is ast.Assign:
+                stack.append(node.value)
+                for tgt in node.targets:
+                    if type(tgt) is not ast.Name:
+                        stack.append(tgt)
+                continue
+            if nt is ast.AugAssign:
+                stack.append(node.value)
+                if type(node.target) is not ast.Name:
+                    stack.append(node.target)
+                continue
+            if nt is ast.Expr:
+                stack.append(node.value)
+                continue
+            if nt is ast.Return:
+                if node.value is not None:
+                    stack.append(node.value)
+                continue
+            if nt is ast.BinOp:
+                stack.append(node.right)
+                stack.append(node.left)
+                continue
+            if nt is ast.UnaryOp:
+                stack.append(node.operand)
+                continue
+            if nt is ast.Compare:
+                stack.extend(node.comparators)
+                stack.append(node.left)
+                continue
+            if nt is ast.BoolOp:
+                stack.extend(node.values)
+                continue
+            if nt is ast.IfExp:
+                stack.append(node.orelse)
+                stack.append(node.body)
+                stack.append(node.test)
+                continue
+            if nt is ast.If:
+                stack.extend(reversed(node.orelse))
+                stack.extend(reversed(node.body))
+                stack.append(node.test)
+                continue
+            if nt is ast.While:
+                stack.extend(reversed(node.orelse))
+                stack.extend(reversed(node.body))
+                stack.append(node.test)
+                continue
+            if nt is ast.For:
+                stack.extend(reversed(node.orelse))
+                stack.extend(reversed(node.body))
+                stack.append(node.iter)
+                if type(node.target) is not ast.Name:
+                    stack.append(node.target)
+                continue
+            if nt is ast.Attribute:
+                stack.append(node.value)
+                continue
+            if nt is ast.Subscript:
+                stack.append(node.slice)
+                stack.append(node.value)
+                continue
+            if nt is ast.JoinedStr:
+                stack.extend(node.values)
+                continue
+            if nt is ast.FormattedValue:
+                if node.format_spec is not None:
+                    stack.append(node.format_spec)
+                stack.append(node.value)
+                continue
+            if nt is ast.Tuple or nt is ast.List:
+                stack.extend(node.elts)
+                continue
+            if nt is ast.Import or nt is ast.ImportFrom or nt is ast.ClassDef:
+                continue
+            stack.extend(ast.iter_child_nodes(node))
+        return calls
 
     def _reject_recursive_functions(self, functions: "List[ast.FunctionDef]") -> None:
         """Reject direct and indirect recursion with a diagnostic cycle path.
@@ -6876,6 +7221,9 @@ class Compiler:
         self._temp_counter = 0
         self._label_counter = 0
         self._loop_stack.clear()
+        self.functions.clear()
+        self._current_function = None
+        self._current_param_names.clear()
         self.allocator = MemoryBlockAllocator()
         self._pre_allocated_arrays.clear()
 
@@ -6920,31 +7268,30 @@ class Compiler:
 
         # Pre-register top-level Array declarations so they are visible to functions and global statements
         for stmt in tree.body:
-            if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+            if type(stmt) is ast.Assign and len(stmt.targets) == 1 and type(stmt.targets[0]) is ast.Name:
                 val = stmt.value
-                if isinstance(val, ast.Call):
-                    target_name = stmt.targets[0].id
-                    loc = self.loc(stmt)
-                    if self._is_beta_array_constructor(val.func):
-                        backend, params = _parse_beta_array_call(self, val, loc)
-                        if backend == "local":
-                            size_val, dtype_val, default_node = params
+                if type(val) is ast.Call:
+                    ctor_kind = self._array_constructor_kind(val.func)
+                    if ctor_kind is not None:
+                        target_name = stmt.targets[0].id
+                        loc = self.loc(stmt)
+                        if ctor_kind == "beta":
+                            backend, params = _parse_beta_array_call(self, val, loc)
+                            if backend == "local":
+                                size_val, dtype_val, default_node = params
+                                self.allocator.allocate_local(name=target_name, size=size_val, dtype=dtype_val, default=default_node, loc=loc)
+                            else:
+                                block_name, size_val, dtype_val = params
+                                self.allocator.allocate_block(name=target_name, block=block_name, size=size_val, dtype=dtype_val, loc=loc)
+                        elif ctor_kind == "legacy":
+                            block_name, size_val, dtype_val = _parse_array_call(self, val, loc)
+                            self.allocator.allocate(name=target_name, block=block_name, size=size_val, dtype=dtype_val, loc=loc)
+                        elif ctor_kind == "local":
+                            size_val, dtype_val, default_node = _parse_local_array_call(self, val, loc)
                             self.allocator.allocate_local(name=target_name, size=size_val, dtype=dtype_val, default=default_node, loc=loc)
                         else:
-                            block_name, size_val, dtype_val = params
+                            block_name, size_val, dtype_val = _parse_block_array_call(self, val, loc)
                             self.allocator.allocate_block(name=target_name, block=block_name, size=size_val, dtype=dtype_val, loc=loc)
-                        self._pre_allocated_arrays.add(target_name)
-                    elif self._is_legacy_array_constructor(val.func):
-                        block_name, size_val, dtype_val = _parse_array_call(self, val, loc)
-                        self.allocator.allocate(name=target_name, block=block_name, size=size_val, dtype=dtype_val, loc=loc)
-                        self._pre_allocated_arrays.add(target_name)
-                    elif self._is_local_array_constructor(val.func):
-                        size_val, dtype_val, default_node = _parse_local_array_call(self, val, loc)
-                        self.allocator.allocate_local(name=target_name, size=size_val, dtype=dtype_val, default=default_node, loc=loc)
-                        self._pre_allocated_arrays.add(target_name)
-                    elif self._is_block_array_constructor(val.func):
-                        block_name, size_val, dtype_val = _parse_block_array_call(self, val, loc)
-                        self.allocator.allocate_block(name=target_name, block=block_name, size=size_val, dtype=dtype_val, loc=loc)
                         self._pre_allocated_arrays.add(target_name)
 
         if self.allow_functions:
@@ -6969,6 +7316,24 @@ class Compiler:
         for stmt in tree.body:
             self.compile_stmt(stmt)
         return self.instructions
+
+
+_NAMESPACE_METHOD_MAP = {
+    "draw": Compiler.compile_draw_method,
+    "control": Compiler.compile_control_method,
+    "ucontrol": Compiler.compile_ucontrol_method,
+    "ulocate": Compiler.compile_ulocate_method,
+    "op": Compiler.compile_op_method,
+    "cutscene": Compiler.compile_cutscene_method,
+    "sound": Compiler.compile_sound_method,
+    "music": Compiler.compile_music_method,
+    "marker": Compiler.compile_marker_method,
+    "status": Compiler.compile_status_method,
+    "fetch": Compiler.compile_fetch_method,
+    "lookup": Compiler.compile_lookup_method,
+    "query": Compiler.compile_query_method,
+    "message": Compiler.compile_message_method,
+}
 
 
 

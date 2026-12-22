@@ -236,6 +236,23 @@ _ALLOWED_AUGASSIGN_OPS: FrozenSet[type] = frozenset({
     ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod,
     ast.Pow, ast.LShift, ast.RShift, ast.BitOr, ast.BitAnd, ast.BitXor,
 })
+_ALLOWED_UNARYOP_TYPES: FrozenSet[type] = frozenset({
+    ast.USub, ast.UAdd, ast.Invert, ast.Not,
+})
+_ALLOWED_CMPOP_TYPES: FrozenSet[type] = frozenset({
+    ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.Is, ast.IsNot,
+})
+_ALLOWED_BOOLOP_TYPES: FrozenSet[type] = frozenset({ast.And, ast.Or})
+_ALLOWED_CTX_TYPES: FrozenSet[type] = frozenset({ast.Load, ast.Store})
+_EXPR_DISPATCH_TYPES: FrozenSet[type] = frozenset({
+    ast.Name, ast.Constant, ast.BinOp, ast.Compare, ast.Call, ast.Attribute,
+    ast.BoolOp, ast.UnaryOp, ast.Subscript, ast.IfExp, ast.JoinedStr, ast.FormattedValue,
+})
+_STMT_DISPATCH_TYPES: FrozenSet[type] = frozenset({
+    ast.Assign, ast.If, ast.Expr, ast.AugAssign, ast.While, ast.For,
+    ast.Return, ast.Break, ast.Continue, ast.Pass,
+    ast.FunctionDef, ast.Import, ast.ImportFrom, ast.ClassDef,
+})
 
 _BETA_EXPORTS: FrozenSet[str] = frozenset({"LocalArray", "BlockArray", "Array"})
 _ARRAY_MEMBER_ATTRS: FrozenSet[str] = frozenset({"size", "capacity", "block", "fill", "dtype"})
@@ -340,6 +357,7 @@ def scan_module_imports(
     content_module_aliases: Set[str],
     content_collection_aliases: Dict[str, str],
     module_classes: Optional[Set[ast.ClassDef]] = None,
+    module_functions: Optional[Set[ast.FunctionDef]] = None,
     defined_functions: Optional[Set[str]] = None,
 ) -> None:
     """Scan top-level module statements for Array/content imports and optional class/func definitions."""
@@ -349,6 +367,8 @@ def scan_module_imports(
             if module_classes is not None:
                 module_classes.add(stmt)
         elif stmt_type is ast.FunctionDef:
+            if module_functions is not None:
+                module_functions.add(stmt)
             if defined_functions is not None:
                 defined_functions.add(stmt.name)
         elif stmt_type is ast.Import:
@@ -437,7 +457,11 @@ class ASTValidator(ast.NodeVisitor):
         self.defined_functions: Set[str] = set()
         from .constants import NamedConstantRegistry
         self.constant_registry = NamedConstantRegistry()
+        self._constant_namespaces = self.constant_registry._namespaces
         self._module_classes: Set[ast.ClassDef] = set()
+        self._module_functions: Optional[Set[ast.FunctionDef]] = None
+        self._current_function_name: Optional[str] = None
+        self._current_param_names: Set[str] = set()
         self.beta_array_symbols: Set[str] = set()
         self.beta_local_array_symbols: Set[str] = set()
         self.beta_block_array_symbols: Set[str] = set()
@@ -452,6 +476,7 @@ class ASTValidator(ast.NodeVisitor):
 
     def visit_Module(self, node: ast.Module):
         from .constants import extract_int_enums
+        self._module_functions = set() if self.allow_functions else None
         scan_module_imports(
             node.body,
             beta_array_symbols=self.beta_array_symbols,
@@ -462,10 +487,157 @@ class ASTValidator(ast.NodeVisitor):
             content_module_aliases=self.content_module_aliases,
             content_collection_aliases=self.content_collection_aliases,
             module_classes=self._module_classes,
+            module_functions=self._module_functions,
             defined_functions=self.defined_functions if self.allow_functions else None,
         )
         extract_int_enums(node, self.filename, registry=self.constant_registry)
-        self.generic_visit(node)
+        self._constant_namespaces = self.constant_registry._namespaces
+        if getattr(node, "type_ignores", None):
+            for ti in node.type_ignores:
+                self._reject_unsupported(ti)
+        self._validate_stmts(node.body)
+
+    def _reject_unsupported(self, node: ast.AST):
+        node_type = type(node)
+        if node_type in UNSUPPORTED_NAMES:
+            name = UNSUPPORTED_NAMES[node_type]
+            hint = UNSUPPORTED_HINTS.get(node_type, "")
+            self.error(f"unsupported Python feature: {name}{hint}", node)
+        self.error(f"unsupported Python feature: {node_type.__name__}", node)
+
+    def _validate_arguments(self, args: ast.arguments) -> None:
+        if args.vararg is not None:
+            self.error("*args is not supported in function definitions", args)
+        if args.kwarg is not None:
+            self.error("**kwargs is not supported in function definitions", args)
+        if args.defaults or args.kw_defaults:
+            self.error("default argument values are not supported", args)
+        if args.posonlyargs or args.kwonlyargs:
+            self.error("positional-only/keyword-only arguments are not supported", args)
+        for arg in args.args:
+            if arg.annotation is not None:
+                self._validate_expr(arg.annotation)
+
+    def _validate_stmts(self, stmts: list) -> None:
+        validate_stmt = self._validate_stmt
+        for stmt in stmts:
+            validate_stmt(stmt)
+
+    def _validate_stmt(self, node: ast.AST) -> None:
+        t = type(node)
+        if t is ast.Assign:
+            self.visit_Assign(node)
+        elif t is ast.If:
+            self._validate_expr(node.test)
+            self._validate_stmts(node.body)
+            if node.orelse:
+                self._validate_stmts(node.orelse)
+        elif t is ast.Expr:
+            self.visit_Expr(node)
+        elif t is ast.AugAssign:
+            self.visit_AugAssign(node)
+        elif t is ast.While:
+            self._validate_expr(node.test)
+            self._validate_stmts(node.body)
+            if node.orelse:
+                self._validate_stmts(node.orelse)
+        elif t is ast.For:
+            self.visit_For(node)
+        elif t is ast.Return:
+            self.visit_Return(node)
+        elif t is ast.Break or t is ast.Continue or t is ast.Pass:
+            return
+        elif t is ast.FunctionDef:
+            self.visit_FunctionDef(node)
+        elif t is ast.Import:
+            self.visit_Import(node)
+        elif t is ast.ImportFrom:
+            self.visit_ImportFrom(node)
+        elif t is ast.ClassDef:
+            self.visit_ClassDef(node)
+        else:
+            self._reject_unsupported(node)
+
+    def _validate_expr(self, node: ast.AST) -> None:
+        t = type(node)
+        if t is ast.Name:
+            if self._constant_namespaces and node.id in self._constant_namespaces:
+                self.error(f"enum '{node.id}' cannot be used as a standalone value", node)
+            if type(node.ctx) not in _ALLOWED_CTX_TYPES:
+                self._reject_unsupported(node.ctx)
+        elif t is ast.Constant:
+            if node.value is Ellipsis:
+                self.error(
+                    "Ellipsis (...) is only supported as a placeholder statement, not as an expression value",
+                    node,
+                )
+        elif t is ast.BinOp:
+            left = node.left
+            right = node.right
+            if type(left) is ast.JoinedStr or type(right) is ast.JoinedStr:
+                self.error("f-strings do not support binary operations (Mindustry Logic only supports string formatting via the print buffer)", node)
+            if type(node.op) not in _ALLOWED_AUGASSIGN_OPS:
+                self._reject_unsupported(node.op)
+            self._validate_expr(left)
+            self._validate_expr(right)
+        elif t is ast.Compare:
+            left = node.left
+            comparators = node.comparators
+            if type(left) is ast.JoinedStr:
+                self.error("f-strings cannot be compared (Mindustry Logic only supports string formatting via the print buffer)", node)
+            for c in comparators:
+                if type(c) is ast.JoinedStr:
+                    self.error("f-strings cannot be compared (Mindustry Logic only supports string formatting via the print buffer)", node)
+            for op in node.ops:
+                if type(op) not in _ALLOWED_CMPOP_TYPES:
+                    self._reject_unsupported(op)
+            self._validate_expr(left)
+            for c in comparators:
+                self._validate_expr(c)
+        elif t is ast.Call:
+            self.visit_Call(node)
+        elif t is ast.Attribute:
+            self.visit_Attribute(node)
+        elif t is ast.BoolOp:
+            if type(node.op) not in _ALLOWED_BOOLOP_TYPES:
+                self._reject_unsupported(node.op)
+            for v in node.values:
+                self._validate_expr(v)
+        elif t is ast.UnaryOp:
+            if type(node.op) not in _ALLOWED_UNARYOP_TYPES:
+                self._reject_unsupported(node.op)
+            self._validate_expr(node.operand)
+        elif t is ast.Subscript:
+            self.visit_Subscript(node)
+        elif t is ast.IfExp:
+            self._validate_expr(node.test)
+            self._validate_expr(node.body)
+            self._validate_expr(node.orelse)
+        elif t is ast.JoinedStr:
+            self.visit_JoinedStr(node)
+        elif t is ast.FormattedValue:
+            self.visit_FormattedValue(node)
+        else:
+            self._reject_unsupported(node)
+
+    def visit(self, node: ast.AST):
+        t = type(node)
+        if t is ast.Module:
+            return self.visit_Module(node)
+        if t in _EXPR_DISPATCH_TYPES:
+            return self._validate_expr(node)
+        if t in _STMT_DISPATCH_TYPES:
+            return self._validate_stmt(node)
+        if t in _LEAF_NODE_TYPES:
+            return None
+        if self.allow_functions:
+            if t is ast.arguments:
+                return self._validate_arguments(node)
+            if t is ast.arg:
+                if node.annotation is not None:
+                    self._validate_expr(node.annotation)
+                return None
+        return self._reject_unsupported(node)
 
     def visit_ClassDef(self, node: ast.ClassDef):
         if node not in self._module_classes:
@@ -475,23 +647,53 @@ class ASTValidator(ast.NodeVisitor):
     def visit_FunctionDef(self, node: ast.FunctionDef):
         if not self.allow_functions:
             self.error("unsupported Python feature: function definition", node)
+        if self._current_function_name is not None or (
+            self._module_functions is not None and node not in self._module_functions
+        ):
+            self.error(
+                "nested or conditional function definitions are not supported; define functions at module level",
+                node,
+            )
         self.defined_functions.add(node.name)
-        if node.args.vararg is not None:
+        args = node.args
+        if args.vararg is not None:
             self.error("*args is not supported in function definitions", node)
-        if node.args.kwarg is not None:
+        if args.kwarg is not None:
             self.error("**kwargs is not supported in function definitions", node)
-        if node.args.defaults or node.args.kw_defaults:
+        if args.defaults or args.kw_defaults:
             self.error("default argument values are not supported", node)
-        if node.args.posonlyargs or node.args.kwonlyargs:
+        if args.posonlyargs or args.kwonlyargs:
             self.error("positional-only/keyword-only arguments are not supported", node)
-        self.generic_visit(node)
+        for arg in args.args:
+            if arg.annotation is not None:
+                self._validate_expr(arg.annotation)
+        if node.decorator_list:
+            for dec in node.decorator_list:
+                self._validate_expr(dec)
+        if node.returns is not None:
+            self._validate_expr(node.returns)
+        type_params = getattr(node, "type_params", None)
+        if type_params:
+            for tp in type_params:
+                self._reject_unsupported(tp)
+        prev_fn = self._current_function_name
+        prev_params = self._current_param_names
+        self._current_function_name = node.name
+        self._current_param_names = {a.arg for a in args.args}
+        try:
+            self._validate_stmts(node.body)
+        finally:
+            self._current_function_name = prev_fn
+            self._current_param_names = prev_params
 
     def visit_Return(self, node: ast.Return):
         if not self.allow_functions:
             self.error("unsupported Python feature: return statement", node)
-        if node.value is not None and isinstance(node.value, ast.JoinedStr):
-            self.error("f-strings cannot be returned from functions (Mindustry Logic only supports string formatting via the print buffer)", node.value)
-        self.generic_visit(node)
+        val = node.value
+        if val is not None:
+            if type(val) is ast.JoinedStr:
+                self.error("f-strings cannot be returned from functions (Mindustry Logic only supports string formatting via the print buffer)", val)
+            self._validate_expr(val)
 
     def generic_visit(self, node: ast.AST):
         # Check against explicitly known unsupported nodes
@@ -612,6 +814,16 @@ class ASTValidator(ast.NodeVisitor):
                 return
             ns_entry = _NAMESPACE_METHOD_SETS.get(ns_name)
             if ns_entry is not None:
+                if self._current_param_names and ns_name in self._current_param_names:
+                    self.error(
+                        f"cannot access namespace method '{ns_name}.{node.attr}()' on function parameter '{ns_name}'",
+                        node,
+                    )
+                if self.allow_functions and ns_name in self.defined_functions:
+                    self.error(
+                        f"cannot access namespace method '{ns_name}.{node.attr}()' because '{ns_name}' is shadowed by a user-defined function",
+                        node,
+                    )
                 valid_methods, label, include_valid_list = ns_entry
                 if node.attr not in valid_methods:
                     matches = difflib.get_close_matches(node.attr, valid_methods, n=1)
@@ -641,9 +853,10 @@ class ASTValidator(ast.NodeVisitor):
         )
 
     def visit_Name(self, node: ast.Name):
-        if self.constant_registry.has_namespace(node.id):
+        if self._constant_namespaces and node.id in self._constant_namespaces:
             self.error(f"enum '{node.id}' cannot be used as a standalone value", node)
-        self.generic_visit(node)
+        if type(node.ctx) not in _ALLOWED_CTX_TYPES:
+            self._reject_unsupported(node.ctx)
 
     def _check_single_target_ulocate_call(self, node: ast.Assign, target: ast.Name) -> None:
         call = node.value
@@ -690,6 +903,19 @@ class ASTValidator(ast.NodeVisitor):
             isinstance(call.func, ast.Name)
             and call.func.id == "unpackcolor"
         )
+
+        if is_ulocate_call or is_unpackcolor_call:
+            fn_id = call.func.id  # type: ignore[union-attr]
+            if self._current_param_names and fn_id in self._current_param_names:
+                self.error(
+                    f"cannot call parameter '{fn_id}' as a function inside '{self._current_function_name}'",
+                    call,
+                )
+            if self.allow_functions and fn_id in self.defined_functions:
+                self.error(
+                    f"tuple unpacking is not supported for user-defined function '{fn_id}()'",
+                    call,
+                )
 
         if is_unpackcolor_call:
             if call.keywords:
@@ -779,7 +1005,6 @@ class ASTValidator(ast.NodeVisitor):
         elif isinstance(target, ast.Name):
             self._check_single_target_ulocate_call(node, target)
         elif isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == "Vars":
-            from .mlog_registry import BUILTIN_VARIABLES_DATA
             token = BUILTIN_VARIABLES_DATA.get(target.attr)
             if token is None:
                 self.error(f"unknown Mindustry built-in variable: 'Vars.{target.attr}'", target)
@@ -793,7 +1018,7 @@ class ASTValidator(ast.NodeVisitor):
             self.error("assignment target must be a simple variable name, array index, or ulocate unpacking tuple", target)
         if isinstance(node.value, ast.JoinedStr):
             self.error("f-strings cannot be assigned to variables (Mindustry Logic only supports string formatting via the print buffer)", node.value)
-        self.visit(node.value)
+        self._validate_expr(node.value)
 
     def visit_AugAssign(self, node: ast.AugAssign):
         if isinstance(node.target, ast.Subscript):
@@ -819,14 +1044,14 @@ class ASTValidator(ast.NodeVisitor):
             self.error(f"unsupported augmented assignment operator: '{op_name}'", node)
         if isinstance(node.value, ast.JoinedStr):
             self.error("f-strings cannot be assigned to variables (Mindustry Logic only supports string formatting via the print buffer)", node.value)
-        self.visit(node.value)
+        self._validate_expr(node.value)
 
     def visit_Subscript(self, node: ast.Subscript):
         if not isinstance(node.value, ast.Name):
             self.error("subscript indexing is only supported on simple array names (e.g. a[i])", node)
         if isinstance(node.slice, ast.Slice):
             self.error("slicing is not supported on arrays", node)
-        self.visit(node.slice)
+        self._validate_expr(node.slice)
 
     def visit_For(self, node: ast.For):
         if not isinstance(node.target, ast.Name):
@@ -838,11 +1063,10 @@ class ASTValidator(ast.NodeVisitor):
         if node.iter.keywords:
             self.error("range() does not support keyword arguments", node.iter)
         for arg in node.iter.args:
-            self.visit(arg)
-        for stmt in node.body:
-            self.visit(stmt)
-        for stmt in node.orelse:
-            self.visit(stmt)
+            self._validate_expr(arg)
+        self._validate_stmts(node.body)
+        if node.orelse:
+            self._validate_stmts(node.orelse)
 
     def visit_Call(self, node: ast.Call):
         func_node = node.func
@@ -857,9 +1081,9 @@ class ASTValidator(ast.NodeVisitor):
                 if kw.arg not in ("size", "default", "dtype"):
                     self.error(f"unexpected keyword argument '{kw.arg}' in LocalArray()", kw)
             for arg in node.args:
-                self.visit(arg)
+                self._validate_expr(arg)
             for kw in node.keywords:
-                self.visit(kw.value)
+                self._validate_expr(kw.value)
             return
 
         is_block_array = (
@@ -871,9 +1095,9 @@ class ASTValidator(ast.NodeVisitor):
                 if kw.arg not in ("block", "size", "dtype"):
                     self.error(f"unexpected keyword argument '{kw.arg}' in BlockArray()", kw)
             for arg in node.args:
-                self.visit(arg)
+                self._validate_expr(arg)
             for kw in node.keywords:
-                self.visit(kw.value)
+                self._validate_expr(kw.value)
             return
 
         is_beta_array = (
@@ -886,9 +1110,9 @@ class ASTValidator(ast.NodeVisitor):
                 if kw.arg not in ("block", "size", "dtype", "default"):
                     self.error(f"unexpected keyword argument '{kw.arg}' in Array()", kw)
             for arg in node.args:
-                self.visit(arg)
+                self._validate_expr(arg)
             for kw in node.keywords:
-                self.visit(kw.value)
+                self._validate_expr(kw.value)
             return
 
         is_legacy_array = (
@@ -900,29 +1124,29 @@ class ASTValidator(ast.NodeVisitor):
                 if kw.arg not in ("block", "size", "dtype"):
                     self.error(f"unexpected keyword argument '{kw.arg}' in Array()", kw)
             for arg in node.args:
-                self.visit(arg)
+                self._validate_expr(arg)
             for kw in node.keywords:
-                self.visit(kw.value)
+                self._validate_expr(kw.value)
             return
 
         if isinstance(node.func, ast.Attribute) and node.func.attr == "fill" and isinstance(node.func.value, ast.Name):
             if len(node.args) != 1 or node.keywords:
                 self.error("fill() takes exactly 1 positional argument", node)
-            self.visit(node.func.value)
-            self.visit(node.args[0])
+            self.visit_Name(node.func.value)
+            self._validate_expr(node.args[0])
             return
 
         if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
             if node.func.value.id in _CALLABLE_NAMESPACES:
-                self.visit(node.func)
+                self.visit_Attribute(node.func)
                 for arg in node.args:
                     if isinstance(arg, ast.JoinedStr):
                         self.error(f"f-strings are not supported in '{node.func.value.id}.{node.func.attr}()'; use print(f\"...\") instead", arg)
-                    self.visit(arg)
+                    self._validate_expr(arg)
                 for kw in node.keywords:
                     if isinstance(kw.value, ast.JoinedStr):
                         self.error(f"f-strings are not supported in '{node.func.value.id}.{node.func.attr}()'; use print(f\"...\") instead", kw.value)
-                    self.visit(kw.value)
+                    self._validate_expr(kw.value)
                 return
             else:
                 matches = difflib.get_close_matches(node.func.value.id, _CALLABLE_NAMESPACES, n=1)
@@ -932,19 +1156,35 @@ class ASTValidator(ast.NodeVisitor):
         if not isinstance(node.func, ast.Name):
             self.error("only compiler intrinsic calls are supported", node)
         func_name = node.func.id
+        if self._current_param_names and func_name in self._current_param_names:
+            self.error(
+                f"cannot call parameter '{func_name}' as a function inside '{self._current_function_name}'",
+                node,
+            )
+        if self.allow_functions and func_name in self.defined_functions:
+            if node.keywords:
+                self.error(
+                    f"keyword arguments are not supported in call to function '{func_name}'",
+                    node.keywords[0],
+                )
+            for arg in node.args:
+                if isinstance(arg, ast.JoinedStr):
+                    self.error(f"f-strings are not supported in '{func_name}()'; use print(f\"...\") instead", arg)
+                self._validate_expr(arg)
+            return
         if func_name == "Array":
             for kw in node.keywords:
                 if kw.arg not in ("size", "block", "dtype"):
                     self.error(f"unexpected keyword argument '{kw.arg}' in Array()", kw)
             for arg in node.args:
-                self.visit(arg)
+                self._validate_expr(arg)
             for kw in node.keywords:
-                self.visit(kw.value)
+                self._validate_expr(kw.value)
             return
         if func_name == "len":
             if len(node.args) != 1 or node.keywords:
                 self.error("len() expects exactly 1 argument and no keyword arguments", node)
-            self.visit(node.args[0])
+            self._validate_expr(node.args[0])
             return
         if func_name not in ALLOWED_INTRINSICS:
             if self.allow_functions and func_name in self.defined_functions:
@@ -967,19 +1207,20 @@ class ASTValidator(ast.NodeVisitor):
                 if isinstance(arg, ast.JoinedStr):
                     self.error(f"f-strings are not supported in '{func_name}()'; use print(f\"...\") instead", arg)
         for arg in node.args:
-            self.visit(arg)
+            self._validate_expr(arg)
         for kw in node.keywords:
             if isinstance(kw.value, ast.JoinedStr):
                 self.error(f"f-strings are not supported in '{func_name}()'; use print(f\"...\") instead", kw.value)
-            self.visit(kw.value)
+            self._validate_expr(kw.value)
 
     def visit_Expr(self, node: ast.Expr):
-        if isinstance(node.value, ast.JoinedStr):
-            self.error("f-strings cannot be used as standalone statements; use print(f\"...\") instead", node.value)
-        if isinstance(node.value, ast.Constant) and node.value.value is Ellipsis:
+        val = node.value
+        if type(val) is ast.JoinedStr:
+            self.error("f-strings cannot be used as standalone statements; use print(f\"...\") instead", val)
+        if type(val) is ast.Constant and val.value is Ellipsis:
             # Standalone placeholder statement '...' is allowed
             return
-        self.generic_visit(node)
+        self._validate_expr(val)
 
     def visit_Constant(self, node: ast.Constant):
         if node.value is Ellipsis:
@@ -987,17 +1228,31 @@ class ASTValidator(ast.NodeVisitor):
                 "Ellipsis (...) is only supported as a placeholder statement, not as an expression value",
                 node,
             )
-        self.generic_visit(node)
 
     def visit_BinOp(self, node: ast.BinOp):
-        if isinstance(node.left, ast.JoinedStr) or isinstance(node.right, ast.JoinedStr):
+        left = node.left
+        right = node.right
+        if type(left) is ast.JoinedStr or type(right) is ast.JoinedStr:
             self.error("f-strings do not support binary operations (Mindustry Logic only supports string formatting via the print buffer)", node)
-        self.generic_visit(node)
+        if type(node.op) not in _ALLOWED_AUGASSIGN_OPS:
+            self._reject_unsupported(node.op)
+        self._validate_expr(left)
+        self._validate_expr(right)
 
     def visit_Compare(self, node: ast.Compare):
-        if isinstance(node.left, ast.JoinedStr) or any(isinstance(c, ast.JoinedStr) for c in node.comparators):
+        left = node.left
+        comparators = node.comparators
+        if type(left) is ast.JoinedStr:
             self.error("f-strings cannot be compared (Mindustry Logic only supports string formatting via the print buffer)", node)
-        self.generic_visit(node)
+        for c in comparators:
+            if type(c) is ast.JoinedStr:
+                self.error("f-strings cannot be compared (Mindustry Logic only supports string formatting via the print buffer)", node)
+        for op in node.ops:
+            if type(op) not in _ALLOWED_CMPOP_TYPES:
+                self._reject_unsupported(op)
+        self._validate_expr(left)
+        for c in comparators:
+            self._validate_expr(c)
 
     def visit_JoinedStr(self, node: ast.JoinedStr):
         formatted_count = sum(1 for v in node.values if isinstance(v, ast.FormattedValue))
@@ -1015,7 +1270,7 @@ class ASTValidator(ast.NodeVisitor):
                             part,
                         )
         for v in node.values:
-            self.visit(v)
+            self._validate_expr(v)
 
     def visit_FormattedValue(self, node: ast.FormattedValue):
         if node.format_spec is not None:
@@ -1028,7 +1283,7 @@ class ASTValidator(ast.NodeVisitor):
                 "f-string conversions (!s, !r, !a) are not supported in Mindustry Logic",
                 node,
             )
-        self.visit(node.value)
+        self._validate_expr(node.value)
 
 
 def parse_and_validate(

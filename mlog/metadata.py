@@ -3208,6 +3208,28 @@ BUILTIN_VARIABLES: Set[str] = set()
 BUILTIN_VARIABLE_TYPES: Dict[str, str] = {}
 
 
+# Valid DSL symbols that may be imported by decompiled Python DSL programs from `mlog`.
+# Excludes host/CLI/analyzer API exports (e.g. `main`, `compile_py`, `decompile`)
+# which remain in `MLOG_EXPORTS` for package users.
+DSL_SYMBOLS: Set[str] = (
+    ALLOWED_INTRINSICS
+    | set(ALL_REGISTRY_ENUMS.keys())
+    | BUILTIN_VARIABLES
+    | {
+        "Array",
+        "beta",
+        "content",
+        "cutscene",
+        "marker",
+        "music",
+        "null",
+        "raw",
+        "sound",
+        "Vars",
+    }
+)
+
+
 # Complete set of symbols exported by the official `mlog` package
 MLOG_EXPORTS: Set[str] = (
     ALLOWED_INTRINSICS

@@ -2,19 +2,24 @@
 
 Extracts all Mindustry Logic DSL symbols (intrinsics, enums, constants) actually used
 in a decompiled program to produce self-contained Python DSL code with minimal imports.
-SSOT: src.metadata.MLOG_EXPORTS and src.metadata.ALL_REGISTRY_ENUMS.
+SSOT: src.metadata.DSL_SYMBOLS and src.metadata.ALL_REGISTRY_ENUMS.
 """
 
 import ast
-from typing import Any, Iterable, Optional, Set
+from typing import Any, Iterable, List, Optional, Set, Union
 
-from ..metadata import ALL_REGISTRY_ENUMS, MLOG_EXPORTS
+from ..metadata import ALL_REGISTRY_ENUMS, DSL_SYMBOLS
 
 # Standard Python built-in functions that do not require importing from mlog
 PYTHON_BUILTIN_FUNCTIONS: Set[str] = {"min", "max"}
 
 
-def _collect_expr_symbols(expr: Any, symbols: Set[str]) -> None:
+def _collect_expr_symbols(
+    expr: Any,
+    symbols: Set[str],
+    defined_funcs: Optional[Set[str]] = None,
+    defined_vars: Optional[Set[str]] = None,
+) -> None:
     """Recursively collect DSL symbols from an Expression IR node."""
     if expr is None:
         return
@@ -23,41 +28,158 @@ def _collect_expr_symbols(expr: Any, symbols: Set[str]) -> None:
 
     if cls_name == "CallExpr":
         func = getattr(expr, "func", "")
-        if func in MLOG_EXPORTS and func not in PYTHON_BUILTIN_FUNCTIONS:
+        if (
+            func in DSL_SYMBOLS
+            and func not in PYTHON_BUILTIN_FUNCTIONS
+            and (not defined_funcs or func not in defined_funcs)
+            and (not defined_vars or func not in defined_vars)
+        ):
             symbols.add(func)
         for arg in getattr(expr, "args", []):
-            _collect_expr_symbols(arg, symbols)
+            _collect_expr_symbols(arg, symbols, defined_funcs, defined_vars)
 
     elif cls_name == "BinaryExpr":
-        _collect_expr_symbols(getattr(expr, "left", None), symbols)
-        _collect_expr_symbols(getattr(expr, "right", None), symbols)
+        _collect_expr_symbols(getattr(expr, "left", None), symbols, defined_funcs, defined_vars)
+        _collect_expr_symbols(getattr(expr, "right", None), symbols, defined_funcs, defined_vars)
 
     elif cls_name == "UnaryExpr":
-        _collect_expr_symbols(getattr(expr, "operand", None), symbols)
+        _collect_expr_symbols(getattr(expr, "operand", None), symbols, defined_funcs, defined_vars)
 
     elif cls_name == "VariableExpr":
         name = getattr(expr, "name", "")
-        if name in ALL_REGISTRY_ENUMS or name in ("raw", "null"):
-            symbols.add(name)
+        if "." in name:
+            root = name.split(".", 1)[0]
+            if (
+                root in DSL_SYMBOLS
+                and (not defined_funcs or root not in defined_funcs)
+                and (not defined_vars or root not in defined_vars)
+            ):
+                symbols.add(root)
+        elif name == "null":
+            if (not defined_funcs or name not in defined_funcs) and (
+                not defined_vars or name not in defined_vars
+            ):
+                symbols.add(name)
 
     elif cls_name == "UnknownExpr":
         raw = getattr(expr, "raw_text", "")
-        if raw in MLOG_EXPORTS:
+        if (
+            raw in DSL_SYMBOLS
+            and raw not in PYTHON_BUILTIN_FUNCTIONS
+            and (not defined_funcs or raw not in defined_funcs)
+            and (not defined_vars or raw not in defined_vars)
+        ):
             symbols.add(raw)
 
     elif cls_name == "FormattedStringExpr":
         for part in getattr(expr, "parts", []):
             if hasattr(part, "to_python"):
-                _collect_expr_symbols(part, symbols)
+                _collect_expr_symbols(part, symbols, defined_funcs, defined_vars)
 
     elif cls_name == "IfExpExpr":
-        _collect_expr_symbols(getattr(expr, "test", None), symbols)
-        _collect_expr_symbols(getattr(expr, "body", None), symbols)
-        _collect_expr_symbols(getattr(expr, "orelse", None), symbols)
+        _collect_expr_symbols(getattr(expr, "test", None), symbols, defined_funcs, defined_vars)
+        _collect_expr_symbols(getattr(expr, "body", None), symbols, defined_funcs, defined_vars)
+        _collect_expr_symbols(getattr(expr, "orelse", None), symbols, defined_funcs, defined_vars)
 
 
-def _collect_node_symbols(node: Any, symbols: Set[str]) -> None:
-    """Collect DSL symbols from a StructuredNode or FunctionDef."""
+def _collect_instruction_symbols(instr: Any, symbols: Set[str]) -> None:
+    """Collect DSL symbols required by a single raw MlogInstruction."""
+    if instr is None:
+        return
+    if getattr(instr, "is_jump", False):
+        symbols.add("jump")
+        return
+    op = getattr(instr, "opcode", "")
+    args = getattr(instr, "args", ())
+    if op == "set":
+        if len(args) == 2:
+            dest = args[0]
+            if not (dest.isidentifier() and not dest.startswith("@")):
+                symbols.add("set")
+        else:
+            symbols.add("set")
+    elif op == "op":
+        # Only add op if it is not a min/max op
+        op_name = args[0] if len(args) > 0 else ""
+        if op_name not in PYTHON_BUILTIN_FUNCTIONS:
+            symbols.add("op")
+    elif op in ("noop", "stop", "end", "wait"):
+        symbols.add(op)
+    elif op == "draw":
+        symbols.add("draw")
+        if (
+            len(args) >= 4
+            and args[0] == "print"
+            and (
+                args[3].startswith("@")
+                or args[3]
+                in (
+                    "center",
+                    "top",
+                    "bottom",
+                    "left",
+                    "right",
+                    "topLeft",
+                    "topRight",
+                    "bottomLeft",
+                    "bottomRight",
+                )
+            )
+        ):
+            symbols.add("Align")
+    elif op in DSL_SYMBOLS and op not in PYTHON_BUILTIN_FUNCTIONS:
+        symbols.add(op)
+
+
+def _collect_scope_defined_vars(nodes: Iterable[Any], defined_vars: Set[str]) -> None:
+    """Collect user-defined names in the current IR scope without crossing FunctionDef boundaries."""
+    for node in nodes:
+        if node is None:
+            continue
+        cls_name = node.__class__.__name__
+        if cls_name in ("AssignNode", "CallNode"):
+            target = getattr(node, "target", None)
+            if isinstance(target, str) and target.isidentifier() and not target.startswith("@"):
+                defined_vars.add(target)
+        elif cls_name == "FunctionDef":
+            name = getattr(node, "name", None)
+            if isinstance(name, str) and name.isidentifier():
+                defined_vars.add(name)
+        elif cls_name == "IfNode":
+            _collect_scope_defined_vars(getattr(node, "then_body", ()), defined_vars)
+            _collect_scope_defined_vars(getattr(node, "else_body", ()), defined_vars)
+        elif cls_name == "WhileNode":
+            _collect_scope_defined_vars(getattr(node, "body", ()), defined_vars)
+
+
+def _collect_defined_vars(nodes: Iterable[Any], defined_vars: Set[str]) -> None:
+    """Collect user-defined variable and parameter names from StructuredNodes."""
+    for node in nodes:
+        if node is None:
+            continue
+        cls_name = node.__class__.__name__
+        if cls_name in ("AssignNode", "CallNode"):
+            target = getattr(node, "target", None)
+            if isinstance(target, str) and target.isidentifier() and not target.startswith("@"):
+                defined_vars.add(target)
+        elif cls_name == "IfNode":
+            _collect_defined_vars(getattr(node, "then_body", ()), defined_vars)
+            _collect_defined_vars(getattr(node, "else_body", ()), defined_vars)
+        elif cls_name == "WhileNode":
+            _collect_defined_vars(getattr(node, "body", ()), defined_vars)
+        elif cls_name == "FunctionDef":
+            for param in getattr(node, "param_names", ()):
+                defined_vars.add(param)
+            _collect_defined_vars(getattr(node, "body", ()), defined_vars)
+
+
+def _collect_node_symbols(
+    node: Any,
+    symbols: Set[str],
+    defined_funcs: Optional[Set[str]] = None,
+    defined_vars: Optional[Set[str]] = None,
+) -> None:
+    """Collect DSL symbols from a StructuredNode or FunctionDef using lexical scope bindings."""
     if node is None:
         return
 
@@ -67,144 +189,348 @@ def _collect_node_symbols(node: Any, symbols: Set[str]) -> None:
         target = getattr(node, "target", "")
         if not target.isidentifier() or target.startswith("@"):
             symbols.add("set")
-        _collect_expr_symbols(getattr(node, "value", None), symbols)
+        _collect_expr_symbols(getattr(node, "value", None), symbols, defined_funcs, defined_vars)
 
     elif cls_name == "ExprStmtNode":
-        _collect_expr_symbols(getattr(node, "expr", None), symbols)
+        _collect_expr_symbols(getattr(node, "expr", None), symbols, defined_funcs, defined_vars)
 
     elif cls_name == "CallNode":
         func_name = getattr(node, "func_name", "")
-        if func_name in MLOG_EXPORTS and func_name not in PYTHON_BUILTIN_FUNCTIONS:
+        if (
+            func_name in DSL_SYMBOLS
+            and func_name not in PYTHON_BUILTIN_FUNCTIONS
+            and (not defined_funcs or func_name not in defined_funcs)
+            and (not defined_vars or func_name not in defined_vars)
+        ):
             symbols.add(func_name)
         for arg in getattr(node, "args", []):
-            _collect_expr_symbols(arg, symbols)
+            _collect_expr_symbols(arg, symbols, defined_funcs, defined_vars)
 
     elif cls_name == "ReturnNode":
-        _collect_expr_symbols(getattr(node, "value", None), symbols)
+        _collect_expr_symbols(getattr(node, "value", None), symbols, defined_funcs, defined_vars)
 
     elif cls_name == "IfNode":
-        _collect_expr_symbols(getattr(node, "condition_expr", None), symbols)
+        _collect_expr_symbols(getattr(node, "condition_expr", None), symbols, defined_funcs, defined_vars)
         for child in getattr(node, "then_body", []):
-            _collect_node_symbols(child, symbols)
+            _collect_node_symbols(child, symbols, defined_funcs, defined_vars)
         for child in getattr(node, "else_body", []):
-            _collect_node_symbols(child, symbols)
+            _collect_node_symbols(child, symbols, defined_funcs, defined_vars)
 
     elif cls_name == "WhileNode":
-        _collect_expr_symbols(getattr(node, "condition_expr", None), symbols)
+        _collect_expr_symbols(getattr(node, "condition_expr", None), symbols, defined_funcs, defined_vars)
         for child in getattr(node, "body", []):
-            _collect_node_symbols(child, symbols)
+            _collect_node_symbols(child, symbols, defined_funcs, defined_vars)
 
     elif cls_name == "FunctionDef":
-        for child in getattr(node, "body", []):
-            _collect_node_symbols(child, symbols)
+        fn_bound: Set[str] = set(defined_vars or ())
+        if defined_funcs:
+            fn_bound.update(defined_funcs)
+        for param in getattr(node, "param_names", ()):
+            if isinstance(param, str) and param:
+                fn_bound.add(param)
+        body = getattr(node, "body", ()) or ()
+        _collect_scope_defined_vars(body, fn_bound)
+        for child in body:
+            _collect_node_symbols(child, symbols, defined_funcs, fn_bound)
 
     elif cls_name == "InstructionNode":
-        instr = getattr(node, "instruction", None)
-        if instr is not None:
-            op = getattr(instr, "opcode", "")
-            args = getattr(instr, "args", ())
-            if op == "set":
-                if len(args) == 2:
-                    dest = args[0]
-                    if not (dest.isidentifier() and not dest.startswith("@")):
-                        symbols.add("set")
-                else:
-                    symbols.add("set")
-            elif op == "op":
-                # Only add op if it is not a min/max op
-                op_name = args[0] if len(args) > 0 else ""
-                if op_name not in PYTHON_BUILTIN_FUNCTIONS:
-                    symbols.add("op")
-            elif op == "noop":
-                symbols.add("noop")
-            elif op == "stop":
-                symbols.add("stop")
-            elif op == "end":
-                symbols.add("end")
-            elif op == "wait":
-                symbols.add("wait")
-            elif op == "draw":
-                symbols.add("draw")
-                if len(args) >= 4 and args[0] == "print" and (args[3].startswith("@") or args[3] in ("center", "top", "bottom", "left", "right", "topLeft", "topRight", "bottomLeft", "bottomRight")):
-                    symbols.add("Align")
-            elif op in MLOG_EXPORTS and op not in PYTHON_BUILTIN_FUNCTIONS:
-                symbols.add(op)
+        _collect_instruction_symbols(getattr(node, "instruction", None), symbols)
 
     elif cls_name == "UnstructuredNode":
         for instr in getattr(node, "instructions", []):
-            if getattr(instr, "is_jump", False):
-                symbols.add("jump")
-            else:
-                op = getattr(instr, "opcode", "")
-                args = getattr(instr, "args", ())
-                if op == "set":
-                    if len(args) == 2:
-                        dest = args[0]
-                        if not (dest.isidentifier() and not dest.startswith("@")):
-                            symbols.add("set")
-                    else:
-                        symbols.add("set")
-                elif op == "op":
-                    op_name = args[0] if len(args) > 0 else ""
-                    if op_name not in PYTHON_BUILTIN_FUNCTIONS:
-                        symbols.add("op")
-                elif op == "noop":
-                    symbols.add("noop")
-                elif op == "stop":
-                    symbols.add("stop")
-                elif op == "end":
-                    symbols.add("end")
-                elif op == "wait":
-                    symbols.add("wait")
-                elif op == "draw":
-                    symbols.add("draw")
-                    if len(args) >= 4 and args[0] == "print" and (args[3].startswith("@") or args[3] in ("center", "top", "bottom", "left", "right", "topLeft", "topRight", "bottomLeft", "bottomRight")):
-                        symbols.add("Align")
-                elif op in MLOG_EXPORTS and op not in PYTHON_BUILTIN_FUNCTIONS:
-                    symbols.add(op)
+            _collect_instruction_symbols(instr, symbols)
 
 
 def collect_used_dsl_symbols(program: Any) -> Set[str]:
     """Collect all DSL symbols referenced in a StructuredProgram or FunctionProgram IR."""
     symbols: Set[str] = set()
-
-    if hasattr(program, "functions"):
-        for func in getattr(program, "functions", []):
-            _collect_node_symbols(func, symbols)
+    functions = getattr(program, "functions", ()) or ()
+    defined_funcs: Set[str] = {
+        getattr(func, "name", "")
+        for func in functions
+        if getattr(func, "name", "")
+    }
 
     stmts = getattr(program, "global_statements", None)
     if stmts is None:
-        stmts = getattr(program, "body", [])
+        stmts = getattr(program, "body", ()) or ()
+
+    module_defined_vars: Set[str] = set(getattr(program, "defined_variables", ()) or ())
+    _collect_scope_defined_vars(stmts, module_defined_vars)
+    module_bound: Set[str] = defined_funcs | module_defined_vars
+
+    for func in functions:
+        _collect_node_symbols(func, symbols, defined_funcs, module_bound)
 
     for stmt in stmts:
-        _collect_node_symbols(stmt, symbols)
+        _collect_node_symbols(stmt, symbols, defined_funcs, module_bound)
 
-    return symbols - PYTHON_BUILTIN_FUNCTIONS
+    return (symbols - PYTHON_BUILTIN_FUNCTIONS) - defined_funcs
+
+
+class _LexicalScope:
+    """Represents a single Python lexical scope for free-symbol analysis."""
+
+    def __init__(self, is_module: bool = False, is_class: bool = False) -> None:
+        self.is_module = is_module
+        self.is_class = is_class
+        self.param_names: Set[str] = set()
+        self.assigned_names: Set[str] = set()
+        self.assigned_so_far: Set[str] = set()
+        self.used_names: Set[str] = set()
+        self.global_names: Set[str] = set()
+        self.nonlocal_names: Set[str] = set()
+        self.children: List["_LexicalScope"] = []
+
+
+def _propagate_globals(scope: _LexicalScope, module_scope: _LexicalScope) -> None:
+    """Propagate assignments to names declared ``global`` into module scope."""
+    if not scope.is_module:
+        global_assigned = scope.assigned_names & scope.global_names
+        if global_assigned:
+            module_scope.assigned_names.update(global_assigned)
+    for child in scope.children:
+        _propagate_globals(child, module_scope)
 
 
 class _DSLSymbolASTVisitor(ast.NodeVisitor):
-    def __init__(self):
-        self.used_names: Set[str] = set()
-        self.defined_names: Set[str] = set()
+    """Lexical-scope-aware AST visitor collecting free symbol references."""
+
+    def __init__(self) -> None:
+        self.module_scope = _LexicalScope(is_module=True)
+        self.scope_stack: List[_LexicalScope] = [self.module_scope]
+
+    def _bind_name(self, name: str) -> None:
+        scope = self.scope_stack[-1]
+        scope.assigned_names.add(name)
+        if scope.is_module:
+            scope.assigned_so_far.add(name)
+
+    def _visit_func_def(self, node: Union[ast.FunctionDef, ast.AsyncFunctionDef]) -> None:
+        enclosing = self.scope_stack[-1]
+        for dec in node.decorator_list:
+            self.visit(dec)
+        args = node.args
+        for default in args.defaults:
+            self.visit(default)
+        for default in args.kw_defaults:
+            if default is not None:
+                self.visit(default)
+        for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs):
+            if arg.annotation is not None:
+                self.visit(arg.annotation)
+        if args.vararg and args.vararg.annotation is not None:
+            self.visit(args.vararg.annotation)
+        if args.kwarg and args.kwarg.annotation is not None:
+            self.visit(args.kwarg.annotation)
+        if node.returns is not None:
+            self.visit(node.returns)
+
+        self._bind_name(node.name)
+
+        fn_scope = _LexicalScope()
+        for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs):
+            fn_scope.param_names.add(arg.arg)
+        if args.vararg:
+            fn_scope.param_names.add(args.vararg.arg)
+        if args.kwarg:
+            fn_scope.param_names.add(args.kwarg.arg)
+
+        enclosing.children.append(fn_scope)
+        self.scope_stack.append(fn_scope)
+        try:
+            for stmt in node.body:
+                self.visit(stmt)
+        finally:
+            self.scope_stack.pop()
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
-        self.defined_names.add(node.name)
-        for arg in node.args.args:
-            self.defined_names.add(arg.arg)
-        if node.args.vararg:
-            self.defined_names.add(node.args.vararg.arg)
-        if node.args.kwarg:
-            self.defined_names.add(node.args.kwarg.arg)
-        for arg in node.args.kwonlyargs:
-            self.defined_names.add(arg.arg)
-        self.generic_visit(node)
+        self._visit_func_def(node)
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        self._visit_func_def(node)
+
+    def visit_Lambda(self, node: ast.Lambda) -> None:
+        enclosing = self.scope_stack[-1]
+        args = node.args
+        for default in args.defaults:
+            self.visit(default)
+        for default in args.kw_defaults:
+            if default is not None:
+                self.visit(default)
+
+        lam_scope = _LexicalScope()
+        for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs):
+            lam_scope.param_names.add(arg.arg)
+        if args.vararg:
+            lam_scope.param_names.add(args.vararg.arg)
+        if args.kwarg:
+            lam_scope.param_names.add(args.kwarg.arg)
+
+        enclosing.children.append(lam_scope)
+        self.scope_stack.append(lam_scope)
+        try:
+            self.visit(node.body)
+        finally:
+            self.scope_stack.pop()
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        enclosing = self.scope_stack[-1]
+        for dec in node.decorator_list:
+            self.visit(dec)
+        for base in node.bases:
+            self.visit(base)
+        for kw in node.keywords:
+            self.visit(kw.value)
+
+        self._bind_name(node.name)
+
+        cls_scope = _LexicalScope(is_class=True)
+        enclosing.children.append(cls_scope)
+        self.scope_stack.append(cls_scope)
+        try:
+            for stmt in node.body:
+                self.visit(stmt)
+        finally:
+            self.scope_stack.pop()
+
+    def visit_Assign(self, node: ast.Assign) -> None:
+        self.visit(node.value)
+        for target in node.targets:
+            self.visit(target)
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+        self.visit(node.annotation)
+        if node.value is not None:
+            self.visit(node.value)
+        self.visit(node.target)
+
+    def visit_NamedExpr(self, node: ast.NamedExpr) -> None:
+        self.visit(node.value)
+        self.visit(node.target)
+
+    def visit_For(self, node: ast.For) -> None:
+        self.visit(node.iter)
+        self.visit(node.target)
+        for stmt in node.body:
+            self.visit(stmt)
+        for stmt in node.orelse:
+            self.visit(stmt)
+
+    def visit_AsyncFor(self, node: ast.AsyncFor) -> None:
+        self.visit(node.iter)
+        self.visit(node.target)
+        for stmt in node.body:
+            self.visit(stmt)
+        for stmt in node.orelse:
+            self.visit(stmt)
+
+    def visit_With(self, node: ast.With) -> None:
+        for item in node.items:
+            self.visit(item.context_expr)
+            if item.optional_vars is not None:
+                self.visit(item.optional_vars)
+        for stmt in node.body:
+            self.visit(stmt)
+
+    def visit_AsyncWith(self, node: ast.AsyncWith) -> None:
+        for item in node.items:
+            self.visit(item.context_expr)
+            if item.optional_vars is not None:
+                self.visit(item.optional_vars)
+        for stmt in node.body:
+            self.visit(stmt)
+
+    def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
+        if node.type is not None:
+            self.visit(node.type)
+        if node.name:
+            self._bind_name(node.name)
+        for stmt in node.body:
+            self.visit(stmt)
+
+    def _visit_comprehension(self, node: Any, element_nodes: Iterable[ast.AST]) -> None:
+        enclosing = self.scope_stack[-1]
+        generators = getattr(node, "generators", ())
+        if generators:
+            self.visit(generators[0].iter)
+
+        comp_scope = _LexicalScope()
+        enclosing.children.append(comp_scope)
+        self.scope_stack.append(comp_scope)
+        try:
+            for idx, gen in enumerate(generators):
+                if idx > 0:
+                    self.visit(gen.iter)
+                self.visit(gen.target)
+                for cond in gen.ifs:
+                    self.visit(cond)
+            for elem in element_nodes:
+                self.visit(elem)
+        finally:
+            self.scope_stack.pop()
+
+    def visit_ListComp(self, node: ast.ListComp) -> None:
+        self._visit_comprehension(node, (node.elt,))
+
+    def visit_SetComp(self, node: ast.SetComp) -> None:
+        self._visit_comprehension(node, (node.elt,))
+
+    def visit_GeneratorExp(self, node: ast.GeneratorExp) -> None:
+        self._visit_comprehension(node, (node.elt,))
+
+    def visit_DictComp(self, node: ast.DictComp) -> None:
+        self._visit_comprehension(node, (node.key, node.value))
+
+    def visit_Global(self, node: ast.Global) -> None:
+        self.scope_stack[-1].global_names.update(node.names)
+
+    def visit_Nonlocal(self, node: ast.Nonlocal) -> None:
+        self.scope_stack[-1].nonlocal_names.update(node.names)
 
     def visit_Name(self, node: ast.Name) -> None:
-        if isinstance(node.ctx, ast.Store):
-            self.defined_names.add(node.id)
-        elif isinstance(node.ctx, ast.Load):
-            self.used_names.add(node.id)
-        self.generic_visit(node)
+        scope = self.scope_stack[-1]
+        ctx = type(node.ctx)
+        if ctx is ast.Load:
+            if not scope.is_module or node.id not in scope.assigned_so_far:
+                scope.used_names.add(node.id)
+        elif ctx is ast.Store or ctx is ast.Del:
+            self._bind_name(node.id)
+
+    def collect_free_names(self) -> Set[str]:
+        """Resolve and return all names referenced free across all lexical scopes."""
+        _propagate_globals(self.module_scope, self.module_scope)
+        module_bound = self.module_scope.param_names | (
+            self.module_scope.assigned_names
+            - self.module_scope.global_names
+            - self.module_scope.nonlocal_names
+        )
+        free: Set[str] = set()
+
+        def _resolve(scope: _LexicalScope, enclosing_bound: Set[str]) -> None:
+            local_bound = scope.param_names | (
+                scope.assigned_names - scope.global_names - scope.nonlocal_names
+            )
+            for name in scope.used_names:
+                if not scope.is_module and name in local_bound:
+                    continue
+                if name in scope.global_names:
+                    if name not in module_bound:
+                        free.add(name)
+                elif name in scope.nonlocal_names:
+                    if name not in enclosing_bound:
+                        free.add(name)
+                elif not scope.is_module and name in enclosing_bound:
+                    continue
+                else:
+                    free.add(name)
+
+            next_enclosing = enclosing_bound if scope.is_class else (enclosing_bound | local_bound)
+            for child in scope.children:
+                _resolve(child, next_enclosing)
+
+        _resolve(self.module_scope, set())
+        return free
 
 
 def extract_dsl_symbols_from_ast(code: str) -> Set[str]:
@@ -216,7 +542,7 @@ def extract_dsl_symbols_from_ast(code: str) -> Set[str]:
 
     visitor = _DSLSymbolASTVisitor()
     visitor.visit(tree)
-    free_names = ((visitor.used_names - visitor.defined_names) & MLOG_EXPORTS) - PYTHON_BUILTIN_FUNCTIONS
+    free_names = (visitor.collect_free_names() & DSL_SYMBOLS) - PYTHON_BUILTIN_FUNCTIONS
     return free_names
 
 
