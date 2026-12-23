@@ -1,24 +1,23 @@
 # Task handoff
 
-- **Updated**: 2026-12-22
-- **Agent**: Antigravity / Gemini 4 Hydrogen
-- **Status**: done
-- **Goal**: Final review, verification, commit, and push of Milestones G–K (`ASTValidator` direct dispatch, `DSL_SYMBOLS` separation, `SourceMapEmitter` DSL import parity & single-pass emission, lexical scope resolution, compiler lowering optimizations, intrinsic vs user-function dispatch correctness, and `IROptimizerPipeline` optimizations) plus `docs/COMPILER_PERFORMANCE_AUDIT.md` to `origin/main`.
+- **Updated**: 2026-12-23
+- **Agent**: Antigravity / Gemini Helium (High)
+- **Status**: ready-for-review
+- **Goal**: Milestone Q — L–P integration review and Git commit preparation without staging, committing, or pushing.
 
 ## Done
 
-- **Reviewed & Verified Milestones G–K (`mlog/` ↔ `src/` byte-for-byte synchronized)**:
-  - **G**: Direct `type(node)` dispatch in `ASTValidator` (`mlog/parser.py`), `DSL_SYMBOLS` vs `MLOG_EXPORTS` separation (`mlog/metadata.py`, `mlog/decompiler/dsl_symbols.py`), and multi-latch dynamic-step `UnstructuredNode` fallback verification (`tests/test_milestone_g_*.py`).
-  - **H**: `SourceMapEmitter.emit_program()` DSL import parity under `content_aware=False` and shadowed `content` (`mlog/decompiler/sourcemap.py`, `tests/test_milestone_h_*.py`).
-  - **I**: Lexical-scope `_LexicalScope` LEGB stack in `_DSLSymbolASTVisitor` and `_collect_scope_defined_vars()` (`mlog/decompiler/dsl_symbols.py`), plus single-pass `SourceMapEmitter.emit_program()` (`mlog/decompiler/sourcemap.py`, `tests/test_milestone_i_*.py`).
-  - **J**: `IRNode` `slots=True` (`mlog/ir.py`) and `Compiler` lowering / allocation optimizations (`mlog/compiler.py`, `tests/test_milestone_j_*.py`).
-  - **K**: Deterministic intrinsic vs user-function dispatch (`mlog/parser.py`, `mlog/compiler.py`) and `IROptimizerPipeline` liveness/CFG/scheduling optimizations (`mlog/optimizer.py`, `tests/test_milestone_k_*.py`), plus `JVM_TEST_MODULES` registration in `run_tests.py`.
-- **Included Project Artifact**: Inspected `docs/COMPILER_PERFORMANCE_AUDIT.md` (referenced by `MILESTONE_A_BENCHMARKS.md`–`MILESTONE_E_FRONTEND_PERFORMANCE.md`) and included it cleanly in repository history.
-- **Handoffs Updated**: Updated `docs/HANDOFF.md` and `.agents/memory/handoff.md` for final repository state and Milestone L handoff.
+- Audited full working tree (`30` modified tracked files + `13` pre-Q untracked files; `0` staged; `git diff --check` exit `0`; `AGENTS.md` unchanged; `optimize=False` default confirmed at `src/mlog.py:225`).
+- Confirmed zero integration defects and byte-identical mirrors (`mlog/decompiler/` ↔ `src/decompiler/`, `mlog/validator.py` ↔ `src/validator.py`, `mlog/mindustry_validator.py` ↔ `src/mindustry_validator.py`), plus `SourceMap`, public API, CLI, trace harness, and `run_tests.py` compatibility.
+- Mapped cross-milestone dependencies (`semantics.py`, `expression.py`, `dataflow.py`, `structured_ir.py`, `function_analyzer.py`, `structurer.py`, `run_tests.py` shared across M/N/P) and prepared a safe 4-commit whole-file sequence (`11 + 4 + 26 + 3 = 44` files, zero `git add -p`).
+- Created `docs/MILESTONE_Q_INTEGRATION_REVIEW.md` and updated `docs/HANDOFF.md` and `.agents/memory/handoff.md` (zero code or test edits).
+- No `git add`, `git commit`, `git push`, `git reset`, or `git checkout` was executed.
 
 ## Next
 
-1. Start **Milestone L** in a fresh session (`/clear`): address lexical `is_content_shadowed()` scoping (`mlog/decompiler/content_resolver.py`) and direct `type(node)` dispatch in `_DSLSymbolASTVisitor` (`mlog/decompiler/dsl_symbols.py`), mirrored to `src/decompiler/`.
+1. Review `docs/MILESTONE_Q_INTEGRATION_REVIEW.md` and explicitly authorize the 4-commit sequence (or a single squashed commit).
+2. Keep `git push` unexecuted unless explicitly requested.
+3. Start the next milestone in a fresh session (`/clear` recommended after commit).
 
 ## Blocked
 
@@ -26,8 +25,13 @@
 
 ## Verification
 
-- `python3 tools/build_harness.py --test` -> **Pass** (`Sanity test passed! Assembled 3 instructions cleanly.`)
-- `python3 -m unittest tests/test_agent_memory.py tests/test_milestone_{g,h,i,j,k}*.py -v` -> **Pass** (`73/73`, `9.760s`)
-- `mlog/` ↔ `src/` mirror check (`diff -rq -x '__pycache__' mlog src`, `diff -q mlog.pyi src/mlog.pyi`) -> **Pass** (`0` code diffs)
-- `python3 run_tests.py --all` -> **Pass** (`Ran: 2097 | Passed: 2097 | Skipped: 0 | Failures: 0 | Errors: 0`, `610.86s`)
-- `python3 run_tests.py --fast` (after final handoff doc edits) -> **Pass** (`1394/1394`)
+- **Milestone Q targeted checks (no code/test files modified since full suite)**:
+  - Mirror checks (`decompiler/`, `validator.py`, `mindustry_validator.py`) -> **Pass** (`0` diffs)
+  - `git diff --check` -> **Pass** (exit `0`)
+  - `python3 -m unittest tests/test_agent_memory.py tests/test_harness_classpath.py -v` -> **28 / 28 Pass** (`0.674s`)
+  - `python3 -m unittest tests/test_milestone_l_scope.py tests/test_milestone_m_decompiler_fidelity.py tests/test_milestone_n_execution_fidelity.py tests/test_milestone_p_roundtrip_audit.py -v` -> **46 / 46 Pass** (`8.548s`)
+  - `python3 -m unittest tests/test_milestone_l_jvm.py tests/test_milestone_m_jvm.py tests/test_milestone_n_jvm.py tests/test_milestone_p_jvm.py -v` -> **14 / 14 Pass** (`107.399s`)
+- **Existing full-suite runs (latest code/test mtime `2026-12-23 13:10:12 +0700`, unchanged in Q)**:
+  - `python3 run_tests.py --fast` -> **1440 / 1440 Pass** (`136.30s`)
+  - `python3 run_tests.py --jvm` -> **717 / 717 Pass** (`719.72s`)
+  - `python3 run_tests.py --all` -> **2157 / 2157 Pass** (`957.12s`)
