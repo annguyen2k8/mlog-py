@@ -3,35 +3,40 @@
 - **Updated**: 2026-12-23
 - **Agent**: Antigravity / Gemini Helium (High)
 - **Status**: ready-for-review
-- **Goal**: Milestone Q — L–P integration review and Git commit preparation without staging, committing, or pushing.
+- **Goal**: Milestone Q — execute the authorized 4-commit sequence for Milestones L–Q locally without pushing.
 
 ## Done
 
-- Audited full working tree (`30` modified tracked files + `13` pre-Q untracked files; `0` staged; `git diff --check` exit `0`; `AGENTS.md` unchanged; `optimize=False` default confirmed at `src/mlog.py:225`).
-- Confirmed zero integration defects and byte-identical mirrors (`mlog/decompiler/` ↔ `src/decompiler/`, `mlog/validator.py` ↔ `src/validator.py`, `mlog/mindustry_validator.py` ↔ `src/mindustry_validator.py`), plus `SourceMap`, public API, CLI, trace harness, and `run_tests.py` compatibility.
-- Mapped cross-milestone dependencies (`semantics.py`, `expression.py`, `dataflow.py`, `structured_ir.py`, `function_analyzer.py`, `structurer.py`, `run_tests.py` shared across M/N/P) and prepared a safe 4-commit whole-file sequence (`11 + 4 + 26 + 3 = 44` files, zero `git add -p`).
-- Created `docs/MILESTONE_Q_INTEGRATION_REVIEW.md` and updated `docs/HANDOFF.md` and `.agents/memory/handoff.md` (zero code or test edits).
-- No `git add`, `git commit`, `git push`, `git reset`, or `git checkout` was executed.
+- Executed exact 4 whole-file commits on `main` (base `beacb58c97506ac2d7508261e9238beef5452010`, no `git add -p`, no amend/rebase/reset/checkout/push):
+  1. `459da0411e9733a13924ac3ea720a11917a09dac` — `feat(decompiler): make content shadowing scope-aware and optimize AST visitor dispatch` (11 files)
+  2. `ed7e17ac530d99b6b9212eb73d4a108e33529d29` — `test(harness): add Mindustry execution TRACE mode and ExecutionTraceHarness` (4 files)
+  3. `c25e35b9437663f0f16d6e9c7d48c3adc92bac7b` — `fix(decompiler): harden semantic fidelity, loop/address-shift safety, and round-trip parsing` (26 files)
+  4. `d79f19b7fbe5ca1617cbe5e58a0a119ff590be35` — `docs(handoff): add Milestone Q L-P integration review and update handoffs` (3 files)
+- Verified post-commit state immediately after Commit 4: `git status --short` empty, `## main...origin/main [ahead 4]`, `git diff --check` and `git diff --check beacb58..HEAD` exit `0`, and `mlog/` ↔ `src/` mirrors byte-identical (`0` diffs).
+- Remote status: `origin/main` remains at `beacb58c97506ac2d7508261e9238beef5452010` (**unpushed**, waiting for explicit push authorization).
+- Post-commit handoff update: updated `.agents/memory/handoff.md` and `docs/HANDOFF.md` with final commit hashes and verification status (intentionally left uncommitted because only 4 commits were authorized and amend is forbidden).
 
 ## Next
 
-1. Review `docs/MILESTONE_Q_INTEGRATION_REVIEW.md` and explicitly authorize the 4-commit sequence (or a single squashed commit).
-2. Keep `git push` unexecuted unless explicitly requested.
-3. Start the next milestone in a fresh session (`/clear` recommended after commit).
+1. Review the 4 local commits and authorize `git push origin main` if ready.
+2. Decide whether to commit or discard the post-commit handoff hash updates (`docs/HANDOFF.md`, `.agents/memory/handoff.md`) before or after pushing.
+3. Start the next milestone in a fresh session (`/clear` recommended).
 
 ## Blocked
 
-- none
+- none (awaiting explicit authorization for `git push`)
 
 ## Verification
 
-- **Milestone Q targeted checks (no code/test files modified since full suite)**:
-  - Mirror checks (`decompiler/`, `validator.py`, `mindustry_validator.py`) -> **Pass** (`0` diffs)
-  - `git diff --check` -> **Pass** (exit `0`)
-  - `python3 -m unittest tests/test_agent_memory.py tests/test_harness_classpath.py -v` -> **28 / 28 Pass** (`0.674s`)
-  - `python3 -m unittest tests/test_milestone_l_scope.py tests/test_milestone_m_decompiler_fidelity.py tests/test_milestone_n_execution_fidelity.py tests/test_milestone_p_roundtrip_audit.py -v` -> **46 / 46 Pass** (`8.548s`)
+- **Post-commit checks (right after Commit 4, zero code/test changes)**:
+  - `git status --short` -> **Empty** (clean before post-commit handoff update)
+  - `git status -sb` -> `## main...origin/main [ahead 4]`
+  - `git diff --check` & `git diff --check beacb58..HEAD` -> **Pass** (exit `0`)
+  - Mirror checks (`mlog/decompiler` ↔ `src/decompiler`, `validator.py`, `mindustry_validator.py`) -> **Pass** (`0` diffs)
+  - `python3 -m unittest tests/test_agent_memory.py tests/test_harness_classpath.py tests/test_milestone_l_scope.py tests/test_milestone_m_decompiler_fidelity.py tests/test_milestone_n_execution_fidelity.py tests/test_milestone_p_roundtrip_audit.py -v` -> **74 / 74 Pass** (`8.661s`)
+- **Prior verified Milestone Q JVM checks (unchanged code/tests)**:
   - `python3 -m unittest tests/test_milestone_l_jvm.py tests/test_milestone_m_jvm.py tests/test_milestone_n_jvm.py tests/test_milestone_p_jvm.py -v` -> **14 / 14 Pass** (`107.399s`)
-- **Existing full-suite runs (latest code/test mtime `2026-12-23 13:10:12 +0700`, unchanged in Q)**:
+- **Existing full-suite runs (code/tests unchanged since baseline; not re-run)**:
   - `python3 run_tests.py --fast` -> **1440 / 1440 Pass** (`136.30s`)
   - `python3 run_tests.py --jvm` -> **717 / 717 Pass** (`719.72s`)
   - `python3 run_tests.py --all` -> **2157 / 2157 Pass** (`957.12s`)
