@@ -240,6 +240,7 @@ public class MindustryHarness {
     public static void main(String[] args) {
         boolean daemonMode = false;
         boolean runMode = false;
+        boolean traceMode = false;
         int maxSteps = 10000;
         String procType = "logic";
         for (int i = 0; i < args.length; i++) {
@@ -247,6 +248,14 @@ public class MindustryHarness {
                 daemonMode = true;
             } else if ("--run".equals(args[i])) {
                 runMode = true;
+                if (i + 1 < args.length && !args[i + 1].startsWith("--")) {
+                    try {
+                        maxSteps = Integer.parseInt(args[++i]);
+                    } catch (NumberFormatException ignored) {}
+                }
+            } else if ("--trace".equals(args[i])) {
+                runMode = true;
+                traceMode = true;
                 if (i + 1 < args.length && !args[i + 1].startsWith("--")) {
                     try {
                         maxSteps = Integer.parseInt(args[++i]);
@@ -292,14 +301,21 @@ public class MindustryHarness {
                             String pType = parts.length > 1 ? parts[1] : "logic";
                             String b64 = parts.length > 2 ? parts[2] : "";
                             String mlog = new String(java.util.Base64.getDecoder().decode(b64), StandardCharsets.UTF_8);
-                            processRequest(mlog, false, 0, pType, System.out, true);
+                            processRequest(mlog, false, 0, pType, System.out, true, false);
                         } else if (line.startsWith("RUN ")) {
                             String[] parts = line.split(" ", 4);
                             int steps = parts.length > 1 ? Integer.parseInt(parts[1]) : 1000;
                             String pType = parts.length > 2 ? parts[2] : "logic";
                             String b64 = parts.length > 3 ? parts[3] : "";
                             String mlog = new String(java.util.Base64.getDecoder().decode(b64), StandardCharsets.UTF_8);
-                            processRequest(mlog, true, steps, pType, System.out, true);
+                            processRequest(mlog, true, steps, pType, System.out, true, false);
+                        } else if (line.startsWith("TRACE ")) {
+                            String[] parts = line.split(" ", 4);
+                            int steps = parts.length > 1 ? Integer.parseInt(parts[1]) : 1000;
+                            String pType = parts.length > 2 ? parts[2] : "logic";
+                            String b64 = parts.length > 3 ? parts[3] : "";
+                            String mlog = new String(java.util.Base64.getDecoder().decode(b64), StandardCharsets.UTF_8);
+                            processRequest(mlog, true, steps, pType, System.out, true, true);
                         } else {
                             System.out.println("ERR:Unknown command: " + line);
                         }
@@ -327,7 +343,7 @@ public class MindustryHarness {
             }
 
             try {
-                boolean ok = processRequest(sb.toString(), runMode, maxSteps, procType, System.out, false);
+                boolean ok = processRequest(sb.toString(), runMode, maxSteps, procType, System.out, false, traceMode);
                 System.exit(ok ? 0 : 1);
             } catch (Throwable t) {
                 System.err.println("ERROR: " + t.getMessage());
@@ -338,6 +354,75 @@ public class MindustryHarness {
     }
 
     public static boolean processRequest(String mlog, boolean runMode, int maxSteps, String procType, java.io.PrintStream out, boolean isDaemon) throws Exception {
+        return processRequest(mlog, runMode, maxSteps, procType, out, isDaemon, false);
+    }
+
+    private static void appendObservableCoreState(LExecutor exec, LVar memPos, LVar memOut, StringBuilder sb) {
+        for (LVar v : exec.vars) {
+            if (v != null && v.isobj && v.objval instanceof MemoryBlock.MemoryBuild mbld && mbld.block instanceof MemoryBlock mblk) {
+                for (int idx = 0; idx < mblk.memoryCapacity; idx++) {
+                    memPos.setnum(idx);
+                    memOut.setnum(0);
+                    mbld.read(memPos, memOut);
+                    if (memOut.isobj) {
+                        sb.append("MEM_SLOT:").append(v.name).append(":").append(idx).append("=").append(memOut.objval != null ? memOut.objval.toString() : "null").append("\n");
+                    } else if (memOut.numval != 0.0) {
+                        sb.append("MEM_SLOT:").append(v.name).append(":").append(idx).append("=").append(memOut.numval).append("\n");
+                    }
+                }
+            }
+        }
+
+        String textBuf = exec.textBuffer.toString();
+        String tbB64 = java.util.Base64.getEncoder().encodeToString(textBuf.getBytes(StandardCharsets.UTF_8));
+        sb.append("TEXT_BUFFER_B64:").append(tbB64).append("\n");
+        sb.append("TEXT_BUFFER_LEN:").append(textBuf.length()).append("\n");
+
+        for (LVar v : exec.vars) {
+            if (v != null && v.isobj && v.objval instanceof MessageBlock.MessageBuild mbld) {
+                String msgB64 = java.util.Base64.getEncoder().encodeToString(mbld.message.toString().getBytes(StandardCharsets.UTF_8));
+                sb.append("MSG_FLUSH_B64:").append(v.name).append("=").append(msgB64).append("\n");
+            }
+        }
+
+        sb.append("GRAPHICS_BUFFER_SIZE:").append(exec.graphicsBuffer.size).append("\n");
+
+        for (LVar v : exec.vars) {
+            if (v != null && v.isobj && v.objval instanceof LogicDisplay.LogicDisplayBuild dbld) {
+                sb.append("DISPLAY_COMMANDS:").append(v.name).append("=").append(dbld.commands.size).append("\n");
+                sb.append("DISPLAY_OPS:").append(v.name).append("=").append(dbld.operations).append("\n");
+            }
+        }
+
+        if (exec.unit != null && exec.unit.obj() instanceof Unit u) {
+            sb.append("BOUND_UNIT:").append(u.type != null ? u.type.name : "unit").append("\n");
+        } else {
+            sb.append("BOUND_UNIT:null\n");
+        }
+
+        for (LVar v : exec.vars) {
+            if (v != null && v.name != null && !v.name.startsWith("@") && !v.name.startsWith("___")) {
+                if (v.name.startsWith("__") || v.name.startsWith("tmp_val_")) {
+                    continue;
+                }
+                if (v.isobj) {
+                    if (v.objval instanceof Building b) {
+                        sb.append("VAR:").append(v.name).append("=").append(b.block != null ? b.block.name : "building").append("\n");
+                    } else if (v.objval instanceof Unit u) {
+                        sb.append("VAR:").append(v.name).append("=").append(u.type != null ? u.type.name : "unit").append("\n");
+                    } else if (v.objval instanceof mindustry.ctype.UnlockableContent uc) {
+                        sb.append("VAR:").append(v.name).append("=").append(uc.name).append("\n");
+                    } else {
+                        sb.append("VAR:").append(v.name).append("=").append(v.objval != null ? v.objval.toString() : "null").append("\n");
+                    }
+                } else {
+                    sb.append("VAR:").append(v.name).append("=").append(v.numval).append("\n");
+                }
+            }
+        }
+    }
+
+    public static boolean processRequest(String mlog, boolean runMode, int maxSteps, String procType, java.io.PrintStream out, boolean isDaemon, boolean traceMode) throws Exception {
         if ("logic".equals(procType)) {
             if (mlog.contains("#processor: hyper") || mlog.contains("#processor:hyper")) {
                 procType = "hyper";
@@ -828,6 +913,9 @@ public class MindustryHarness {
                 Vars.logicVars.update();
 
                 float accumulator = procBuild.ipt;
+                LVar traceMemPos = new LVar("__trace_mem_pos");
+                LVar traceMemOut = new LVar("__trace_mem_out");
+                String prevTraceState = null;
 
                 while (exec.counter.numval < exec.instructions.length && exec.counter.numval >= 0 && !exec.stop && steps < maxSteps && ticks < maxSteps) {
                     if (accumulator > procBlock.maxInstructionScale * procBuild.ipt) {
@@ -835,6 +923,7 @@ public class MindustryHarness {
                     }
 
                     while (accumulator >= 1f && exec.counter.numval < exec.instructions.length && exec.counter.numval >= 0 && !exec.stop && steps < maxSteps) {
+                        int pcBefore = (int) exec.counter.numval;
                         exec.runOnce();
                         for (Unit u : Groups.unit) {
                             if (u != null && u.type != null && u.team != null && !u.dead) {
@@ -852,8 +941,25 @@ public class MindustryHarness {
                         }
                         Vars.logicVars.update();
                         steps++;
+                        boolean yielded = false;
                         if (exec.yield) {
                             exec.yield = false;
+                            yielded = true;
+                        }
+                        if (traceMode) {
+                            int pcAfter = (int) exec.counter.numval;
+                            out.println("TRACE_STEP:" + steps + ":" + ticks + ":" + pcBefore + ":" + pcAfter);
+                            StringBuilder stateBuf = new StringBuilder();
+                            appendObservableCoreState(exec, traceMemPos, traceMemOut, stateBuf);
+                            String curTraceState = stateBuf.toString();
+                            if (!curTraceState.equals(prevTraceState)) {
+                                out.println("TRACE_STATE_BEGIN:" + steps + ":" + ticks + ":" + pcBefore);
+                                out.print(curTraceState);
+                                out.println("TRACE_STATE_END");
+                                prevTraceState = curTraceState;
+                            }
+                        }
+                        if (yielded) {
                             break;
                         }
                         accumulator--;

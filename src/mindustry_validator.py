@@ -426,6 +426,48 @@ def _parse_run_output(lines: list[str]) -> RunResult:
     )
 
 
+def _parse_trace_output(
+    lines: list[str],
+) -> Tuple[RunResult, list[Tuple[int, int, int, int]], list[Tuple[int, int, int, RunResult]]]:
+    """Parse TRACE output into (final_result, pc_steps, state_snapshots)."""
+    pc_steps: list[Tuple[int, int, int, int]] = []
+    snapshots: list[Tuple[int, int, int, RunResult]] = []
+    final_lines: list[str] = []
+    in_state = False
+    cur_meta: Tuple[int, int, int] = (0, 0, 0)
+    cur_block: list[str] = []
+
+    for line in lines:
+        if line.startswith("TRACE_STEP:"):
+            parts = line.split(":")
+            if len(parts) >= 5:
+                try:
+                    pc_steps.append((int(parts[1]), int(parts[2]), int(parts[3]), int(parts[4])))
+                except ValueError:
+                    pass
+        elif line.startswith("TRACE_STATE_BEGIN:"):
+            parts = line.split(":")
+            try:
+                cur_meta = (int(parts[1]), int(parts[2]), int(parts[3]))
+            except (IndexError, ValueError):
+                cur_meta = (0, 0, 0)
+            cur_block = []
+            in_state = True
+        elif line == "TRACE_STATE_END":
+            in_state = False
+            step_no, tick_no, _pc_before = cur_meta
+            snap_res = _parse_run_output(
+                cur_block + [f"RUN_OK:{step_no}", f"TICKS:{tick_no}"]
+            )
+            snapshots.append((cur_meta[0], cur_meta[1], cur_meta[2], snap_res))
+        elif in_state:
+            cur_block.append(line)
+        else:
+            final_lines.append(line)
+
+    return _parse_run_output(final_lines), pc_steps, snapshots
+
+
 class _MindustryDaemonClient:
     """Persistent Mindustry JVM daemon client for ultra-fast validation and execution."""
 
@@ -653,6 +695,31 @@ class _MindustryDaemonClient:
                 self._stop()
                 return None
 
+    def trace(
+        self, mlog_text: str, max_steps: int = 1000, timeout_sec: float = 30.0
+    ) -> Optional[Tuple[RunResult, list[Tuple[int, int, int, int]], list[Tuple[int, int, int, RunResult]]]]:
+        with self._lock:
+            if not self._ensure_started():
+                return None
+            try:
+                b64 = base64.b64encode(mlog_text.encode("utf-8")).decode("ascii")
+                cmd = f"TRACE {max_steps} logic {b64}\n".encode("utf-8")
+                self._proc.stdin.write(cmd)
+                self._proc.stdin.flush()
+                lines, timed_out = self._read_response(timeout_sec)
+                if timed_out:
+                    return (
+                        RunResult(False, {}, f"Execution timed out after {timeout_sec}s", text_buffer="", messages={}),
+                        [],
+                        [],
+                    )
+                if lines is None:
+                    return None
+                return _parse_trace_output(lines)
+            except Exception:
+                self._stop()
+                return None
+
 
 _DAEMON = _MindustryDaemonClient()
 atexit.register(_DAEMON._stop)
@@ -754,6 +821,54 @@ def run_with_mindustry(
         if not err:
             err = proc.stdout.strip()
         return RunResult(False, {}, err or f"Exited with return code {proc.returncode}", text_buffer="", messages={})
+
+
+def trace_with_mindustry(
+    mlog_text: str, max_steps: int = 1000, timeout_sec: float = 30.0
+) -> Tuple[RunResult, list[Tuple[int, int, int, int]], list[Tuple[int, int, int, RunResult]]]:
+    """Execute mlog text on Mindustry LExecutor and collect observable execution trace."""
+    reason = get_mindustry_unavailable_reason()
+    if reason:
+        return RunResult(False, {}, reason, text_buffer="", messages={}), [], []
+
+    cp = get_classpath()
+    java_bin = shutil.which("java")
+    if not cp or not java_bin:
+        return (
+            RunResult(False, {}, "Mindustry runtime classpath not available", text_buffer="", messages={}),
+            [],
+            [],
+        )
+
+    res = _DAEMON.trace(mlog_text, max_steps=max_steps, timeout_sec=timeout_sec)
+    if res is not None:
+        return res
+
+    try:
+        proc = subprocess.run(
+            _java_command(java_bin, cp, "--trace", str(max_steps)),
+            input=mlog_text,
+            text=True,
+            capture_output=True,
+            timeout=timeout_sec,
+        )
+    except subprocess.TimeoutExpired:
+        return (
+            RunResult(False, {}, f"Execution timed out after {timeout_sec}s", text_buffer="", messages={}),
+            [],
+            [],
+        )
+    except Exception as e:
+        return RunResult(False, {}, f"Subprocess error: {e}", text_buffer="", messages={}), [], []
+
+    if proc.returncode == 0:
+        return _parse_trace_output(proc.stdout.splitlines())
+    err = proc.stderr.strip() or proc.stdout.strip()
+    return (
+        RunResult(False, {}, err or f"Exited with return code {proc.returncode}", text_buffer="", messages={}),
+        [],
+        [],
+    )
 
 
 
