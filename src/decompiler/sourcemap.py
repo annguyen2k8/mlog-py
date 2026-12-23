@@ -471,6 +471,12 @@ class SourceMapEmitter:
                     self.emit_node(child, indent + 1)
 
         elif isinstance(node, FunctionDef):
+            from .content_resolver import (
+                content_aware_render_context,
+                is_content_aware_render,
+                is_content_shadowed,
+            )
+
             if self.debug and addrs:
                 c = format_mlog_address_comment(addrs)
                 if c:
@@ -485,8 +491,13 @@ class SourceMapEmitter:
                 self.emit_line(f"{prefix}    pass")
                 self._record_mapping(p_line, p_line, "Pass", PassNode())
             else:
-                for child in node.body:
-                    self.emit_node(child, indent + 1)
+                if is_content_aware_render() and is_content_shadowed(node):
+                    with content_aware_render_context(False):
+                        for child in node.body:
+                            self.emit_node(child, indent + 1)
+                else:
+                    for child in node.body:
+                        self.emit_node(child, indent + 1)
 
         else:
             line_no = self.current_line()

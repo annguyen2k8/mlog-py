@@ -6,7 +6,7 @@ SSOT: src.metadata.DSL_SYMBOLS and src.metadata.ALL_REGISTRY_ENUMS.
 """
 
 import ast
-from typing import Any, Iterable, List, Optional, Set, Union
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Union
 
 from ..metadata import ALL_REGISTRY_ENUMS, DSL_SYMBOLS
 
@@ -271,9 +271,15 @@ def collect_used_dsl_symbols(program: Any) -> Set[str]:
 class _LexicalScope:
     """Represents a single Python lexical scope for free-symbol analysis."""
 
-    def __init__(self, is_module: bool = False, is_class: bool = False) -> None:
+    def __init__(
+        self,
+        is_module: bool = False,
+        is_class: bool = False,
+        is_comprehension: bool = False,
+    ) -> None:
         self.is_module = is_module
         self.is_class = is_class
+        self.is_comprehension = is_comprehension
         self.param_names: Set[str] = set()
         self.assigned_names: Set[str] = set()
         self.assigned_so_far: Set[str] = set()
@@ -300,11 +306,130 @@ class _DSLSymbolASTVisitor(ast.NodeVisitor):
         self.module_scope = _LexicalScope(is_module=True)
         self.scope_stack: List[_LexicalScope] = [self.module_scope]
 
-    def _bind_name(self, name: str) -> None:
-        scope = self.scope_stack[-1]
-        scope.assigned_names.add(name)
-        if scope.is_module:
-            scope.assigned_so_far.add(name)
+    def visit(self, node: ast.AST) -> None:
+        handler = _AST_DISPATCH.get(type(node))
+        if handler is not None:
+            handler(self, node)
+            return
+        super().visit(node)
+
+    def _visit_noop(self, node: ast.AST) -> None:
+        return None
+
+    def _visit_module(self, node: ast.Module) -> None:
+        visit = self.visit
+        for stmt in node.body:
+            visit(stmt)
+
+    def _visit_expr_stmt(self, node: ast.Expr) -> None:
+        self.visit(node.value)
+
+    def _visit_return(self, node: ast.Return) -> None:
+        if node.value is not None:
+            self.visit(node.value)
+
+    def _visit_while(self, node: ast.While) -> None:
+        visit = self.visit
+        visit(node.test)
+        for stmt in node.body:
+            visit(stmt)
+        for stmt in node.orelse:
+            visit(stmt)
+
+    def _visit_binop(self, node: ast.BinOp) -> None:
+        self.visit(node.left)
+        self.visit(node.right)
+
+    def _visit_boolop(self, node: ast.BoolOp) -> None:
+        visit = self.visit
+        for v in node.values:
+            visit(v)
+
+    def _visit_compare(self, node: ast.Compare) -> None:
+        visit = self.visit
+        visit(node.left)
+        for comp in node.comparators:
+            visit(comp)
+
+    def _visit_unaryop(self, node: ast.UnaryOp) -> None:
+        self.visit(node.operand)
+
+    def _visit_call(self, node: ast.Call) -> None:
+        visit = self.visit
+        visit(node.func)
+        for arg in node.args:
+            visit(arg)
+        for kw in node.keywords:
+            visit(kw.value)
+
+    def _visit_attribute(self, node: ast.Attribute) -> None:
+        self.visit(node.value)
+
+    def _visit_subscript(self, node: ast.Subscript) -> None:
+        self.visit(node.value)
+        self.visit(node.slice)
+
+    def _visit_slice(self, node: ast.Slice) -> None:
+        if node.lower is not None:
+            self.visit(node.lower)
+        if node.upper is not None:
+            self.visit(node.upper)
+        if node.step is not None:
+            self.visit(node.step)
+
+    def _visit_ifexp(self, node: ast.IfExp) -> None:
+        self.visit(node.test)
+        self.visit(node.body)
+        self.visit(node.orelse)
+
+    def _visit_joinedstr(self, node: ast.JoinedStr) -> None:
+        visit = self.visit
+        for v in node.values:
+            visit(v)
+
+    def _visit_formattedvalue(self, node: ast.FormattedValue) -> None:
+        self.visit(node.value)
+        if node.format_spec is not None:
+            self.visit(node.format_spec)
+
+    def _visit_sequence(self, node: Any) -> None:
+        visit = self.visit
+        for elt in node.elts:
+            visit(elt)
+
+    def _visit_dict(self, node: ast.Dict) -> None:
+        visit = self.visit
+        for k in node.keys:
+            if k is not None:
+                visit(k)
+        for v in node.values:
+            visit(v)
+
+    def _visit_opt_value(self, node: Any) -> None:
+        if node.value is not None:
+            self.visit(node.value)
+
+    def _visit_delete(self, node: ast.Delete) -> None:
+        visit = self.visit
+        for target in node.targets:
+            visit(target)
+
+    def _visit_raise(self, node: ast.Raise) -> None:
+        if node.exc is not None:
+            self.visit(node.exc)
+        if node.cause is not None:
+            self.visit(node.cause)
+
+    def _visit_assert(self, node: ast.Assert) -> None:
+        self.visit(node.test)
+        if node.msg is not None:
+            self.visit(node.msg)
+
+    def _bind_name(self, name: str, scope: Optional[_LexicalScope] = None) -> None:
+        target_scope = scope if scope is not None else self.scope_stack[-1]
+        target_scope.assigned_names.add(name)
+        if target_scope.is_module:
+            target_scope.assigned_so_far.add(name)
 
     def _visit_func_def(self, node: Union[ast.FunctionDef, ast.AsyncFunctionDef]) -> None:
         enclosing = self.scope_stack[-1]
@@ -405,9 +530,81 @@ class _DSLSymbolASTVisitor(ast.NodeVisitor):
             self.visit(node.value)
         self.visit(node.target)
 
-    def visit_NamedExpr(self, node: ast.NamedExpr) -> None:
+    def visit_AugAssign(self, node: ast.AugAssign) -> None:
         self.visit(node.value)
         self.visit(node.target)
+
+    def visit_NamedExpr(self, node: ast.NamedExpr) -> None:
+        self.visit(node.value)
+        target = node.target
+        if type(target) is ast.Name:
+            target_scope = self.scope_stack[-1]
+            if target_scope.is_comprehension:
+                for s in reversed(self.scope_stack[:-1]):
+                    if not s.is_comprehension:
+                        target_scope = s
+                        break
+            self._bind_name(target.id, target_scope)
+        else:
+            self.visit(target)
+
+    def visit_If(self, node: ast.If) -> None:
+        self.visit(node.test)
+        scope = self.scope_stack[-1]
+        if not scope.is_module:
+            for stmt in node.body:
+                self.visit(stmt)
+            for stmt in node.orelse:
+                self.visit(stmt)
+            return
+
+        before = set(scope.assigned_so_far)
+        for stmt in node.body:
+            self.visit(stmt)
+        then_assigned = set(scope.assigned_so_far)
+
+        scope.assigned_so_far = set(before)
+        for stmt in node.orelse:
+            self.visit(stmt)
+        else_assigned = scope.assigned_so_far
+
+        scope.assigned_so_far = then_assigned | else_assigned
+
+    def _visit_try_stmt(self, node: Any) -> None:
+        scope = self.scope_stack[-1]
+        if not scope.is_module:
+            for stmt in node.body:
+                self.visit(stmt)
+            for handler in node.handlers:
+                self.visit(handler)
+            for stmt in node.orelse:
+                self.visit(stmt)
+            for stmt in node.finalbody:
+                self.visit(stmt)
+            return
+
+        before = set(scope.assigned_so_far)
+        for stmt in node.body:
+            self.visit(stmt)
+        for stmt in node.orelse:
+            self.visit(stmt)
+        success_assigned = set(scope.assigned_so_far)
+
+        handler_assigned: Set[str] = set()
+        for handler in node.handlers:
+            scope.assigned_so_far = set(before)
+            self.visit(handler)
+            handler_assigned.update(scope.assigned_so_far)
+
+        scope.assigned_so_far = success_assigned | handler_assigned
+        for stmt in node.finalbody:
+            self.visit(stmt)
+
+    def visit_Try(self, node: ast.Try) -> None:
+        self._visit_try_stmt(node)
+
+    def visit_TryStar(self, node: Any) -> None:
+        self._visit_try_stmt(node)
 
     def visit_For(self, node: ast.For) -> None:
         self.visit(node.iter)
@@ -455,7 +652,7 @@ class _DSLSymbolASTVisitor(ast.NodeVisitor):
         if generators:
             self.visit(generators[0].iter)
 
-        comp_scope = _LexicalScope()
+        comp_scope = _LexicalScope(is_comprehension=True)
         enclosing.children.append(comp_scope)
         self.scope_stack.append(comp_scope)
         try:
@@ -531,6 +728,69 @@ class _DSLSymbolASTVisitor(ast.NodeVisitor):
 
         _resolve(self.module_scope, set())
         return free
+
+
+_AST_DISPATCH: Dict[type, Callable[[_DSLSymbolASTVisitor, Any], None]] = {
+    ast.Constant: _DSLSymbolASTVisitor._visit_noop,
+    ast.Name: _DSLSymbolASTVisitor.visit_Name,
+    ast.Attribute: _DSLSymbolASTVisitor._visit_attribute,
+    ast.Call: _DSLSymbolASTVisitor._visit_call,
+    ast.BinOp: _DSLSymbolASTVisitor._visit_binop,
+    ast.Compare: _DSLSymbolASTVisitor._visit_compare,
+    ast.BoolOp: _DSLSymbolASTVisitor._visit_boolop,
+    ast.UnaryOp: _DSLSymbolASTVisitor._visit_unaryop,
+    ast.Expr: _DSLSymbolASTVisitor._visit_expr_stmt,
+    ast.Assign: _DSLSymbolASTVisitor.visit_Assign,
+    ast.AugAssign: _DSLSymbolASTVisitor.visit_AugAssign,
+    ast.AnnAssign: _DSLSymbolASTVisitor.visit_AnnAssign,
+    ast.NamedExpr: _DSLSymbolASTVisitor.visit_NamedExpr,
+    ast.Return: _DSLSymbolASTVisitor._visit_return,
+    ast.If: _DSLSymbolASTVisitor.visit_If,
+    ast.While: _DSLSymbolASTVisitor._visit_while,
+    ast.For: _DSLSymbolASTVisitor.visit_For,
+    ast.AsyncFor: _DSLSymbolASTVisitor.visit_AsyncFor,
+    ast.With: _DSLSymbolASTVisitor.visit_With,
+    ast.AsyncWith: _DSLSymbolASTVisitor.visit_AsyncWith,
+    ast.Try: _DSLSymbolASTVisitor.visit_Try,
+    ast.ExceptHandler: _DSLSymbolASTVisitor.visit_ExceptHandler,
+    ast.FunctionDef: _DSLSymbolASTVisitor.visit_FunctionDef,
+    ast.AsyncFunctionDef: _DSLSymbolASTVisitor.visit_AsyncFunctionDef,
+    ast.Lambda: _DSLSymbolASTVisitor.visit_Lambda,
+    ast.ClassDef: _DSLSymbolASTVisitor.visit_ClassDef,
+    ast.ListComp: _DSLSymbolASTVisitor.visit_ListComp,
+    ast.SetComp: _DSLSymbolASTVisitor.visit_SetComp,
+    ast.GeneratorExp: _DSLSymbolASTVisitor.visit_GeneratorExp,
+    ast.DictComp: _DSLSymbolASTVisitor.visit_DictComp,
+    ast.Global: _DSLSymbolASTVisitor.visit_Global,
+    ast.Nonlocal: _DSLSymbolASTVisitor.visit_Nonlocal,
+    ast.Module: _DSLSymbolASTVisitor._visit_module,
+    ast.Subscript: _DSLSymbolASTVisitor._visit_subscript,
+    ast.Slice: _DSLSymbolASTVisitor._visit_slice,
+    ast.IfExp: _DSLSymbolASTVisitor._visit_ifexp,
+    ast.JoinedStr: _DSLSymbolASTVisitor._visit_joinedstr,
+    ast.FormattedValue: _DSLSymbolASTVisitor._visit_formattedvalue,
+    ast.List: _DSLSymbolASTVisitor._visit_sequence,
+    ast.Tuple: _DSLSymbolASTVisitor._visit_sequence,
+    ast.Set: _DSLSymbolASTVisitor._visit_sequence,
+    ast.Dict: _DSLSymbolASTVisitor._visit_dict,
+    ast.Starred: _DSLSymbolASTVisitor._visit_opt_value,
+    ast.Await: _DSLSymbolASTVisitor._visit_opt_value,
+    ast.Yield: _DSLSymbolASTVisitor._visit_opt_value,
+    ast.YieldFrom: _DSLSymbolASTVisitor._visit_opt_value,
+    ast.Delete: _DSLSymbolASTVisitor._visit_delete,
+    ast.Raise: _DSLSymbolASTVisitor._visit_raise,
+    ast.Assert: _DSLSymbolASTVisitor._visit_assert,
+    ast.Pass: _DSLSymbolASTVisitor._visit_noop,
+    ast.Break: _DSLSymbolASTVisitor._visit_noop,
+    ast.Continue: _DSLSymbolASTVisitor._visit_noop,
+    ast.Import: _DSLSymbolASTVisitor._visit_noop,
+    ast.ImportFrom: _DSLSymbolASTVisitor._visit_noop,
+    ast.Load: _DSLSymbolASTVisitor._visit_noop,
+    ast.Store: _DSLSymbolASTVisitor._visit_noop,
+    ast.Del: _DSLSymbolASTVisitor._visit_noop,
+}
+if hasattr(ast, "TryStar"):
+    _AST_DISPATCH[ast.TryStar] = _DSLSymbolASTVisitor.visit_TryStar
 
 
 def extract_dsl_symbols_from_ast(code: str) -> Set[str]:

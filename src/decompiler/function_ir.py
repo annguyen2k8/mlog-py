@@ -76,6 +76,12 @@ class FunctionDef(StructuredNode):
         return [p.name if isinstance(p, Parameter) else str(p) for p in self.parameters]
 
     def to_python(self, indent: int = 0) -> str:
+        from .content_resolver import (
+            content_aware_render_context,
+            is_content_aware_render,
+            is_content_shadowed,
+        )
+
         prefix = "    " * indent
         params_str = ", ".join(self.param_names)
         lines = [f"{prefix}def {self.name}({params_str}):"]
@@ -83,8 +89,13 @@ class FunctionDef(StructuredNode):
         if not self.body:
             lines.append(f"{prefix}    pass")
         else:
-            for node in self.body:
-                lines.append(node.to_python(indent + 1))
+            if is_content_aware_render() and is_content_shadowed(self):
+                with content_aware_render_context(False):
+                    for node in self.body:
+                        lines.append(node.to_python(indent + 1))
+            else:
+                for node in self.body:
+                    lines.append(node.to_python(indent + 1))
 
         return "\n".join(lines)
 

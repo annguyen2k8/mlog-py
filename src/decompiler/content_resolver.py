@@ -38,36 +38,185 @@ def content_aware_render_context(enabled: bool) -> Iterator[None]:
         _CONTENT_AWARE_RENDER.reset(token)
 
 
+def _expr_reads_var(expr: object, var_name: str) -> bool:
+    """Return True if an Expression IR node reads *var_name*."""
+    if expr is None:
+        return False
+    cls_name = expr.__class__.__name__
+    if cls_name == "VariableExpr":
+        name = getattr(expr, "name", "")
+        return name == var_name or name.startswith(f"{var_name}.")
+    if cls_name == "CallExpr":
+        if getattr(expr, "func", "") == var_name:
+            return True
+        return any(_expr_reads_var(arg, var_name) for arg in getattr(expr, "args", ()))
+    if cls_name == "BinaryExpr":
+        return _expr_reads_var(getattr(expr, "left", None), var_name) or _expr_reads_var(
+            getattr(expr, "right", None), var_name
+        )
+    if cls_name == "UnaryExpr":
+        return _expr_reads_var(getattr(expr, "operand", None), var_name)
+    if cls_name == "UnknownExpr":
+        return getattr(expr, "raw_text", "") == var_name
+    if cls_name == "FormattedStringExpr":
+        return any(
+            hasattr(part, "to_python") and _expr_reads_var(part, var_name)
+            for part in getattr(expr, "parts", ())
+        )
+    if cls_name == "IfExpExpr":
+        return (
+            _expr_reads_var(getattr(expr, "test", None), var_name)
+            or _expr_reads_var(getattr(expr, "body", None), var_name)
+            or _expr_reads_var(getattr(expr, "orelse", None), var_name)
+        )
+    return False
+
+
 def _nodes_define_content(nodes: object) -> bool:
-    for node in (nodes or ()):  # type: ignore[attr-defined]
+    """Return True if *nodes* bind ``content`` in the current lexical scope."""
+    if not nodes:
+        return False
+    from .semantics import get_instruction_dest_vars
+
+    for node in nodes:  # type: ignore[attr-defined]
+        cls_name = node.__class__.__name__
+        if cls_name == "FunctionDef" or hasattr(node, "param_names"):
+            if getattr(node, "name", None) == "content":
+                return True
+            continue
         if getattr(node, "target", None) == "content":
             return True
-        if _nodes_define_content(getattr(node, "body", None)):
+        if cls_name == "InstructionNode":
+            instr = getattr(node, "instruction", None)
+            if instr is not None and "content" in get_instruction_dest_vars(instr):
+                return True
+        elif cls_name == "UnstructuredNode":
+            for instr in getattr(node, "instructions", ()) or ():
+                if instr is not None and "content" in get_instruction_dest_vars(instr):
+                    return True
+        elif cls_name == "IfNode":
+            if _nodes_define_content(getattr(node, "then_body", None)) or _nodes_define_content(
+                getattr(node, "else_body", None)
+            ):
+                return True
+        elif cls_name == "WhileNode":
+            if _nodes_define_content(getattr(node, "body", None)):
+                return True
+        else:
+            if _nodes_define_content(getattr(node, "body", None)):
+                return True
+            if _nodes_define_content(getattr(node, "then_body", None)):
+                return True
+            if _nodes_define_content(getattr(node, "else_body", None)):
+                return True
+    return False
+
+
+def _nodes_read_content(nodes: object) -> bool:
+    """Return True if *nodes* read ``content`` in the current lexical scope."""
+    if not nodes:
+        return False
+    from .semantics import get_instruction_read_vars
+
+    for node in nodes:  # type: ignore[attr-defined]
+        cls_name = node.__class__.__name__
+        if cls_name == "FunctionDef" or hasattr(node, "param_names"):
+            continue
+        if cls_name == "AssignNode":
+            if _expr_reads_var(getattr(node, "value", None), "content"):
+                return True
+        elif cls_name == "ExprStmtNode":
+            if _expr_reads_var(getattr(node, "expr", None), "content"):
+                return True
+        elif cls_name == "CallNode":
+            if getattr(node, "func_name", None) == "content":
+                return True
+            if any(_expr_reads_var(a, "content") for a in (getattr(node, "args", ()) or ())):
+                return True
+        elif cls_name == "ReturnNode":
+            if _expr_reads_var(getattr(node, "value", None), "content"):
+                return True
+        elif cls_name == "IfNode":
+            if _expr_reads_var(getattr(node, "condition_expr", None), "content"):
+                return True
+            if _nodes_read_content(getattr(node, "then_body", None)) or _nodes_read_content(
+                getattr(node, "else_body", None)
+            ):
+                return True
+        elif cls_name == "WhileNode":
+            if _expr_reads_var(getattr(node, "condition_expr", None), "content"):
+                return True
+            if _nodes_read_content(getattr(node, "body", None)):
+                return True
+        elif cls_name == "InstructionNode":
+            instr = getattr(node, "instruction", None)
+            if instr is not None and "content" in get_instruction_read_vars(
+                instr, getattr(node, "defined_variables", None)
+            ):
+                return True
+        elif cls_name == "UnstructuredNode":
+            dvars = getattr(node, "defined_variables", None)
+            for instr in getattr(node, "instructions", ()) or ():
+                if instr is not None and "content" in get_instruction_read_vars(instr, dvars):
+                    return True
+    return False
+
+
+def _any_function_defines_content(functions: object) -> bool:
+    for func in (functions or ()):  # type: ignore[attr-defined]
+        if getattr(func, "name", None) == "content":
             return True
-        if _nodes_define_content(getattr(node, "then_body", None)):
-            return True
-        if _nodes_define_content(getattr(node, "else_body", None)):
+        if _nodes_define_content(getattr(func, "body", None)):
             return True
     return False
 
 
 def is_content_shadowed(program: object) -> bool:
-    """Return True if *program* defines or binds a variable named ``content``."""
+    """Return True if *program* (or a FunctionDef scope) shadows ``content``.
+
+    - For a ``FunctionDef``, checks whether ``content`` is shadowed by the
+      function's name, parameters, or local bindings in its own body.
+    - For a ``FunctionProgram`` or ``StructuredProgram``, checks module-scope
+      bindings (``defined_variables``, top-level ``def content``, and
+      module-level statements), without letting a function's private parameter
+      or local variable suppress ``content_aware`` in module scope or
+      unrelated functions. Conservatively treats module scope as shadowed if a
+      function writes ``content`` and module scope reads ``content`` as a
+      variable.
+    """
+    if program is None:
+        return False
+
+    if hasattr(program, "param_names"):
+        if getattr(program, "name", None) == "content":
+            return True
+        if "content" in (getattr(program, "param_names", ()) or ()):
+            return True
+        return _nodes_define_content(getattr(program, "body", None))
+
     defined = getattr(program, "defined_variables", None)
     if defined and "content" in defined:
         return True
-    if _nodes_define_content(getattr(program, "global_statements", None)):
-        return True
-    if _nodes_define_content(getattr(program, "body", None)):
-        return True
-    for func in getattr(program, "functions", ()) or ():
-        if getattr(func, "name", None) == "content":
+
+    functions = getattr(program, "functions", None)
+    if functions:
+        for func in functions:
+            if getattr(func, "name", None) == "content":
+                return True
+
+    if hasattr(program, "global_statements"):
+        global_stmts = getattr(program, "global_statements", None)
+        if _nodes_define_content(global_stmts):
             return True
-        if "content" in (getattr(func, "param_names", ()) or ()):
-            return True
-        if _nodes_define_content(getattr(func, "body", None)):
-            return True
-    return False
+        if functions and _any_function_defines_content(functions):
+            if _nodes_read_content(global_stmts):
+                return True
+            for func in functions:
+                if not is_content_shadowed(func) and _nodes_read_content(getattr(func, "body", None)):
+                    return True
+        return False
+
+    return _nodes_define_content(getattr(program, "body", None))
 
 
 def _get_token_index() -> Dict[str, Tuple[ContentDef, ...]]:
