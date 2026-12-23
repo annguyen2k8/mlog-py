@@ -76,6 +76,39 @@ MLOG_TO_PY_BINARY_OPS = {
 }
 
 
+def unescape_mlog_string(token: str) -> str:
+    """Unescape an MLOG string literal token (strips outer quotes if present)."""
+    inner = (
+        token[1:-1]
+        if (len(token) >= 2 and token.startswith('"') and token.endswith('"'))
+        else token
+    )
+    if "\\" not in inner:
+        return inner
+    out: List[str] = []
+    i = 0
+    n = len(inner)
+    while i < n:
+        ch = inner[i]
+        if ch == "\\" and i + 1 < n:
+            nxt = inner[i + 1]
+            if nxt == "n":
+                out.append("\n")
+                i += 2
+                continue
+            if nxt == '"':
+                out.append('"')
+                i += 2
+                continue
+            if nxt == "\\":
+                out.append("\\")
+                i += 2
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 class Expr(ABC):
     """Base class for all expression nodes."""
 
@@ -151,8 +184,6 @@ class ConstantExpr(Expr):
                 return f'raw("{self.value}")'
             if self.value.startswith("@"):
                 return repr(self.value)
-            if self.value.startswith('"') and self.value.endswith('"'):
-                return self.value
             # Normal string literal with canonical double quotes
             escaped = self.value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
             return f'"{escaped}"'
@@ -194,6 +225,8 @@ class UnaryExpr(Expr):
 
     @property
     def precedence(self) -> int:
+        if self.op == "not":
+            return PREC_LOGICAL_NOT
         return PREC_UNARY
 
     @property
@@ -215,6 +248,9 @@ class UnaryExpr(Expr):
         if self.op.isalpha():
             return f"{self.op} {inner}"
         return f"{self.op}{inner}"
+
+
+_COMPARISON_OPS = frozenset({"==", "!=", "<", "<=", ">", ">=", "is", "is not"})
 
 
 @dataclass(frozen=True)
@@ -241,16 +277,31 @@ class BinaryExpr(Expr):
         return self.left.has_side_effects or self.right.has_side_effects
 
     def to_python(self) -> str:
-        # Left operand: parenthesize if strictly lower precedence
+        # Left operand: parenthesize if strictly lower precedence, if '**' over
+        # unary op (in Python -x ** 2 means -(x ** 2)), or if nested inside a
+        # comparison (Python chains unparenthesized comparisons).
         left_str = self.left.to_python()
-        if self.left.precedence < self.precedence or (self.op == "**" and self.left.precedence == self.precedence):
+        is_neg_const_left = (
+            isinstance(self.left, ConstantExpr)
+            and isinstance(self.left.value, (int, float))
+            and not isinstance(self.left.value, bool)
+            and (self.left.value < 0 or self.left.raw_str.startswith("-"))
+        )
+        if (
+            self.left.precedence < self.precedence
+            or (self.op == "**" and (self.left.precedence == self.precedence or isinstance(self.left, UnaryExpr) or is_neg_const_left))
+            or (self.op in _COMPARISON_OPS and self.left.precedence <= self.precedence)
+        ):
             left_str = f"({left_str})"
 
-        # Right operand: parenthesize if lower precedence, or equal precedence for non-associative ops
+        # Right operand: parenthesize if lower precedence, or equal precedence
+        # for non-associative ops and chained comparison operators.
         right_str = self.right.to_python()
         if self.right.precedence < self.precedence:
             right_str = f"({right_str})"
-        elif self.right.precedence == self.precedence and self.op in ("-", "/", "//", "%", "**", "<<", ">>"):
+        elif self.right.precedence == self.precedence and (
+            self.op in ("-", "/", "//", "%", "**", "<<", ">>") or self.op in _COMPARISON_OPS
+        ):
             right_str = f"({right_str})"
 
         return f"{left_str} {self.op} {right_str}"
@@ -431,28 +482,28 @@ def parse_operand_to_expr(token: str) -> Expr:
 
     # String literal in quotes
     if token.startswith('"') and token.endswith('"'):
-        return ConstantExpr(value=token[1:-1], raw_str=token)
+        return ConstantExpr(value=unescape_mlog_string(token), raw_str=token)
 
-    # Integer
+    from .semantics import parse_mlog_float, parse_mlog_int
+
+    # Integer (within signed 64-bit Mindustry/compiler literal bounds)
+    int_val = parse_mlog_int(token)
+    if int_val is not None:
+        return ConstantExpr(value=int_val, raw_str=token)
     if token.isdigit() or (token.startswith("-") and token[1:].isdigit()):
-        try:
-            return ConstantExpr(value=int(token), raw_str=token)
-        except ValueError:
-            pass
+        return CallExpr("raw", [ConstantExpr(value=token, raw_str=f'"{token}"')])
 
-    # Floating point
-    try:
-        val = float(token)
-        return ConstantExpr(value=val, raw_str=token)
-    except ValueError:
-        pass
+    # Finite floating point (rejects Python-only 'inf', 'nan', '1_000', '1e999')
+    float_val = parse_mlog_float(token)
+    if float_val is not None:
+        return ConstantExpr(value=float_val, raw_str=token)
 
     # Mindustry builtin constant token like @unit, @time
     if token.startswith("@"):
         return ConstantExpr(value=token, raw_str=token)
 
     import keyword
-    if keyword.iskeyword(token) or token in ("None", "True", "False"):
+    if keyword.iskeyword(token) or token in ("None", "True", "False") or not token.isidentifier():
         return CallExpr("raw", [ConstantExpr(value=token, raw_str=f'"{token}"')])
 
     # Valid identifier

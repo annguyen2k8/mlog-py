@@ -25,8 +25,23 @@ from .semantics import (
     get_instruction_dest_vars,
     get_instruction_read_vars as sem_get_instruction_read_vars,
 )
-from .structured_ir import AssignNode, IfNode, StructuredNode, WhileNode
+from .structured_ir import AssignNode, IfNode, StructuredNode, UnstructuredNode, WhileNode
 from .structurer import CFGStructurer
+
+
+def _has_unstructured_jumps(nodes: List[StructuredNode]) -> bool:
+    """Return True if any UnstructuredNode in *nodes* contains a jump instruction."""
+    for n in nodes:
+        if isinstance(n, UnstructuredNode):
+            if any(instr.is_jump for instr in n.instructions):
+                return True
+        elif isinstance(n, IfNode):
+            if _has_unstructured_jumps(n.then_body) or _has_unstructured_jumps(n.else_body):
+                return True
+        elif isinstance(n, WhileNode):
+            if _has_unstructured_jumps(n.body):
+                return True
+    return False
 
 
 @dataclass
@@ -60,19 +75,15 @@ class FunctionCandidate:
 
 def is_special_register(var: str) -> bool:
     """Return True if var is a Mindustry special register or literal."""
+    from .semantics import is_numeric_literal
+
     if var.startswith("@"):
         return True
     if var in ("true", "false", "null"):
         return True
     if var.startswith("__ret"):
         return True
-    # Numeric literal check
-    try:
-        float(var)
-        return True
-    except ValueError:
-        pass
-    return False
+    return is_numeric_literal(var)
 
 
 def get_instruction_read_vars(
@@ -158,6 +169,40 @@ class FunctionAnalyzer:
         if not global_structured:
             is_fully_structured = False
             unstructured_reasons.extend(global_reasons)
+
+        # Preserve raw jump address validity across function boundaries:
+        # 1. If instructions in [1, global_start_addr) exist outside all detected
+        #    function ranges, global jumps targeting them would lose their target.
+        # 2. If global_statements contain raw jumps in UnstructuredNodes, function
+        #    definitions before them shift global addresses.
+        # 3. If a function after entry 1 contains raw jumps in UnstructuredNodes,
+        #    preceding functions can shift its start address.
+        covered_fn_addrs = {
+            addr
+            for fs, fe in fn_address_ranges
+            for addr in range(fs, fe + 1)
+        }
+        has_preamble_gap = (
+            main_entry_jump_addr == 0
+            and global_start_addr > 1
+            and any(a not in covered_fn_addrs for a in range(1, global_start_addr))
+        )
+        has_global_unstr_jumps = _has_unstructured_jumps(global_statements)
+        has_shifted_fn_unstr_jumps = any(
+            _has_unstructured_jumps(fn.body)
+            and (fn.entry_address > 1 or len(recovered_functions) > 1)
+            for fn in recovered_functions
+        )
+        if has_preamble_gap or has_global_unstr_jumps or has_shifted_fn_unstr_jumps:
+            structurer = CFGStructurer(self.cfg)
+            structured = structurer.structure(recover_expressions=True)
+            return FunctionProgram(
+                functions=[],
+                global_statements=structured.body,
+                is_fully_structured=structured.is_fully_structured,
+                unstructured_reasons=structured.unstructured_reasons,
+                instruction_by_address=self.instr_by_addr,
+            )
 
         return FunctionProgram(
             functions=recovered_functions,
@@ -297,59 +342,6 @@ class FunctionAnalyzer:
                         )
                         candidates.append(cand)
                         discovered_entries.add(fn_entry)
-
-        # -------------------------------------------------------------------
-        # Convention 3: Void Terminal Procedures
-        # -------------------------------------------------------------------
-        if preamble_jump_addr == 0 and global_start_addr > 1:
-            curr_entry = 1
-            while curr_entry < global_start_addr:
-                if curr_entry in discovered_entries:
-                    c = next(c for c in candidates if c.entry_address == curr_entry)
-                    curr_entry = c.end_address + 1
-                    continue
-
-                proc_end = curr_entry
-                found_terminal = False
-                while proc_end < global_start_addr:
-                    pi = self.instr_by_addr[proc_end]
-                    if pi.opcode in ("end", "stop"):
-                        found_terminal = True
-                        break
-                    proc_end += 1
-
-                if not found_terminal:
-                    curr_entry += 1
-                    continue
-
-                main_callers = [
-                    i for i in self.instructions
-                    if i.address >= global_start_addr
-                    and i.is_jump
-                    and i.jump_type.name == "UNCONDITIONAL"
-                    and i.jump_target == curr_entry
-                ]
-                if main_callers:
-                    cand = FunctionCandidate(
-                        name=f"proc_{curr_entry}",
-                        entry_address=curr_entry,
-                        end_address=min(proc_end, global_start_addr - 1),
-                        return_addresses=[proc_end] if proc_end < global_start_addr else [],
-                        convention="terminal",
-                    )
-                    for caller in main_callers:
-                        cand.call_sites.append(
-                            CallSiteInfo(
-                                call_jump_address=caller.address,
-                                target_entry_address=curr_entry,
-                                return_site_address=caller.address + 1,
-                            )
-                        )
-                    candidates.append(cand)
-                    discovered_entries.add(curr_entry)
-                    curr_entry = cand.end_address + 1
-                else:
-                    curr_entry += 1
 
         # Post-process candidates: expand end_address to include duplicate fallback returns
         for cand in candidates:

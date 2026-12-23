@@ -130,6 +130,12 @@ def tokenize_mlog_line(line: str) -> List[str]:
                 raise ValidationError("Unterminated string literal", 0, line)
             tokens.append(line[start:i])
         else:
+            if line[i] == ";":
+                raise ValidationError(
+                    "Semicolon ';' statement separators are not supported; place each instruction on its own line",
+                    0,
+                    line,
+                )
             start = i
             while i < n and line[i] not in (" ", "\t", "#", ";"):
                 i += 1

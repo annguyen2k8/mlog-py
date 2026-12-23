@@ -16,6 +16,7 @@ Distinguishes between:
 
 import ast
 import keyword
+import math
 from enum import Enum
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
@@ -48,15 +49,50 @@ def is_special_constant(token: str) -> bool:
     return token.startswith("@")
 
 
-def is_numeric_literal(token: str) -> bool:
-    """Check if token is a valid integer or float literal."""
-    if token.isdigit() or (token.startswith("-") and token[1:].isdigit()):
-        return True
+_MIN_INT64 = -(1 << 63)
+_MAX_INT64 = (1 << 63) - 1
+
+
+def parse_mlog_int(token: str) -> Optional[int]:
+    """Parse *token* as a signed 64-bit Mindustry integer literal, or return None."""
+    if not token or "_" in token:
+        return None
+    if not (token.isdigit() or (token.startswith("-") and token[1:].isdigit())):
+        return None
     try:
-        float(token)
-        return True
+        val = int(token)
     except ValueError:
+        return None
+    if val < _MIN_INT64 or val > _MAX_INT64:
+        return None
+    return val
+
+
+def parse_mlog_float(token: str) -> Optional[float]:
+    """Parse *token* as a finite Mindustry numeric literal, or return None.
+
+    Mindustry ``Strings.parseDouble`` rejects underscores (``1_000``) and words
+    like ``inf``/``nan`` as numeric constants; non-finite values are never valid
+    Python float literals.
+    """
+    if not token or "_" in token:
+        return None
+    try:
+        val = float(token)
+    except ValueError:
+        return None
+    if not math.isfinite(val):
+        return None
+    return val
+
+
+def is_numeric_literal(token: str) -> bool:
+    """Check if token is a valid finite integer or float literal."""
+    if "_" in token:
         return False
+    if token.isdigit() or (token.startswith("-") and token[1:].isdigit()):
+        return parse_mlog_int(token) is not None
+    return parse_mlog_float(token) is not None
 
 
 def is_string_literal(token: str) -> bool:
@@ -261,7 +297,14 @@ def collect_program_defined_variables(instructions: Iterable[MlogInstruction]) -
     defined: Set[str] = set()
     for instr in instructions:
         for var in get_instruction_dest_vars(instr):
-            if var.isidentifier() and not var.startswith("@") and var not in ("true", "false", "null"):
+            if (
+                var
+                and not var.startswith("@")
+                and not is_string_literal(var)
+                and not is_numeric_literal(var)
+                and not is_mlog_color_literal(var)
+                and var not in ("true", "false", "null")
+            ):
                 defined.add(var)
     return defined
 
@@ -363,6 +406,11 @@ def format_semantic_argument(
         if arg_idx == 2 and args and args[0] == "color" and is_mlog_color_literal(arg):
             return f"raw({arg!r})"
 
+    # MLog color literals (%RRGGBB, %RRGGBBAA, %[name]) are numeric constants
+    # and must stay bare via raw() rather than becoming Python string literals.
+    if is_mlog_color_literal(arg):
+        return f"raw({arg!r})"
+
     import keyword
     if keyword.iskeyword(arg) or arg in ("None", "True", "False"):
         return f'raw("{arg}")'
@@ -418,7 +466,9 @@ def format_semantic_argument(
 
     # 5. Determine semantic role from metadata SSOT
     if defined_variables is not None and arg in defined_variables:
-        return arg
+        if arg.isidentifier():
+            return arg
+        return f"raw({arg!r})"
 
     role = get_argument_semantic_role(opcode, arg_idx, args)
 
@@ -439,5 +489,6 @@ def format_semantic_argument(
     if is_safe_inline_expression(arg):
         return arg
 
-    return quote_string_literal(arg)
+    # Bare non-identifier operand token (e.g. hyphenated MLOG variable 'my-var').
+    return f"raw({arg!r})"
 

@@ -15,7 +15,15 @@ def is_python_keyword(name: str) -> bool:
     """Check if name is a Python reserved keyword or literal that cannot be assigned to."""
     return keyword.iskeyword(name) or name in ("None", "True", "False")
 
-from .semantics import format_semantic_argument, UNARY_LOGIC_OPS
+from .semantics import (
+    UNARY_LOGIC_OPS,
+    format_semantic_argument,
+    is_mlog_color_literal,
+    is_numeric_literal,
+    is_string_literal,
+    parse_mlog_float,
+    quote_string_literal,
+)
 
 
 # Mapping of Mindustry logic comparison operators to Python operators
@@ -53,10 +61,8 @@ def is_compiler_temporary(name: str) -> bool:
 
 def is_zero_operand(token: str) -> bool:
     """Return True for numeric zero operands used as canonical dummy arguments."""
-    try:
-        return float(token) == 0.0
-    except (TypeError, ValueError):
-        return False
+    val = parse_mlog_float(token)
+    return val is not None and val == 0.0
 
 
 def is_canonical_zero_operand(token: str) -> bool:
@@ -92,8 +98,12 @@ def format_operand(op: str) -> str:
         # A bare @ token is a Mindustry register/property, not a Python string.
         # raw() is the compiler's escape hatch for emitting it as a bare operand.
         return f'raw("{op}")'
+    if is_mlog_color_literal(op):
+        return f"raw({op!r})"
     if is_python_keyword(op):
         return f'raw("{op}")'
+    if not op.isidentifier() and not is_numeric_literal(op) and not is_string_literal(op):
+        return f"raw({op!r})"
     return op
 
 
@@ -417,7 +427,7 @@ def instruction_to_python(
         addr = format_semantic_argument("read", 2, args[2], defined_variables, args)
         if dest.isidentifier() and not dest.startswith("@") and not is_python_keyword(dest):
             return f"{dest} = read({cell}, {addr})"
-        return f'read({cell}, {addr}, dest="{dest}")'
+        return f'read({cell}, {addr}, dest={quote_string_literal(dest)})'
 
     if op == "sensor" and len(args) == 3:
         dest = args[0]
@@ -425,14 +435,14 @@ def instruction_to_python(
         prop = format_semantic_argument("sensor", 2, args[2], defined_variables, args)
         if dest.isidentifier() and not dest.startswith("@") and not is_python_keyword(dest):
             return f"{dest} = sensor({block}, {prop})"
-        return f'sensor({block}, {prop}, dest="{dest}")'
+        return f'sensor({block}, {prop}, dest={quote_string_literal(dest)})'
 
     if op == "getlink" and len(args) == 2:
         dest = args[0]
         idx = format_semantic_argument("getlink", 1, args[1], defined_variables, args)
         if dest.isidentifier() and not dest.startswith("@") and not is_python_keyword(dest):
             return f"{dest} = getlink({idx})"
-        return f'getlink("{dest}", {idx})'
+        return f'getlink({quote_string_literal(dest)}, {idx})'
 
     if op == "lookup" and len(args) == 3:
         dest = args[1]
@@ -440,36 +450,36 @@ def instruction_to_python(
         idx = format_semantic_argument("lookup", 2, args[2], defined_variables, args)
         if dest.isidentifier() and not dest.startswith("@") and not is_python_keyword(dest):
             return f"{dest} = lookup({type_}, {idx})"
-        return f'lookup({type_}, "{dest}", {idx})'
+        return f'lookup({type_}, {quote_string_literal(dest)}, {idx})'
 
     if op == "packcolor" and len(args) == 5:
         dest = args[0]
-        if dest.isidentifier() and not dest.startswith("@"):
+        if dest.isidentifier() and not dest.startswith("@") and not is_python_keyword(dest):
             params = [format_semantic_argument("packcolor", i, args[i], defined_variables, args) for i in range(1, 5)]
             return f"{dest} = packcolor({', '.join(params)})"
 
     if op == "radar" and len(args) >= 7:
         dest = args[6]
-        if dest.isidentifier() and not dest.startswith("@"):
+        if dest.isidentifier() and not dest.startswith("@") and not is_python_keyword(dest):
             params = [format_semantic_argument("radar", i, args[i], defined_variables, args) for i in range(6)]
             return f"{dest} = radar({', '.join(params)})"
 
     if op == "uradar":
         if len(args) == 7:
             dest = args[6]
-            if dest.isidentifier() and not dest.startswith("@"):
+            if dest.isidentifier() and not dest.startswith("@") and not is_python_keyword(dest):
                 params = [format_semantic_argument("uradar", i, args[i], defined_variables, args) for i in (0, 1, 2, 3, 5)]
                 return f"{dest} = uradar({', '.join(params)})"
         elif len(args) == 6:
             dest = args[5]
-            if dest.isidentifier() and not dest.startswith("@"):
+            if dest.isidentifier() and not dest.startswith("@") and not is_python_keyword(dest):
                 params = [format_semantic_argument("uradar", i, args[i], defined_variables, args) for i in range(5)]
                 return f"{dest} = uradar({', '.join(params)})"
 
 
     if op == "select" and len(args) == 6:
         dest = args[0]
-        if dest.isidentifier() and not dest.startswith("@"):
+        if dest.isidentifier() and not dest.startswith("@") and not is_python_keyword(dest):
             cond = args[1]
             c0 = format_semantic_argument("select", 2, args[2], defined_variables, args)
             c1 = format_semantic_argument("select", 3, args[3], defined_variables, args)
@@ -505,31 +515,44 @@ def instruction_to_python(
         locate = args[0]
         out_x, out_y, out_found, out_build = args[4], args[5], args[6], args[7]
         is_temp = is_compiler_temporary(out_build)
-        targets = f"{out_x}, {out_y}, {out_found}" if is_temp else f"{out_x}, {out_y}, {out_found}, {out_build}"
-        if locate == "building":
-            group = format_semantic_argument("ulocate", 1, args[1], defined_variables, args)
-            enemy = format_semantic_argument("ulocate", 2, args[2], defined_variables, args)
-            return f"{targets} = ulocate.building({group}, {enemy})"
-        elif locate == "ore":
-            ore = format_semantic_argument("ulocate", 3, args[3], defined_variables, args)
-            return f"{targets} = ulocate.ore({ore})"
-        elif locate == "spawn":
-            enemy = args[2]
-            if enemy in ("false", "0", "False"):
-                return f"{targets} = ulocate.spawn(enemy=False)"
-            return f"{targets} = ulocate.spawn()"
-        elif locate == "damaged":
-            return f"{targets} = ulocate.damaged()"
+        checked_targets = (out_x, out_y, out_found) if is_temp else (out_x, out_y, out_found, out_build)
+        all_assignable = all(
+            t.isidentifier() and not t.startswith("@") and not is_python_keyword(t)
+            for t in checked_targets
+        )
+        if all_assignable:
+            targets = f"{out_x}, {out_y}, {out_found}" if is_temp else f"{out_x}, {out_y}, {out_found}, {out_build}"
+            if locate == "building":
+                group = format_semantic_argument("ulocate", 1, args[1], defined_variables, args)
+                enemy = format_semantic_argument("ulocate", 2, args[2], defined_variables, args)
+                return f"{targets} = ulocate.building({group}, {enemy})"
+            elif locate == "ore":
+                ore = format_semantic_argument("ulocate", 3, args[3], defined_variables, args)
+                return f"{targets} = ulocate.ore({ore})"
+            elif locate == "spawn":
+                enemy = args[2]
+                if enemy in ("false", "0", "False"):
+                    return f"{targets} = ulocate.spawn(enemy=False)"
+                return f"{targets} = ulocate.spawn()"
+            elif locate == "damaged":
+                return f"{targets} = ulocate.damaged()"
+        formatted_ulocate = [
+            f"raw({arg!r})"
+            if (idx >= 4 and is_compiler_temporary(arg))
+            else format_semantic_argument("ulocate", idx, arg, defined_variables, args)
+            for idx, arg in enumerate(args)
+        ]
+        return f"ulocate({', '.join(formatted_ulocate)})"
 
     if op == "spawn" and len(args) == 7:
         dest = args[5]
-        if dest.isidentifier() and not dest.startswith("@"):
+        if dest.isidentifier() and not dest.startswith("@") and not is_python_keyword(dest):
             params = [format_semantic_argument("spawn", i, args[i], defined_variables, args) for i in (0, 1, 2, 3, 4, 6)]
             return f"{dest} = spawn({', '.join(params)})"
 
     if op == "bullet" and len(args) == 13:
         dest = args[0]
-        if dest.isidentifier() and not dest.startswith("@"):
+        if dest.isidentifier() and not dest.startswith("@") and not is_python_keyword(dest):
             params = [format_semantic_argument("bullet", i, args[i], defined_variables, args) for i in range(1, len(args))]
             return f"{dest} = bullet({', '.join(params)})"
 
@@ -537,25 +560,27 @@ def instruction_to_python(
         type_ = format_semantic_argument("message", 0, args[0], defined_variables, args)
         duration = format_semantic_argument("message", 1, args[1], defined_variables, args)
         out_success = args[2]
-        if out_success != "@wait" and out_success.isidentifier():
-            return f"{out_success} = message({type_}, {duration})"
-        elif duration == "3":
-            return f"message({type_})"
-        else:
+        if out_success == "@wait":
+            if duration == "3":
+                return f"message({type_})"
             return f"message({type_}, {duration})"
+        if out_success.isidentifier() and not out_success.startswith("@") and not is_python_keyword(out_success):
+            return f"{out_success} = message({type_}, {duration})"
+        out_arg = format_semantic_argument("message", 2, out_success, defined_variables, args)
+        return f"message({type_}, {duration}, {out_arg})"
 
     if op == "cutscene" and len(args) == 5:
         action = args[0]
         if action == "active":
             dest = args[1]
-            if dest.isidentifier() and not dest.startswith("@"):
+            if dest.isidentifier() and not dest.startswith("@") and not is_python_keyword(dest):
                 return f"{dest} = cutscene.active()"
-            return f"cutscene.active({dest})"
+            return f"cutscene.active({quote_string_literal(dest)})"
         elif action in ("getHud", "get_hud"):
             dest = args[1]
-            if dest.isidentifier() and not dest.startswith("@"):
+            if dest.isidentifier() and not dest.startswith("@") and not is_python_keyword(dest):
                 return f"{dest} = cutscene.get_hud()"
-            return f"cutscene.get_hud({dest})"
+            return f"cutscene.get_hud({quote_string_literal(dest)})"
         elif action == "pan":
             x = format_semantic_argument("cutscene", 1, args[1], defined_variables, args)
             y = format_semantic_argument("cutscene", 2, args[2], defined_variables, args)
@@ -663,7 +688,7 @@ class AssignNode(StructuredNode):
         prefix = "    " * indent
         val_str = self.value.to_python() if hasattr(self.value, "to_python") else str(self.value)
         if not self.target.isidentifier() or self.target.startswith("@") or is_python_keyword(self.target):
-            return f'{prefix}set("{self.target}", {val_str})'
+            return f"{prefix}set({quote_string_literal(self.target)}, {val_str})"
         return f"{prefix}{self.target} = {val_str}"
 
 

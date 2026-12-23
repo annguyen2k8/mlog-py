@@ -29,6 +29,7 @@ from .instruction import MlogInstruction
 from .semantics import (
     UNARY_LOGIC_OPS,
     collect_program_defined_variables,
+    get_instruction_dest_vars,
     get_instruction_read_vars,
 )
 from .structured_ir import (
@@ -112,6 +113,7 @@ class CFGStructurer:
         self._loop_latch_plans: Dict[int, _LoopLatchPlan] = {}
         self._allow_epilogue_continue: bool = True
         self._used_epilogue_duplication: bool = False
+        self._address_shift_positions: List[int] = []
         self.is_reducible = True
         self.unstructured_reasons: List[str] = []
 
@@ -326,6 +328,7 @@ class CFGStructurer:
         try:
             self._allow_epilogue_continue = True
             self._used_epilogue_duplication = False
+            self._address_shift_positions = []
             body = self._structure_range(
                 start_address=self._entry_address,
                 stop_address=self._stop_address,
@@ -341,12 +344,31 @@ class CFGStructurer:
                 self._loop_latch_plans.clear()
                 self._allow_epilogue_continue = False
                 self._used_epilogue_duplication = False
+                self._address_shift_positions = []
                 body = self._structure_range(
                     start_address=self._entry_address,
                     stop_address=self._stop_address,
                     loop_stack=[],
                 )
                 has_unstructured = self._has_unstructured_nodes(body)
+            if (has_unstructured or self._has_non_return_counter_write()) and self._has_unsafe_address_shift(body):
+                region_instrs = self._region_instructions()
+                inner_reasons = self._collect_unstructured_reasons(body)
+                detail = f" ({'; '.join(inner_reasons)})" if inner_reasons else ""
+                reason = f"Structured control flow shifts raw jump addresses in unstructured region{detail}"
+                return StructuredProgram(
+                    body=[
+                        UnstructuredNode(
+                            reason=reason,
+                            instructions=region_instrs,
+                            defined_variables=self.defined_variables,
+                        )
+                    ],
+                    is_fully_structured=False,
+                    unstructured_reasons=[reason],
+                    instruction_by_address={i.address: i for i in region_instrs},
+                    defined_variables=self.defined_variables,
+                )
             region_instrs = self._region_instructions()
             prog = StructuredProgram(
                 body=body,
@@ -389,6 +411,104 @@ class CFGStructurer:
                 if self._has_unstructured_nodes(n.body):
                     return True
         return False
+
+    def _collect_unstructured_jump_refs(self, nodes: List[StructuredNode]) -> Tuple[int, bool]:
+        """Return (max_in_bounds_ref_addr, has_eof_jump) for raw jumps in UnstructuredNodes."""
+        max_ref = -1
+        has_eof = False
+
+        def walk(ns: List[StructuredNode]) -> None:
+            nonlocal max_ref, has_eof
+            for n in ns:
+                if isinstance(n, UnstructuredNode):
+                    for instr in n.instructions:
+                        if instr.is_jump and instr.jump_target is not None:
+                            max_ref = max(max_ref, instr.address)
+                            if instr.jump_target >= self.n_instructions:
+                                has_eof = True
+                            else:
+                                max_ref = max(max_ref, instr.jump_target)
+                elif isinstance(n, IfNode):
+                    walk(n.then_body)
+                    walk(n.else_body)
+                elif isinstance(n, WhileNode):
+                    walk(n.body)
+
+        walk(nodes)
+        return max_ref, has_eof
+
+    def _collect_unstructured_reasons(self, nodes: List[StructuredNode]) -> List[str]:
+        """Collect distinct UnstructuredNode reasons from *nodes* in order."""
+        reasons: List[str] = []
+
+        def walk(ns: List[StructuredNode]) -> None:
+            for n in ns:
+                if isinstance(n, UnstructuredNode):
+                    if n.reason and n.reason not in reasons:
+                        reasons.append(n.reason)
+                elif isinstance(n, IfNode):
+                    walk(n.then_body)
+                    walk(n.else_body)
+                elif isinstance(n, WhileNode):
+                    walk(n.body)
+
+        walk(nodes)
+        return reasons
+
+    def _has_non_return_counter_write(self) -> bool:
+        """Return True if the region writes ``@counter`` outside function returns."""
+        for instr in self._region_instructions():
+            if instr.address in self._return_addresses:
+                continue
+            if "@counter" in get_instruction_dest_vars(instr):
+                return True
+        return False
+
+    def _has_unsafe_address_shift(self, nodes: List[StructuredNode]) -> bool:
+        """Return True if address-shifting structures threaten raw jump targets."""
+        if not self._address_shift_positions:
+            return False
+        if self._has_non_return_counter_write():
+            return True
+        max_ref, has_eof = self._collect_unstructured_jump_refs(nodes)
+        if max_ref < 0 and not has_eof:
+            return False
+        if has_eof:
+            return True
+        return any(pos < max_ref for pos in self._address_shift_positions)
+
+    def _find_loop_max_gap_exit(
+        self,
+        loop: LoopInfo,
+        loop_stack: List[LoopInfo],
+    ) -> int:
+        """Return the maximum in-bounds exit address targeted by jumps inside ``loop``."""
+        outer_targets: Set[int] = set()
+        for outer_loop in loop_stack:
+            outer_targets.add(outer_loop.header_address)
+            outer_targets.add(outer_loop.exit_address)
+            outer_rot = self._rotated_continue_target.get(outer_loop.id)
+            if outer_rot is not None:
+                outer_targets.add(outer_rot)
+            outer_plan = self._loop_latch_plans.get(outer_loop.id)
+            if outer_plan is not None:
+                outer_targets.add(outer_plan.latch_address)
+                if outer_plan.epilogue_start is not None:
+                    outer_targets.add(outer_plan.epilogue_start)
+
+        max_gap_exit = loop.exit_address
+        for b in loop.blocks:
+            for bi in b.instructions:
+                if (
+                    bi.address not in self._call_map
+                    and bi.address not in self._return_addresses
+                    and bi.is_jump
+                    and bi.jump_target is not None
+                    and loop.max_body_address + 1 < bi.jump_target < self.n_instructions
+                    and bi.jump_target not in outer_targets
+                ):
+                    max_gap_exit = max(max_gap_exit, bi.jump_target)
+        return max_gap_exit
 
     _INVERSE_JUMP_CONDS: Dict[str, str] = {
         "equal": "notEqual",
@@ -763,6 +883,27 @@ class CFGStructurer:
             rotated_match = self._match_guarded_rotated_loop(instr, stop_address, loop_stack)
             if rotated_match is not None:
                 loop, latch_instr = rotated_match
+                max_gap_exit = self._find_loop_max_gap_exit(loop, loop_stack)
+                if max_gap_exit > loop.max_body_address + 1:
+                    raw_stop = min(max_gap_exit, stop_address, self.n_instructions)
+                    gap_instructions = [
+                        gi
+                        for gi in self.instructions[curr_addr:raw_stop]
+                        if not self._is_excluded(gi.address)
+                    ]
+                    nodes.append(
+                        UnstructuredNode(
+                            reason=(
+                                "Loop exit at address "
+                                f"{max_gap_exit} skips instructions "
+                                f"[{loop.max_body_address + 1}, {max_gap_exit})"
+                            ),
+                            instructions=gap_instructions,
+                            defined_variables=self.defined_variables,
+                        )
+                    )
+                    curr_addr = raw_stop
+                    continue
                 cond_str = condition_to_python(
                     latch_instr.jump_condition or "always",
                     latch_instr.args[2],
@@ -775,6 +916,8 @@ class CFGStructurer:
                     latch_instr.args[3],
                     invert=False,
                 )
+                if cond_str in ("True", "False") or (cond_expr is not None and cond_expr.is_constant):
+                    self._address_shift_positions.append(curr_addr)
                 self._rotated_continue_target[loop.id] = latch_instr.address
                 latch_plan = self._build_loop_latch_plan(
                     loop,
@@ -839,25 +982,28 @@ class CFGStructurer:
                 # max_body_address + 1 would execute that gap, which is
                 # unreachable in the original program. Preserve the entire
                 # range as raw instructions and resume exactly at the exit.
-                if loop.exit_address > loop.max_body_address + 1:
-                    raw_stop = min(loop.exit_address, self.n_instructions)
+                max_gap_exit = self._find_loop_max_gap_exit(loop, loop_stack)
+
+                if max_gap_exit > loop.max_body_address + 1:
+                    raw_stop = min(max_gap_exit, stop_address, self.n_instructions)
                     gap_instructions = [
                         gi
                         for gi in self.instructions[curr_addr:raw_stop]
                         if not self._is_excluded(gi.address)
                     ]
+                    reason_addr = max_gap_exit
                     nodes.append(
                         UnstructuredNode(
                             reason=(
                                 "Loop exit at address "
-                                f"{loop.exit_address} skips instructions "
-                                f"[{loop.max_body_address + 1}, {loop.exit_address})"
+                                f"{reason_addr} skips instructions "
+                                f"[{loop.max_body_address + 1}, {reason_addr})"
                             ),
                             instructions=gap_instructions,
                             defined_variables=self.defined_variables,
                         )
                     )
-                    curr_addr = loop.exit_address
+                    curr_addr = raw_stop
                     continue
 
                 header_has_special = any(
@@ -892,12 +1038,22 @@ class CFGStructurer:
                             if bi.address != header_instr.address and bi.address not in [p.address for p in pre_instrs]:
                                 body_reads.update(get_instruction_read_vars(bi, self.defined_variables))
 
+                    later_pre_writes: Set[str] = set()
                     for p_instr in reversed(pre_instrs):
                         inlined = False
+                        p_reads = set(get_instruction_read_vars(p_instr, self.defined_variables))
+                        has_intervening_write = bool(p_reads & later_pre_writes)
                         if p_instr.opcode == "op" and len(p_instr.args) >= 3:
                             dest = p_instr.args[1]
-                            if dest in cond_expr.variables_used and is_compiler_temporary(dest) and dest not in body_reads:
-                                op_name = p_instr.args[0]
+                            op_name = p_instr.args[0]
+                            if (
+                                not has_intervening_write
+                                and op_name != "rand"
+                                and dest in cond_expr.variables_used
+                                and is_compiler_temporary(dest)
+                                and dest not in body_reads
+                                and dest not in later_pre_writes
+                            ):
                                 a_expr = parse_operand_to_expr(p_instr.args[2])
                                 b_expr = parse_operand_to_expr(p_instr.args[3]) if len(p_instr.args) > 3 else ConstantExpr(0)
                                 if op_name in MLOG_TO_PY_BINARY_OPS:
@@ -926,23 +1082,45 @@ class CFGStructurer:
                                     inlined = True
                         elif p_instr.opcode == "set" and len(p_instr.args) == 2:
                             dest = p_instr.args[0]
-                            if dest in cond_expr.variables_used and is_compiler_temporary(dest) and dest not in body_reads:
+                            if (
+                                not has_intervening_write
+                                and dest in cond_expr.variables_used
+                                and is_compiler_temporary(dest)
+                                and dest not in body_reads
+                                and dest not in later_pre_writes
+                            ):
                                 src_expr = parse_operand_to_expr(p_instr.args[1])
                                 cond_expr = substitute_variable(cond_expr, dest, src_expr)
                                 cond_str = cond_expr.to_python()
                                 inlined = True
+                        later_pre_writes.update(get_instruction_dest_vars(p_instr))
                         if not inlined:
                             unhandled_pre_nodes.insert(0, InstructionNode(p_instr, defined_variables=self.defined_variables))
 
                     body_start = loop.header.end_address + 1
                     latch_instr_a = getattr(latch_block, "last_instruction", None)
+                    is_cond_latch = bool(
+                        latch_instr_a
+                        and latch_instr_a.is_conditional_jump
+                        and latch_instr_a.jump_target == loop.header_address
+                        and (not header_instr or latch_instr_a.address != header_instr.address)
+                    )
                     latch_plan_a = self._build_loop_latch_plan(
                         loop,
                         latch_instr_a,
-                        needs_latch_exit_check=False,
+                        needs_latch_exit_check=is_cond_latch,
                     )
                     if latch_plan_a is not None:
                         self._loop_latch_plans[loop.id] = latch_plan_a
+
+                    if (
+                        len(pre_instrs) > len(unhandled_pre_nodes)
+                        or unhandled_pre_nodes
+                        or is_cond_latch
+                        or cond_str in ("True", "False")
+                        or (cond_expr is not None and cond_expr.is_constant)
+                    ):
+                        self._address_shift_positions.append(curr_addr)
 
                     try:
                         if not unhandled_pre_nodes:
@@ -954,10 +1132,15 @@ class CFGStructurer:
                             )
                         else:
                             # Pre-instructions run before condition check on each iteration.
-                            # Represent as while True: with break on exit condition to guarantee
-                            # correct evaluation order and prevent undefined variable access.
+                            # Emit all pre-instructions in original order followed by break on
+                            # the original exit condition so partially inlined temporaries are
+                            # never dropped; Phase 3 DataflowTransformer inlines safe temps.
                             cond_str = "True"
                             cond_expr = ConstantExpr(True)
+                            all_pre_nodes = [
+                                InstructionNode(p_instr, defined_variables=self.defined_variables)
+                                for p_instr in pre_instrs
+                            ]
                             exit_cond_str = condition_to_python(
                                 header_instr.jump_condition or "always",
                                 header_instr.args[2] if len(header_instr.args) > 2 else "0",
@@ -982,7 +1165,7 @@ class CFGStructurer:
                                 stop_address=body_stop,
                                 loop_stack=loop_stack + [loop],
                             )
-                            body_nodes = unhandled_pre_nodes + [break_node] + rest_body
+                            body_nodes = all_pre_nodes + [break_node] + rest_body
                     finally:
                         self._loop_latch_plans.pop(loop.id, None)
                 else:
@@ -996,6 +1179,8 @@ class CFGStructurer:
                         and latch_instr_a.is_conditional_jump
                         and latch_instr_a.jump_target == loop.header_address
                     )
+                    if is_bottom_cond or has_exit_jump:
+                        self._address_shift_positions.append(curr_addr)
                     latch_plan_a = self._build_loop_latch_plan(
                         loop,
                         latch_instr_a,
@@ -1019,10 +1204,10 @@ class CFGStructurer:
                 # In Python while True:, this is represented as: if not (latch_cond): break
                 latch_instr = getattr(latch_block, "last_instruction", None)
                 if (
-                    not has_exit_jump
-                    and latch_instr
+                    latch_instr
                     and latch_instr.is_conditional_jump
                     and latch_instr.jump_target == loop.header_address
+                    and (not has_exit_jump or not header_instr or latch_instr.address != header_instr.address)
                 ):
                     cond_str_break = condition_to_python(
                         latch_instr.jump_condition or "always",
@@ -1181,6 +1366,7 @@ class CFGStructurer:
                         and target == latch_plan.epilogue_start
                     ):
                         if target == stop_address and curr_addr == stop_address - 1:
+                            self._address_shift_positions.append(curr_addr)
                             curr_addr += 1
                             continue
                         nodes.extend(
@@ -1250,6 +1436,7 @@ class CFGStructurer:
                 # instructions remain between the jump and the range end, they are
                 # unreachable and must stay behind a preserved jump.
                 if target == stop_address and curr_addr == stop_address - 1:
+                    self._address_shift_positions.append(curr_addr)
                     curr_addr += 1
                     continue
 
@@ -1308,6 +1495,7 @@ class CFGStructurer:
                             instr.args[3] if len(instr.args) > 3 else "0",
                             invert=False,
                         )
+                        self._address_shift_positions.append(curr_addr)
                         nodes.append(
                             IfNode(
                                 condition_str=cond_str,
@@ -1340,6 +1528,7 @@ class CFGStructurer:
                             instr.args[3] if len(instr.args) > 3 else "0",
                             invert=False,
                         )
+                        self._address_shift_positions.append(curr_addr)
                         nodes.append(
                             IfNode(
                                 condition_str=cond_str,
@@ -1411,6 +1600,7 @@ class CFGStructurer:
                             loc=instr.loc,
                             raw_text="end",
                         )
+                        self._address_shift_positions.append(curr_addr)
                         nodes.append(
                             IfNode(
                                 condition_str=cond_str,
@@ -1423,12 +1613,12 @@ class CFGStructurer:
                         curr_addr += 1
                         continue
 
-                    if jump_target <= stop_address + 1 and jump_target < self.n_instructions:
-                        is_enclosing_else = (
-                            deferred_else_target is not None
-                            and jump_target == deferred_else_target
-                            and stop_address + 1 == deferred_else_target
-                        )
+                    is_enclosing_else = (
+                        deferred_else_target is not None
+                        and jump_target == deferred_else_target
+                        and stop_address + 1 == deferred_else_target
+                    )
+                    if is_enclosing_else and jump_target < self.n_instructions:
                         cond_str = condition_to_python(
                             instr.jump_condition or "always",
                             instr.args[2] if len(instr.args) > 2 else "0",
@@ -1445,7 +1635,7 @@ class CFGStructurer:
                             start_address=fallthrough,
                             stop_address=stop_address,
                             loop_stack=loop_stack,
-                            deferred_else_target=deferred_else_target if is_enclosing_else else None,
+                            deferred_else_target=deferred_else_target,
                         )
                         if not sub_then:
                             sub_then = [PassNode()]
@@ -1456,7 +1646,7 @@ class CFGStructurer:
                                 else_body=[],
                                 condition_expr=cond_expr,
                                 source_addresses=[instr.address],
-                                deferred_else_target=deferred_else_target if is_enclosing_else else None,
+                                deferred_else_target=deferred_else_target,
                             )
                         )
                         curr_addr = stop_address
@@ -1487,6 +1677,8 @@ class CFGStructurer:
                         instr.args[3] if len(instr.args) > 3 else "0",
                         invert=True,
                     )
+                    if cond_str in ("True", "False") or (cond_expr is not None and cond_expr.is_constant):
+                        self._address_shift_positions.append(curr_addr)
                     nodes.append(IfNode(condition_str=cond_str, then_body=[PassNode()], else_body=[], condition_expr=cond_expr, source_addresses=[instr.address]))
                     curr_addr = jump_target
                     continue
@@ -1597,6 +1789,9 @@ class CFGStructurer:
                     if len(else_body) == 1 and isinstance(else_body[0], IfNode):
                         else_body[0].is_elif = True
 
+                    if cond_str in ("True", "False") or (cond_expr is not None and cond_expr.is_constant):
+                        self._address_shift_positions.append(curr_addr)
+
                     nodes.append(
                         IfNode(
                             condition_str=cond_str,
@@ -1620,6 +1815,9 @@ class CFGStructurer:
                     )
                     if not then_body:
                         then_body = [PassNode()]
+
+                    if cond_str in ("True", "False") or (cond_expr is not None and cond_expr.is_constant):
+                        self._address_shift_positions.append(curr_addr)
 
                     nodes.append(
                         IfNode(

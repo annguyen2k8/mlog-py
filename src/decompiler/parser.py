@@ -62,6 +62,12 @@ def tokenize_mlog_line_with_loc(
                 raise MlogParseError("Unterminated string literal", loc)
             tokens.append((line[start:i], start_col))
         else:
+            if line[i] == ";":
+                loc = SourceLocation(filename=filename, line=line_no, col=start_col)
+                raise MlogParseError(
+                    "Semicolon ';' statement separators are not supported; place each instruction on its own line",
+                    loc,
+                )
             start = i
             while i < n and line[i] not in (" ", "\t", "#", ";"):
                 i += 1
@@ -150,6 +156,14 @@ class MlogParser:
                 if cond not in VALID_CONDITION_OPS:
                     raise MlogParseError(
                         f"Invalid jump condition: '{cond}'. Allowed: {', '.join(sorted(VALID_CONDITION_OPS))}",
+                        loc,
+                    )
+
+            elif opcode == "select":
+                cond = args[1]
+                if cond not in VALID_CONDITION_OPS:
+                    raise MlogParseError(
+                        f"Invalid select condition: '{cond}'. Allowed: {', '.join(sorted(VALID_CONDITION_OPS))}",
                         loc,
                     )
 

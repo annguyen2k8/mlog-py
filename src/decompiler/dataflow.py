@@ -24,6 +24,7 @@ from .expression import (
     UnaryExpr,
     VariableExpr,
     parse_operand_to_expr,
+    unescape_mlog_string,
 )
 from .semantics import (
     ArgumentSemanticRole,
@@ -31,7 +32,10 @@ from .semantics import (
     get_argument_semantic_role,
     get_instruction_dest_vars,
     get_instruction_read_vars,
+    is_mlog_color_literal,
     is_safe_inline_expression,
+    parse_mlog_float,
+    parse_mlog_int,
 )
 from .instruction import MlogInstruction
 from .structured_ir import (
@@ -90,7 +94,7 @@ def semantic_argument_to_expr(
     if arg == "null":
         return ConstantExpr(value=None, raw_str=arg)
     if arg.startswith('"') and arg.endswith('"'):
-        return ConstantExpr(value=arg[1:-1], raw_str=arg)
+        return ConstantExpr(value=unescape_mlog_string(arg), raw_str=arg)
     if opcode in ("printchar", "format") and arg_idx == 0:
         from ..mlog_registry import to_snake, REG_ITEMS, REG_LIQUIDS, REG_UNIT_TYPES
         if arg in REG_ITEMS.by_token:
@@ -104,16 +108,16 @@ def semantic_argument_to_expr(
             return VariableExpr(name=f"Units.{to_snake(entry.source_name)}")
     if arg.startswith("@"):
         return ConstantExpr(value=arg, raw_str=arg)
+    if is_mlog_color_literal(arg):
+        return CallExpr("raw", [ConstantExpr(value=arg, raw_str=f'"{arg}"')])
+    int_val = parse_mlog_int(arg)
+    if int_val is not None:
+        return ConstantExpr(value=int_val, raw_str=arg)
     if arg.isdigit() or (arg.startswith("-") and arg[1:].isdigit()):
-        try:
-            return ConstantExpr(value=int(arg), raw_str=arg)
-        except ValueError:
-            pass
-    try:
-        val = float(arg)
-        return ConstantExpr(value=val, raw_str=arg)
-    except ValueError:
-        pass
+        return CallExpr("raw", [ConstantExpr(value=arg, raw_str=f'"{arg}"')])
+    float_val = parse_mlog_float(arg)
+    if float_val is not None:
+        return ConstantExpr(value=float_val, raw_str=arg)
 
     role = get_argument_semantic_role(opcode, arg_idx, all_args)
     if role == ArgumentSemanticRole.BLOCK_OR_DEVICE:
@@ -127,10 +131,13 @@ def semantic_argument_to_expr(
     if role == ArgumentSemanticRole.VARIABLE_DEF:
         return VariableExpr(name=arg)
 
+    if is_python_keyword(arg):
+        return CallExpr("raw", [ConstantExpr(value=arg, raw_str=f'"{arg}"')])
+
     if arg.isidentifier() and not arg.startswith("@"):
         return VariableExpr(name=arg)
 
-    return ConstantExpr(value=arg, raw_str=arg)
+    return CallExpr("raw", [ConstantExpr(value=arg, raw_str=f'"{arg}"')])
 
 
 
@@ -294,15 +301,27 @@ def fold_constants(expr: Expr) -> Expr:
                 elif op == "//" and v2 != 0:
                     res = v1 // v2
                 elif op == "%" and v2 != 0:
-                    res = v1 % v2
+                    if isinstance(v1, int) and isinstance(v2, int):
+                        res = v1 % v2
+                    else:
+                        f1, f2 = float(v1), float(v2)
+                        py_mod = f1 % f2
+                        fmod_val = math.fmod(math.fmod(f1, f2) + f2, f2)
+                        if (
+                            py_mod == fmod_val
+                            and math.copysign(1.0, py_mod) == math.copysign(1.0, fmod_val)
+                        ):
+                            res = py_mod
                 elif op == "**" and 0 <= v2 <= 32:
                     try:
-                        res = v1 ** v2
-                    except OverflowError:
+                        pow_res = v1 ** v2
+                        if not isinstance(pow_res, complex):
+                            res = pow_res
+                    except (OverflowError, ValueError):
                         res = None
-                elif op == "<<" and isinstance(v1, int) and isinstance(v2, int) and 0 <= v2 <= 64:
+                elif op == "<<" and isinstance(v1, int) and isinstance(v2, int) and 0 <= v2 <= 62:
                     res = v1 << v2
-                elif op == ">>" and isinstance(v1, int) and isinstance(v2, int) and 0 <= v2 <= 64:
+                elif op == ">>" and isinstance(v1, int) and isinstance(v2, int) and 0 <= v2 <= 62:
                     res = v1 >> v2
                 elif op == "&" and isinstance(v1, int) and isinstance(v2, int):
                     res = v1 & v2
@@ -330,10 +349,13 @@ def fold_constants(expr: Expr) -> Expr:
                     elif op == ">=":
                         return ConstantExpr(v1 >= v2)
 
-                if res is not None and not (math.isnan(res) or math.isinf(res)):
+                if res is not None and not isinstance(res, complex) and math.isfinite(res):
                     if isinstance(v1, int) and isinstance(v2, int) and op != "/" and isinstance(res, (int, float)):
-                        res = int(res)
-                    return ConstantExpr(res)
+                        int_res = int(res)
+                        if -(1 << 63) <= int_res <= (1 << 63) - 1:
+                            return ConstantExpr(int_res)
+                    else:
+                        return ConstantExpr(res)
         return BinaryExpr(expr.op, left, right)
 
     if isinstance(expr, UnaryExpr):
@@ -532,14 +554,32 @@ class DataflowTransformer:
                 if op == "op" and len(args) >= 3:
                     op_name = args[0]
                     dest = args[1]
-                    if is_python_keyword(dest):
+                    if dest.startswith("@") or is_python_keyword(dest):
                         result.append(node)
                         continue
                     a_expr = parse_operand_to_expr(args[2])
                     b_expr = parse_operand_to_expr(args[3]) if len(args) > 3 else ConstantExpr(0)
 
                     # B.1: Standard binary arithmetic / bitwise / comparison
-                    if op_name in MLOG_TO_PY_BINARY_OPS:
+                    _is_bitwise = op_name in ("shl", "shr", "or", "and", "xor")
+                    _unsafe_bitwise = False
+                    if _is_bitwise:
+                        for _opnd in (a_expr, b_expr):
+                            if isinstance(_opnd, ConstantExpr) and not (
+                                isinstance(_opnd.value, int) and not isinstance(_opnd.value, bool)
+                            ):
+                                _unsafe_bitwise = True
+                                break
+                        if (
+                            not _unsafe_bitwise
+                            and op_name in ("shl", "shr")
+                            and isinstance(b_expr, ConstantExpr)
+                            and isinstance(b_expr.value, int)
+                            and not (0 <= b_expr.value <= 63)
+                        ):
+                            _unsafe_bitwise = True
+
+                    if op_name in MLOG_TO_PY_BINARY_OPS and not _unsafe_bitwise:
                         py_op = MLOG_TO_PY_BINARY_OPS[op_name]
                         # Special unary cases:
                         if op_name == "sub" and isinstance(a_expr, ConstantExpr) and a_expr.value == 0:
@@ -552,7 +592,10 @@ class DataflowTransformer:
                         continue
 
                     # B.2: Unary not (bitwise)
-                    if op_name == "not":
+                    if op_name == "not" and not (
+                        isinstance(a_expr, ConstantExpr)
+                        and not (isinstance(a_expr.value, int) and not isinstance(a_expr.value, bool))
+                    ):
                         result.append(AssignNode(target=dest, value=fold_constants(UnaryExpr("~", a_expr)), source_addresses=[instr.address]))
                         continue
 
@@ -637,7 +680,7 @@ class DataflowTransformer:
                             continue
                     elif len(args) == 6:
                         dest = args[5]
-                        if dest.isidentifier() and not dest.startswith("@"):
+                        if dest.isidentifier() and not dest.startswith("@") and not is_python_keyword(dest):
                             params = [semantic_argument_to_expr("uradar", i, args[i], defined_vars, args) for i in range(5)]
                             result.append(AssignNode(target=dest, value=CallExpr("uradar", params), source_addresses=[instr.address]))
                             continue
@@ -656,7 +699,7 @@ class DataflowTransformer:
                 # Case K: select dest cond comp0 comp1 a b -> dest = a if cond_expr else b
                 if op == "select" and len(args) == 6:
                     dest = args[0]
-                    if dest.isidentifier() and not dest.startswith("@"):
+                    if dest.isidentifier() and not dest.startswith("@") and not is_python_keyword(dest):
                         cond = args[1]
                         comp0_expr = semantic_argument_to_expr("select", 2, args[2], defined_vars, args)
                         comp1_expr = semantic_argument_to_expr("select", 3, args[3], defined_vars, args)
@@ -964,14 +1007,7 @@ class DataflowTransformer:
             if instr.opcode == "print" and len(instr.args) == 1:
                 arg = instr.args[0]
                 if arg.startswith('"') and arg.endswith('"'):
-                    unquoted = (
-                        arg[1:-1]
-                        .replace('\\\\', '\x00')
-                        .replace('\\"', '"')
-                        .replace('\\n', '\n')
-                        .replace('\x00', '\\')
-                    )
-                    return unquoted, list(node.source_addresses)
+                    return unescape_mlog_string(arg), list(node.source_addresses)
         return None
 
     def _extract_format_arg(self, node: StructuredNode) -> Optional[Tuple[Expr, List[int]]]:
