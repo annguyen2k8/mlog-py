@@ -84,6 +84,8 @@ _CORE_REQUIRED_CLASSES = (
     ("mindustry", "world", "modules", "ItemModule.class"),
     ("mindustry", "content", "Items.class"),
     ("mindustry", "world", "blocks", "payloads", "PayloadBlock.class"),
+    ("mindustry", "world", "blocks", "units", "UnitAssembler.class"),
+    ("mindustry", "world", "blocks", "units", "UnitAssembler$UnitAssemblerBuild.class"),
     ("mindustry", "ctype", "UnlockableContent.class"),
     ("mindustry", "game", "MapObjectives.class"),
     ("mindustry", "game", "MapObjectives$PosMarker.class"),
@@ -421,10 +423,22 @@ def find_mindustry_core(
 
 
 def _looks_like_arc_checkout(root: Path) -> bool:
+    """Return True when ``root`` looks like an Arc Gradle source checkout.
+
+    Gradle dependency caches under ``com.github.Anuken.Arc`` also contain an
+    ``arc-core/`` directory (``arc-core/<version>/<sha1>/*.jar``), so require
+    a Gradle project or module source/build marker to distinguish them.
+    """
+    if (root / "settings.gradle").is_file() or (root / "settings.gradle.kts").is_file():
+        return True
+    arc_core = root / "arc-core"
+    if not arc_core.is_dir():
+        return False
     return (
-        (root / "arc-core").is_dir()
-        or (root / "settings.gradle").is_file()
-        or (root / "settings.gradle.kts").is_file()
+        (arc_core / "src").is_dir()
+        or (arc_core / "build").is_dir()
+        or (arc_core / "build.gradle").is_file()
+        or (arc_core / "build.gradle.kts").is_file()
     )
 
 

@@ -774,6 +774,170 @@ class TestMindustryDiscovery(unittest.TestCase):
                 sorted(result.arc_entries), sorted(str(path) for path in cache_jars)
             )
 
+    def test_arc_jars_path_accepts_gradle_cache_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with _isolated_discovery(tmp) as repo:
+                checkout = Path(tmp) / "Mindustry-source"
+                core = _make_core(checkout)
+                assets = _make_assets(checkout)
+                harness = _make_harness(repo)
+
+                cache = (
+                    Path(tmp)
+                    / "isolated-gradle-home"
+                    / "caches"
+                    / "modules-2"
+                    / "files-2.1"
+                    / "com.github.Anuken.Arc"
+                )
+                cache_jars = [
+                    _make_jar(
+                        cache / "arc-core" / "2f367c8906" / "abc" / "arc-core-2f367c8906.jar",
+                        _ARC_CORE_CLASSES,
+                    ),
+                    _make_jar(
+                        cache / "g3d" / "2f367c8906" / "def" / "g3d-2f367c8906.jar",
+                        _ARC_EXTENSION_CLASSES["g3d"],
+                    ),
+                    _make_jar(
+                        cache / "freetype" / "2f367c8906" / "ghi" / "freetype-2f367c8906.jar",
+                        _ARC_EXTENSION_CLASSES["freetype"],
+                    ),
+                ]
+                # Non-runtime JARs in cache layout must still be ignored.
+                _make_jar(
+                    cache / "arc-core" / "2f367c8906" / "src" / "arc-core-2f367c8906-sources.jar",
+                    (),
+                )
+
+                self.assertFalse(mindustry_discovery._looks_like_arc_checkout(cache))
+
+                env = _empty_discovery_env(
+                    MINDUSTRY_CORE_PATH=str(core),
+                    ARC_JARS_PATH=str(cache),
+                    MINDUSTRY_HARNESS_BUILD=str(harness),
+                    MINDUSTRY_ASSETS_PATH=str(assets),
+                )
+                with patch.dict(os.environ, env, clear=False):
+                    result = mindustry_discovery.discover(repo)
+
+            self.assertTrue(result.available, result.error)
+            self.assertEqual(
+                sorted(result.arc_entries), sorted(str(path) for path in cache_jars)
+            )
+
+    def test_arc_jars_path_incomplete_gradle_cache_fails_without_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with _isolated_discovery(tmp) as repo:
+                checkout = Path(tmp) / "Mindustry-source"
+                core = _make_core(checkout)
+                assets = _make_assets(checkout)
+                harness = _make_harness(repo)
+                _make_arc(Path(tmp) / "Arc")
+
+                incomplete_cache = Path(tmp) / "com.github.Anuken.Arc"
+                _make_jar(
+                    incomplete_cache / "arc-core" / "1.0" / "abc" / "arc-core-1.0.jar",
+                    _ARC_CORE_CLASSES,
+                )
+
+                self.assertFalse(
+                    mindustry_discovery._looks_like_arc_checkout(incomplete_cache)
+                )
+
+                env = _empty_discovery_env(
+                    MINDUSTRY_CORE_PATH=str(core),
+                    ARC_JARS_PATH=str(incomplete_cache),
+                    MINDUSTRY_HARNESS_BUILD=str(harness),
+                    MINDUSTRY_ASSETS_PATH=str(assets),
+                )
+                with patch.dict(os.environ, env, clear=False):
+                    result = mindustry_discovery.discover(repo)
+
+            self.assertFalse(result.available)
+            self.assertEqual(result.arc_entries, ())
+            self.assertIn("ARC_JARS_PATH", result.error)
+            self.assertIn("FreeType.class", result.error)
+
+    def test_looks_like_arc_checkout_distinguishes_source_markers_and_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            gradle_cache = root / "com.github.Anuken.Arc"
+            _make_jar(
+                gradle_cache / "arc-core" / "7445105cd2" / "sha1" / "arc-core-7445105cd2.jar",
+                _ARC_CORE_CLASSES,
+            )
+            self.assertFalse(mindustry_discovery._looks_like_arc_checkout(gradle_cache))
+
+            settings_groovy = root / "arc-settings-groovy"
+            _write_file(settings_groovy / "settings.gradle", b"")
+            self.assertTrue(mindustry_discovery._looks_like_arc_checkout(settings_groovy))
+
+            settings_kts = root / "arc-settings-kts"
+            _write_file(settings_kts / "settings.gradle.kts", b"")
+            self.assertTrue(mindustry_discovery._looks_like_arc_checkout(settings_kts))
+
+            arc_src = root / "arc-with-src"
+            (arc_src / "arc-core" / "src").mkdir(parents=True)
+            # Stray non-build/libs JAR inside a genuine source checkout must be ignored.
+            _make_jar(arc_src / "arc-core" / "libs" / "stray.jar", _ARC_CORE_CLASSES)
+            self.assertTrue(mindustry_discovery._looks_like_arc_checkout(arc_src))
+            self.assertEqual(mindustry_discovery._arc_entries_from_root(arc_src), [])
+
+            arc_build = root / "arc-with-build"
+            (arc_build / "arc-core" / "build").mkdir(parents=True)
+            self.assertTrue(mindustry_discovery._looks_like_arc_checkout(arc_build))
+
+            arc_module_gradle = root / "arc-with-module-gradle"
+            _write_file(arc_module_gradle / "arc-core" / "build.gradle", b"")
+            self.assertTrue(
+                mindustry_discovery._looks_like_arc_checkout(arc_module_gradle)
+            )
+
+            arc_module_kts = root / "arc-with-module-kts"
+            _write_file(arc_module_kts / "arc-core" / "build.gradle.kts", b"")
+            self.assertTrue(mindustry_discovery._looks_like_arc_checkout(arc_module_kts))
+
+    def test_arc_jars_path_explicit_jar_list_still_works(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with _isolated_discovery(tmp) as repo:
+                checkout = Path(tmp) / "Mindustry-source"
+                core = _make_core(checkout)
+                assets = _make_assets(checkout)
+                harness = _make_harness(repo)
+
+                cache = Path(tmp) / "com.github.Anuken.Arc"
+                cache_jars = [
+                    _make_jar(
+                        cache / "arc-core" / "1.0" / "abc" / "arc-core-1.0.jar",
+                        _ARC_CORE_CLASSES,
+                    ),
+                    _make_jar(
+                        cache / "g3d" / "1.0" / "def" / "g3d-1.0.jar",
+                        _ARC_EXTENSION_CLASSES["g3d"],
+                    ),
+                    _make_jar(
+                        cache / "freetype" / "1.0" / "ghi" / "freetype-1.0.jar",
+                        _ARC_EXTENSION_CLASSES["freetype"],
+                    ),
+                ]
+                explicit_list = os.pathsep.join(str(jar) for jar in cache_jars)
+
+                env = _empty_discovery_env(
+                    MINDUSTRY_CORE_PATH=str(core),
+                    ARC_JARS_PATH=explicit_list,
+                    MINDUSTRY_HARNESS_BUILD=str(harness),
+                    MINDUSTRY_ASSETS_PATH=str(assets),
+                )
+                with patch.dict(os.environ, env, clear=False):
+                    result = mindustry_discovery.discover(repo)
+
+            self.assertTrue(result.available, result.error)
+            self.assertEqual(
+                sorted(result.arc_entries), sorted(str(path) for path in cache_jars)
+            )
+
     def test_java_command_injects_discovered_assets(self):
         discovery = mindustry_discovery.MindustryDiscovery(
             core_path="core",
