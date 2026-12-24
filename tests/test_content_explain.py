@@ -18,10 +18,13 @@ from mlog import (
     InferenceStatus,
     ProvenanceKind,
     analyze_content,
+    analyze_project,
+    build_analysis_trace,
     explain_diagnostic,
     explain_inference,
     main as cli_main,
     validate_content,
+    validate_project,
 )
 
 
@@ -264,6 +267,60 @@ ubind(b)
             self.assertIn("explanations", val_payload)
             self.assertEqual(val_payload["explanations"][0]["code"], "MLOG-C001")
             self.assertGreaterEqual(len(val_payload["explanations"][0]["linked_inferences"]), 1)
+
+    def test_build_analysis_trace_all_report_variants(self) -> None:
+        src = (
+            "from mlog import content, ubind\n"
+            "item_a = content.items.copper\n"
+            "ubind(item_a)\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a.py").write_text(src, encoding="utf-8")
+
+            dep_rep = analyze_content(src, filename="a.py", dataflow=True)
+            val_rep = validate_content(
+                src,
+                filename="a.py",
+                options=AnalysisOptions(dataflow=True, explain=True),
+            )
+            proj_dep = analyze_project(root, dataflow=True)
+            proj_val = validate_project(
+                root,
+                options=AnalysisOptions(dataflow=True, explain=True),
+            )
+
+            t_dep = build_analysis_trace(dep_rep)
+            self.assertEqual(len(t_dep.inference_explanations), len(dep_rep.inference_records))
+            self.assertEqual(t_dep.diagnostic_explanations, ())
+            self.assertEqual(t_dep.to_dict(), dep_rep.trace().to_dict())
+
+            t_val = build_analysis_trace(val_rep)
+            self.assertEqual(
+                len(t_val.inference_explanations),
+                len(val_rep.dependency_report.inference_records),
+            )
+            self.assertEqual(len(t_val.diagnostic_explanations), len(val_rep.diagnostics))
+            self.assertEqual(t_val.diagnostic_explanations[0].diagnostic.code, "MLOG-C001")
+            self.assertEqual(t_val.to_dict(), val_rep.trace().to_dict())
+
+            t_proj_dep = build_analysis_trace(proj_dep)
+            expected_proj_infs = sum(
+                len(f_rep.inference_records) for f_rep in proj_dep.file_reports.values()
+            )
+            self.assertEqual(len(t_proj_dep.inference_explanations), expected_proj_infs)
+            self.assertEqual(t_proj_dep.diagnostic_explanations, ())
+            self.assertEqual(t_proj_dep.to_dict(), proj_dep.trace().to_dict())
+
+            t_proj_val = build_analysis_trace(proj_val)
+            expected_pval_infs = sum(
+                len(f_rep.dependency_report.inference_records)
+                for f_rep in proj_val.file_reports.values()
+            )
+            self.assertEqual(len(t_proj_val.inference_explanations), expected_pval_infs)
+            self.assertEqual(len(t_proj_val.diagnostic_explanations), len(proj_val.diagnostics))
+            self.assertEqual(t_proj_val.diagnostic_explanations[0].diagnostic.code, "MLOG-C001")
+            self.assertEqual(t_proj_val.to_dict(), proj_val.trace().to_dict())
 
     def test_mypy_and_pyright_explainability_typing(self) -> None:
         repo_root = Path(__file__).resolve().parent.parent

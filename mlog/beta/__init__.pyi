@@ -1,4 +1,4 @@
-from typing import Any, Generic, Iterator, Optional, TypeVar, Union, overload
+from typing import Any, Generic, Iterator, Optional, Type, TypeVar, Union, overload
 
 T = TypeVar("T")
 
@@ -51,33 +51,166 @@ class BlockArray(Generic[T]):
     def fill(self, value: T) -> None: ...
     def __repr__(self) -> str: ...
 
-class Array(Generic[T]):
-    """Unified Array factory for mlog.beta."""
+class _SpecializedArray(Generic[T]):
+    """Specialized callable factory produced by ``Array[T]``."""
 
-    @classmethod
-    def __class_getitem__(cls, item: Any) -> Any: ...
     @overload
-    def __new__(  # type: ignore[misc]
-        cls,
+    def __call__(
+        self,
         size: int,
         default: Optional[T] = None,
         dtype: Optional[Union[type, str]] = None,
     ) -> LocalArray[T]: ...
     @overload
-    def __new__(  # type: ignore[misc]
-        cls,
+    def __call__(
+        self,
         block: str,
         size: int,
         dtype: Optional[Union[type, str]] = None,
     ) -> BlockArray[T]: ...
     @overload
-    def __new__(  # type: ignore[misc]
-        cls,
+    def __call__(
+        self,
+        *,
+        size: int,
+        block: None = None,
+        default: Optional[T] = None,
+        dtype: Optional[Union[type, str]] = None,
+    ) -> LocalArray[T]: ...
+    @overload
+    def __call__(
+        self,
+        *,
+        size: int,
+        block: str,
+        dtype: Optional[Union[type, str]] = None,
+    ) -> BlockArray[T]: ...
+    @overload
+    def __call__(
+        self,
         *,
         size: int,
         block: Optional[str] = None,
         default: Optional[T] = None,
         dtype: Optional[Union[type, str]] = None,
     ) -> Union[LocalArray[T], BlockArray[T]]: ...
+
+class _ArrayFactory:
+    """Unified Array factory for mlog.beta."""
+
+    def __getitem__(self, item: Type[T]) -> _SpecializedArray[T]: ...
+    # Positional LocalArray
+    @overload
+    def __call__(
+        self,
+        size: int,
+        default: T,
+        dtype: Optional[Union[type, str]] = None,
+    ) -> LocalArray[T]: ...
+    @overload
+    def __call__(
+        self,
+        size: int,
+        default: None = None,
+        *,
+        dtype: Type[T],
+    ) -> LocalArray[T]: ...
+    @overload
+    def __call__(
+        self,
+        size: int,
+        default: None = None,
+        dtype: Optional[Union[type, str]] = None,
+    ) -> LocalArray[Any]: ...
+    # Positional BlockArray
+    @overload
+    def __call__(
+        self,
+        block: str,
+        size: int,
+        dtype: Type[T],
+    ) -> BlockArray[T]: ...
+    @overload
+    def __call__(
+        self,
+        block: str,
+        size: int,
+        dtype: Optional[Union[type, str]] = None,
+    ) -> BlockArray[Any]: ...
+    # Keyword LocalArray (block omitted or None)
+    @overload
+    def __call__(
+        self,
+        *,
+        size: int,
+        block: None = None,
+        default: T,
+        dtype: Optional[Union[type, str]] = None,
+    ) -> LocalArray[T]: ...
+    @overload
+    def __call__(
+        self,
+        *,
+        size: int,
+        block: None = None,
+        default: None = None,
+        dtype: Type[T],
+    ) -> LocalArray[T]: ...
+    @overload
+    def __call__(
+        self,
+        *,
+        size: int,
+        block: None = None,
+        default: None = None,
+        dtype: Optional[Union[type, str]] = None,
+    ) -> LocalArray[Any]: ...
+    # Keyword BlockArray
+    @overload
+    def __call__(
+        self,
+        *,
+        size: int,
+        block: str,
+        dtype: Type[T],
+    ) -> BlockArray[T]: ...
+    @overload
+    def __call__(
+        self,
+        *,
+        size: int,
+        block: str,
+        dtype: Optional[Union[type, str]] = None,
+    ) -> BlockArray[Any]: ...
+    # Keyword dynamic optional block
+    @overload
+    def __call__(
+        self,
+        *,
+        size: int,
+        block: Optional[str] = None,
+        default: T,
+        dtype: Optional[Union[type, str]] = None,
+    ) -> Union[LocalArray[T], BlockArray[T]]: ...
+    @overload
+    def __call__(
+        self,
+        *,
+        size: int,
+        block: Optional[str] = None,
+        default: None = None,
+        dtype: Type[T],
+    ) -> Union[LocalArray[T], BlockArray[T]]: ...
+    @overload
+    def __call__(
+        self,
+        *,
+        size: int,
+        block: Optional[str] = None,
+        default: None = None,
+        dtype: Optional[Union[type, str]] = None,
+    ) -> Union[LocalArray[Any], BlockArray[Any]]: ...
+
+Array: _ArrayFactory
 
 __all__ = ["LocalArray", "BlockArray", "Array"]

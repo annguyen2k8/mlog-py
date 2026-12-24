@@ -301,7 +301,7 @@ class TestImportsAndIdeStub(unittest.TestCase):
 
         root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         sample = """\
-from typing import Any, Tuple
+from typing import Any, Optional, Tuple, Union
 import mlog
 from mlog import (
     Array as LegacyArray,
@@ -345,6 +345,30 @@ reg_prop: RegSensor = RegSensor.HEALTH
 
 loc_arr: LocalArray[float] = Array[float](2)
 blk_arr: BlockArray[int] = Array[int]("cell1", 10)
+loc_arr_kw: LocalArray[float] = Array[float](size=2)
+loc_arr_kw_none: LocalArray[float] = Array[float](size=2, block=None, default=0.0)
+blk_arr_kw: BlockArray[int] = Array[int](block="cell1", size=10)
+blk_arr_dt: BlockArray[int] = Array[int]("cell1", 10, int)
+_dyn_blk: Optional[str] = "cell1"
+uni_arr: Union[LocalArray[int], BlockArray[int]] = Array[int](size=4, block=_dyn_blk)
+untyped_loc: LocalArray[Any] = Array(2)
+untyped_blk: BlockArray[Any] = Array("cell1", 10)
+inferred_loc_def: LocalArray[float] = Array(2, 1.5)
+inferred_loc_def_val: float = inferred_loc_def[0]
+inferred_loc_kw_def: LocalArray[float] = Array(size=2, default=1.5)
+inferred_loc_kw_def_val: float = inferred_loc_kw_def[0]
+inferred_loc_kw_none_def: LocalArray[float] = Array(size=2, block=None, default=1.5)
+inferred_loc_kw_none_def_val: float = inferred_loc_kw_none_def[0]
+inferred_loc_dt: LocalArray[int] = Array(2, dtype=int)
+inferred_loc_dt_val: int = inferred_loc_dt[0]
+inferred_blk_dt: BlockArray[int] = Array("cell1", 10, int)
+inferred_blk_dt_val: int = inferred_blk_dt[0]
+inferred_blk_kw_dt: BlockArray[int] = Array(size=10, block="cell1", dtype=int)
+inferred_blk_kw_dt_val: int = inferred_blk_kw_dt[0]
+inferred_uni_def: Union[LocalArray[float], BlockArray[float]] = Array(size=4, block=_dyn_blk, default=1.5)
+inferred_uni_def_val: float = inferred_uni_def[0]
+inferred_uni_dt: Union[LocalArray[int], BlockArray[int]] = Array(size=4, block=_dyn_blk, dtype=int)
+inferred_uni_dt_val: int = inferred_uni_dt[0]
 leg_arr: LegacyArray = LegacyArray("cell1", 10, dtype=int)
 
 res_ore: OreLocateResult = ulocate.ore("@copper")

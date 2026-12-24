@@ -394,9 +394,12 @@ def build_analysis_trace(
     ],
 ) -> AnalysisTrace:
     """Build an :class:`AnalysisTrace` from an existing analyzer or validator report."""
-    # Avoid runtime circular imports by checking attribute shapes
-    if hasattr(report, "diagnostics") and hasattr(report, "dependency_report"):
-        # ContentValidationReport
+    # Import locally to avoid circular imports at module load time while
+    # narrowing the union explicitly for static type checkers.
+    from .content_analyzer import ContentDependencyReport, ProjectContentReport
+    from .content_validator import ContentValidationReport, ProjectValidationReport
+
+    if isinstance(report, ContentValidationReport):
         diag_exps = tuple(explain_diagnostic(d, report) for d in report.diagnostics)
         inf_exps = tuple(
             explain_inference(r) for r in report.dependency_report.inference_records
@@ -406,20 +409,18 @@ def build_analysis_trace(
             diagnostic_explanations=diag_exps,
         )
 
-    if hasattr(report, "diagnostics") and hasattr(report, "project_report"):
-        # ProjectValidationReport
+    if isinstance(report, ProjectValidationReport):
         diag_exps = tuple(explain_diagnostic(d, report) for d in report.diagnostics)
         inf_list: List[InferenceExplanation] = []
-        for _path, f_rep in sorted(report.file_reports.items()):  # type: ignore[union-attr]
-            for rec in f_rep.dependency_report.inference_records:
+        for _path, f_val_rep in sorted(report.file_reports.items()):
+            for rec in f_val_rep.dependency_report.inference_records:
                 inf_list.append(explain_inference(rec))
         return AnalysisTrace(
             inference_explanations=tuple(inf_list),
             diagnostic_explanations=diag_exps,
         )
 
-    if hasattr(report, "inference_records"):
-        # ContentDependencyReport
+    if isinstance(report, ContentDependencyReport):
         return AnalysisTrace(
             inference_explanations=tuple(
                 explain_inference(r) for r in report.inference_records
@@ -428,8 +429,8 @@ def build_analysis_trace(
 
     # ProjectContentReport
     proj_infs: List[InferenceExplanation] = []
-    for _path, f_rep in sorted(report.file_reports.items()):  # type: ignore[union-attr]
-        for rec in f_rep.inference_records:
+    for _path, f_dep_rep in sorted(report.file_reports.items()):
+        for rec in f_dep_rep.inference_records:
             proj_infs.append(explain_inference(rec))
     return AnalysisTrace(inference_explanations=tuple(proj_infs))
 
