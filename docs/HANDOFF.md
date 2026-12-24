@@ -1,60 +1,33 @@
-# Handoff: Milestone Q — L–P Integration Review & Commit Preparation
+# Handoff: Milestone Y — Release Commit Review & Commit Plan (`mlog-py` `0.10.0`)
 
-- **Updated**: 2026-12-23
-- **Status**: 4 local commits created on `main`; **unpushed** (awaiting separate push authorization)
+- **Updated**: 2026-12-24
+- **Status**: **Commit plan ready for explicit maintainer approval** (**no staging, no commits, no resets, no rebases, no tags, no push, no publish**)
+- **Branch / HEAD**: `main` at `85ef624` (`origin/main` at `beacb58`, **ahead 5 / behind 0**; `32` commits ahead of `v0.9.0` / `0596c23`)
+- **Current Version Strings**: **`0.10.0`** (unchanged in Milestone Y)
 - **Target Engine**: Mindustry v8 (`v160.7`)
-- **Repository / Branch**: `main` tracking `origin/main` at `beacb58c97506ac2d7508261e9238beef5452010` (`ahead 4`)
+- **Report**: [`docs/MILESTONE_Y_COMMIT_REVIEW.md`](MILESTONE_Y_COMMIT_REVIEW.md)
+- **Release Notes**: [`docs/RELEASE_NOTES_0.10.0.md`](RELEASE_NOTES_0.10.0.md)
+- **Prior Reports**: [`MILESTONE_X_VERSION_BUMP.md`](MILESTONE_X_VERSION_BUMP.md), [`MILESTONE_W_FINAL_FREEZE.md`](MILESTONE_W_FINAL_FREEZE.md), [`MILESTONE_V_RELEASE_CANDIDATE.md`](MILESTONE_V_RELEASE_CANDIDATE.md)
 
 ---
 
-## 1. Goal & Summary
+## 1. Summary
 
-Completed Milestone Q integration review and commit preparation for accumulated Milestones L, M, N, and P ([`docs/MILESTONE_Q_INTEGRATION_REVIEW.md`](MILESTONE_Q_INTEGRATION_REVIEW.md)).
-
-- **No code or test files were modified** in Milestone Q.
-- **4 local whole-file commits executed** (no `git add -p`, no amend/rebase/reset/checkout, **no push**):
-  1. `459da0411e9733a13924ac3ea720a11917a09dac` — `feat(decompiler): make content shadowing scope-aware and optimize AST visitor dispatch` (11 files)
-  2. `ed7e17ac530d99b6b9212eb73d4a108e33529d29` — `test(harness): add Mindustry execution TRACE mode and ExecutionTraceHarness` (4 files)
-  3. `c25e35b9437663f0f16d6e9c7d48c3adc92bac7b` — `fix(decompiler): harden semantic fidelity, loop/address-shift safety, and round-trip parsing` (26 files)
-  4. `d79f19b7fbe5ca1617cbe5e58a0a119ff590be35` — `docs(handoff): add Milestone Q L-P integration review and update handoffs` (3 files)
-- **Immediate post-commit state**: `git status --short` was empty (`## main...origin/main [ahead 4]`); `docs/HANDOFF.md` and `.agents/memory/handoff.md` were subsequently updated with these commit hashes (uncommitted because only 4 commits were authorized).
-- **`AGENTS.md` is unchanged** and **`optimize=False` remains the default** (`src/mlog.py:225`).
-- **Inventory**: `30` modified tracked files + `14` untracked files (`44` total entries, including Milestone Q doc); `0` unrelated or temporary files.
-- **Integration consistency**: `mlog/` ↔ `src/` mirrors (`decompiler/`, `validator.py`, `mindustry_validator.py`) are byte-identical (`0` diffs); `git diff --check` passed; `SourceMap`, public API, CLI, test runner, and trace harness all verified clean.
-- **Commit plan**: A naive 5-commit split (`L/M/N/P/docs`) is unsafe at whole-file granularity because `semantics.py`, `expression.py`, `dataflow.py`, `structured_ir.py`, `function_analyzer.py`, `structurer.py`, and `run_tests.py` are shared across M/N/P. Recommended sequence is **4 whole-file commits** (no `git add -p`):
-  1. **Milestone L** (11 files) — scope-aware `content_aware` & `_AST_DISPATCH`.
-  2. **Milestone N trace harness infra** (4 files) — `MindustryHarness.java`, `mindustry_validator.py` mirror pair, `tests/execution_trace_harness.py`.
-  3. **Milestones M, N & P** (26 files) — semantic fidelity, loop/address-shift, parser/literal fixes, M/N/P tests, `run_tests.py`, M/N/P docs.
-  4. **Milestone Q docs & handoffs** (3 files) — `MILESTONE_Q_INTEGRATION_REVIEW.md`, `docs/HANDOFF.md`, `.agents/memory/handoff.md`.
+- **Y1 Git State Audit**: `22` modified tracked + `19` untracked non-ignored files = **`41` total uncommitted files**; `0` staged; `AGENTS.md` unchanged; `dist/mlog_py-0.8.0-py3-none-any.whl` ignored and untouched; `git diff --check` exit `0`.
+- **Y2 Commit Boundary Review**: Found and corrected 5 boundary issues in Milestone X's 6-commit proposal:
+  - `optimizer.py` (R–S + T + U), `emitter.py`/`validator.py` (T + U) overlap in the same hunks and mirror pairs — consolidated cleanly into one R–U code commit (no `git add -p`, `45/45` mirror intact at every commit).
+  - `mlog/__init__.py` / `src/mlog.py` appeared twice in X's proposal; kept whole in Commit 2 so `tests/test_milestone_u_compat.py:53` passes (with explicit note on the unreachable fallback `"0.10.0"` line).
+  - Split R–S, T, and U tests/tools/reports into 3 independent commits with zero cross-dependencies.
+  - Placed `README.md`, `pyproject.toml`, `tests/test_packaging_and_wheel.py`, `CHANGELOG.md`, release notes, and V–Y docs together in Commit 7 after `.github/workflows/ci.yml` (Commit 6).
+- **Y3 L–Q Integration**: All `5` unpushed commits (`459da04`, `ed7e17a`, `c25e35b`, `d79f19b`, `85ef624`) preserved intact — `R–X` directly depend on `ed7e17a` (`execution_trace_harness.py` / `TRACE` mode) and build on `c25e35b`. All `30/30` commit SHAs cited in `CHANGELOG.md` and `docs/RELEASE_NOTES_0.10.0.md` resolve to reachable commits.
+- **Y4 Proposed Plan**: **7 local commits (`41` files total, `0` omitted, `0` duplicated)** with copy-paste-ready commands in [`docs/MILESTONE_Y_COMMIT_REVIEW.md`](MILESTONE_Y_COMMIT_REVIEW.md).
+- **Y5 Invariants**: `0.10.0` consistent across `pyproject.toml`, `mlog/__init__.py`, `src/mlog.py`, `tests/test_packaging_and_wheel.py`, `python -m mlog --version`; `optimize=False` default; `45/45` `.py` mirrors; `6/6` `.pyi` stub pairs; `0` deletions in `CHANGELOG.md` vs `0596c23`; `docs/RELEASE_NOTES_0.10.0.md` present (`0.9.0` draft absent).
 
 ---
 
-## 2. Verification Results
+## 2. Explicit Maintainer Actions Before Execution
 
-- **Post-commit checks (right after Commit 4, zero code/test changes)**:
-  - `git status --short` -> **Empty** (before post-commit handoff hash update)
-  - `git status -sb` -> `## main...origin/main [ahead 4]`
-  - Mirror checks (`mlog/decompiler` ↔ `src/decompiler`, `validator.py`, `mindustry_validator.py`) -> **Pass** (`0` diffs)
-  - `git diff --check` & `git diff --check beacb58..HEAD` -> **Pass** (exit `0`)
-  - `tests/test_agent_memory.py`, `tests/test_harness_classpath.py`, `tests/test_milestone_{l_scope,m_decompiler_fidelity,n_execution_fidelity,p_roundtrip_audit}.py` -> **74 / 74 Pass** (`8.661s`)
-- **Prior verified Milestone Q JVM checks (unchanged code/tests)**:
-  - `tests/test_milestone_{l,m,n,p}_jvm.py` -> **14 / 14 Pass** (`107.399s`)
-- **Prior verified full-suite results (all code/test mtimes <= `2026-12-23 13:10:12 +0700`, unchanged in Q; not re-run)**:
-  - `python3 run_tests.py --fast` -> **1440 / 1440 Pass** (`136.30s`)
-  - `python3 run_tests.py --jvm` -> **717 / 717 Pass** (`719.72s`)
-  - `python3 run_tests.py --all` -> **2157 / 2157 Pass** (`957.12s`)
-
----
-
-## 3. Non-Blocking Observations & Known Limitations
-
-- **Non-blocking Q3 observations** (no code changes recommended): minor final-state dump duplication in `MindustryHarness.java`, pre-existing duplicate `is_python_keyword()` in `structured_ir.py` & `dataflow.py`, and partial overlap between M's final-state corpus JVM loop and N/P's stronger trace loops.
-- **Unchanged limitations**: `def f(raw): ... raw("@...")` `CompileError`, ADR-003 recursion rejection (`2` corpus files), explicit `MlogParseError` on unknown opcodes and `;`, non-1:1 step counts on rotated `while` loops, and 7 commutative call-site setup checkpoints in `large_compiler_program.mlog`.
-
----
-
-## 4. Next Steps
-
-1. Review the 4 local commits (`459da04`, `ed7e17a`, `c25e35b`, `d79f19b`) and explicitly authorize `git push origin main` when ready.
-2. Decide whether to commit or discard the post-commit handoff updates (`docs/HANDOFF.md`, `.agents/memory/handoff.md`).
-3. Do not push unless explicitly requested.
+1. Review and approve the 7-commit sequence in [`docs/MILESTONE_Y_COMMIT_REVIEW.md`](MILESTONE_Y_COMMIT_REVIEW.md) (and decide whether to keep `mlog/__init__.py`/`src/mlog.py` whole in Commit 2 or split the 1-line fallback version hunk into Commit 7).
+2. Execute the 7 local commits (do **not** commit or push `dist/`).
+3. Push `main` (12 commits ahead of `origin/main`) when authorized, and confirm `.github/workflows/ci.yml` passes across Python `3.9`–`3.14`.
+4. After green CI, create **annotated** tag `v0.10.0` and publish GitHub Release `mlog-py v0.10.0` using `docs/RELEASE_NOTES_0.10.0.md` to trigger PyPI Trusted Publishing.

@@ -1,42 +1,34 @@
 # Task handoff
 
-- **Updated**: 2026-12-23
+- **Updated**: 2026-12-24
 - **Agent**: Antigravity / Gemini Helium (High)
 - **Status**: ready-for-review
-- **Goal**: Milestone Q — execute the authorized 4-commit sequence for Milestones L–Q locally without pushing.
+- **Goal**: Milestone Y — audit Git state, unpushed L–Q commits, and R–X working tree; critique Milestone X's grouping; produce an exact, copy-paste-ready local commit plan for `0.10.0` without executing any Git mutation.
 
 ## Done
 
-- Executed exact 4 whole-file commits on `main` (base `beacb58c97506ac2d7508261e9238beef5452010`, no `git add -p`, no amend/rebase/reset/checkout/push):
-  1. `459da0411e9733a13924ac3ea720a11917a09dac` — `feat(decompiler): make content shadowing scope-aware and optimize AST visitor dispatch` (11 files)
-  2. `ed7e17ac530d99b6b9212eb73d4a108e33529d29` — `test(harness): add Mindustry execution TRACE mode and ExecutionTraceHarness` (4 files)
-  3. `c25e35b9437663f0f16d6e9c7d48c3adc92bac7b` — `fix(decompiler): harden semantic fidelity, loop/address-shift safety, and round-trip parsing` (26 files)
-  4. `d79f19b7fbe5ca1617cbe5e58a0a119ff590be35` — `docs(handoff): add Milestone Q L-P integration review and update handoffs` (3 files)
-- Verified post-commit state immediately after Commit 4: `git status --short` empty, `## main...origin/main [ahead 4]`, `git diff --check` and `git diff --check beacb58..HEAD` exit `0`, and `mlog/` ↔ `src/` mirrors byte-identical (`0` diffs).
-- Remote status: `origin/main` remains at `beacb58c97506ac2d7508261e9238beef5452010` (**unpushed**, waiting for explicit push authorization).
-- Post-commit handoff update: updated `.agents/memory/handoff.md` and `docs/HANDOFF.md` with final commit hashes and verification status (intentionally left uncommitted because only 4 commits were authorized and amend is forbidden).
+- **Y1 Git State Audit**: `main...origin/main [ahead 5]` (`85ef624` vs `beacb58`, `32` commits ahead of `v0.9.0`/`0596c23`). Working tree: `22` modified tracked + `19` untracked non-ignored = **`41` files** (`0` staged, `AGENTS.md` unchanged, `dist/mlog_py-0.8.0-py3-none-any.whl` ignored/untouched, `git diff --check` exit `0`).
+- **Y2 Boundary Review**: Found overlapping hunks in `optimizer.py` (R–S+T+U), `emitter.py`/`validator.py` (T+U), and duplicate listing of `mlog/__init__.py`/`src/mlog.py` in Milestone X's 6-commit plan. Refined into a **7-commit, zero-`git add -p`, mirror-atomic plan** (`1 + 14 + 9 + 3 + 2 + 1 + 11 = 41` files).
+- **Y3 L–Q Review**: Preserved all `5` unpushed commits (`459da04`, `ed7e17a`, `c25e35b`, `d79f19b`, `85ef624`). Verified `R–X` depend directly on `ed7e17a` (`TRACE` mode / `execution_trace_harness.py`) and `c25e35b` (`run_tests.py` context). All `30/30` commit SHAs cited in `CHANGELOG.md` and `docs/RELEASE_NOTES_0.10.0.md` resolve cleanly.
+- **Y4 Commit Plan**: Documented exact messages, file lists, dependencies, verification evidence, and copy-paste-ready commands in `docs/MILESTONE_Y_COMMIT_REVIEW.md`.
+- **Y5 Verification**: Confirmed `0.10.0` consistent, `optimize=False` default, `45/45` `.py` mirrors, `6/6` `.pyi` stub pairs, `0` deletions in `CHANGELOG.md` vs `0596c23`, `RELEASE_NOTES_0.10.0.md` present (`0.9.0` draft absent). No code changed since Milestone X, so test suites were not rerun (Milestone X: `1480/1480` fast, `7/7` packaging; Milestone V: `726/726` JVM).
+- **Y6 Docs**: Created `docs/MILESTONE_Y_COMMIT_REVIEW.md`; updated `docs/HANDOFF.md` and `.agents/memory/handoff.md`.
 
 ## Next
 
-1. Review the 4 local commits and authorize `git push origin main` if ready.
-2. Decide whether to commit or discard the post-commit handoff hash updates (`docs/HANDOFF.md`, `.agents/memory/handoff.md`) before or after pushing.
-3. Start the next milestone in a fresh session (`/clear` recommended).
+1. Maintainer reviews and approves the 7-commit plan in `docs/MILESTONE_Y_COMMIT_REVIEW.md` (optional: decide whether to `git add -p` the 1-line fallback `"0.10.0"` hunk in `mlog/__init__.py` / `src/mlog.py` into Commit 7).
+2. Execute the 7 local commits (do not stage `dist/`).
+3. Push `main` (12 commits ahead of `origin/main`) when authorized and verify `.github/workflows/ci.yml` passes on Python `3.9`–`3.14`.
+4. After green CI, create annotated tag `v0.10.0` and publish GitHub Release `mlog-py v0.10.0` using `docs/RELEASE_NOTES_0.10.0.md` to trigger `publish.yml`.
 
 ## Blocked
 
-- none (awaiting explicit authorization for `git push`)
+- Executing commits/tag/push: awaiting explicit maintainer approval (prohibited in Milestone Y).
+- Publishing `0.10.0`: blocked on (1) local commits + push, (2) remote `.github/workflows/ci.yml` runs on Python `3.9`–`3.14` (`0` runs yet; only `3.14.10` runtime-verified locally), and (3) `twine`/`check-wheel-contents` unavailable locally (present in `publish.yml`).
 
 ## Verification
 
-- **Post-commit checks (right after Commit 4, zero code/test changes)**:
-  - `git status --short` -> **Empty** (clean before post-commit handoff update)
-  - `git status -sb` -> `## main...origin/main [ahead 4]`
-  - `git diff --check` & `git diff --check beacb58..HEAD` -> **Pass** (exit `0`)
-  - Mirror checks (`mlog/decompiler` ↔ `src/decompiler`, `validator.py`, `mindustry_validator.py`) -> **Pass** (`0` diffs)
-  - `python3 -m unittest tests/test_agent_memory.py tests/test_harness_classpath.py tests/test_milestone_l_scope.py tests/test_milestone_m_decompiler_fidelity.py tests/test_milestone_n_execution_fidelity.py tests/test_milestone_p_roundtrip_audit.py -v` -> **74 / 74 Pass** (`8.661s`)
-- **Prior verified Milestone Q JVM checks (unchanged code/tests)**:
-  - `python3 -m unittest tests/test_milestone_l_jvm.py tests/test_milestone_m_jvm.py tests/test_milestone_n_jvm.py tests/test_milestone_p_jvm.py -v` -> **14 / 14 Pass** (`107.399s`)
-- **Existing full-suite runs (code/tests unchanged since baseline; not re-run)**:
-  - `python3 run_tests.py --fast` -> **1440 / 1440 Pass** (`136.30s`)
-  - `python3 run_tests.py --jvm` -> **717 / 717 Pass** (`719.72s`)
-  - `python3 run_tests.py --all` -> **2157 / 2157 Pass** (`957.12s`)
+- `Y5` script -> **Pass** (`version=0.10.0`, `optimize=False`, `mirrors=45/45`, `stubs=6/6`, `changelog_deletions=0`)
+- Commit hash ref check (`CHANGELOG.md`, `RELEASE_NOTES_0.10.0.md`) -> **30/30 reachable**
+- `git diff --cached --stat` -> **empty**; `AGENTS.md` -> **unchanged**; `git diff --check` -> **exit `0`**
+- Baseline suites (unchanged since X): `tests.test_packaging_and_wheel` **7/7**, `--fast` **1480/1480**, Milestone V `--jvm` **726/726**

@@ -30,7 +30,7 @@ In the strategy game **Mindustry**, logic processors execute low-level assembly-
 
 ### Installation
 
-**Requirements**: Python >=3.9 (supported and tested on Python 3.9, 3.10, 3.11, 3.12, 3.13, and 3.14).
+**Requirements**: Python >=3.9 (runtime-verified on Python 3.14; Python 3.9–3.14 compatibility checked statically and covered by the CI matrix in [`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
 
 From PyPI:
 
@@ -69,18 +69,26 @@ mlog input.py -o output.mlog
 
 **Common Compiler Flags**:
 - `-o, --output <file>`: Save compiled bytecode to a file instead of stdout.
+- `-O, --optimize`: Enable opt-in IR peephole and CFG optimization passes (disabled by default; `optimize=False` preserves unoptimized IR lowering).
+- `--no-fold-constants`: Disable compile-time constant folding.
+- `--no-validate`: Skip mlog syntax validation.
+- `--mindustry`: Validate generated mlog using Mindustry's actual engine (requires Java).
 - `--no-clipboard`: Disable automatic copying of compiled MLog to clipboard (auto-copy is enabled by default; overridable via `MLOG_NO_CLIPBOARD=1`).
 - `--comments-to-print`: Convert Python `# comments` into runtime Mindustry `print` instructions.
 - `--no-functions`: Reject `def` function definitions and `return` statements (functions are allowed by default).
 - `--debug`: Print IR instructions, source locations, and resolved label addresses.
 
-Or via Python API:
+Or via Python API (`optimize=False` is the default; pass `optimize=True` to opt in to conservative IR optimization passes):
 
 ```python
 from mlog import compile_py
 
 result = compile_py("set(x, 10)\nwait(1.0)\n")
 print(result.mlog)
+
+# Opt-in IR optimizer (peephole, jump threading, fallthrough elimination, temp reuse)
+opt_result = compile_py("x = 1 + 2\nif x > 1:\n    print(x)\n", optimize=True)
+print(opt_result.mlog)
 ```
 
 ### 2. Decompile MLog to Python DSL
@@ -389,7 +397,7 @@ The JVM harness is auto-discovered from `Mindustry`/`Mindustry-source` and `Arc`
 
 Agents working in this repository should read [`AGENTS.md`](AGENTS.md) and [`.agents/memory/handoff.md`](.agents/memory/handoff.md) before starting. See [Shared Agent Memory and Handoff](docs/agent-memory.md) for the workflow.
 
-- **1,300+ Automated Tests**: 100% passing baseline across compiler, decompiler, registry, CFG, structuring, dataflow, function recovery, bitwise operators, min/max, for loops, memory arrays (int, float, bool), Memory Bank Header Protocol (inter-processor communication layout), Callable Namespace Objects (`draw.<method>`, `ucontrol.<method>`, `ulocate.<method>`, `op.<method>`), augmented assignment, constant folding, system clipboard, built-in variables (Vars API), Mindustry v8 modulo semantics, color packing/unpacking, printchar, format & f-strings, setrate, select & ternary expressions, comprehensive `is`/`is not` semantics, all 25 World Processor privileged statements, CLI stdin/paste decompile, user-defined `enum.IntEnum` named constants, source mapping, and real JVM runtime verification.
+- **2,200+ Automated Tests**: 100% passing baseline across compiler, decompiler, optimizer, registry, CFG, structuring, dataflow, function recovery, bitwise operators, min/max, for loops, memory arrays (int, float, bool), Memory Bank Header Protocol (inter-processor communication layout), Callable Namespace Objects (`draw.<method>`, `ucontrol.<method>`, `ulocate.<method>`, `op.<method>`), augmented assignment, constant folding, system clipboard, built-in variables (Vars API), Mindustry v8 modulo semantics, color packing/unpacking, printchar, format & f-strings, setrate, select & ternary expressions, comprehensive `is`/`is not` semantics, all 25 World Processor privileged statements, CLI stdin/paste decompile, user-defined `enum.IntEnum` named constants, source mapping, and real JVM runtime verification.
 - **Real-World Test Corpus**: 32 representative programs across handwritten scripts, compiler-generated programs, control flow patterns, and pathological edge cases.
 - **Round-Trip Verification**: Guarantees that `MLog → Decompiler → Compiler` produces valid, functionally equivalent instructions.
 
@@ -434,6 +442,8 @@ Detailed architecture specifications are available in [`docs/`](docs/):
 - [ADR-002: Shared Agent Memory](docs/adr/0002-shared-agent-memory.md): Filesystem Markdown memory and handoff for Antigravity and OpenCode.
 - [Shared Agent Memory and Handoff](docs/agent-memory.md): Setup, workflow, and verified limits for the shared memory files.
 - [Upstream Mindustry Sync Guide](docs/mindustry-updates.md): Guide for updating and syncing mlog-py when new Mindustry versions release.
+- [0.10.0 Release Notes](docs/RELEASE_NOTES_0.10.0.md): Release notes covering all changes since `v0.9.0` (`mlog.content`, analysis/validation/caching, interprocedural analysis, optimizer equivalence, performance engineering, and intentional behavior changes).
+- [Milestone V Release Candidate Report](docs/MILESTONE_V_RELEASE_CANDIDATE.md): Packaging, compatibility, artifact hashes, and release readiness verification.
 
 ---
 

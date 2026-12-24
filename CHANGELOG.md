@@ -5,6 +5,94 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - Unreleased
+
+### Added
+- **Typed Mindustry v160.7 Static Content API (`mlog.content`, `c4e05c3`–`47d42c7`)**:
+  - Added typed, static metadata namespaces (`items`, `liquids`, `blocks`, `units`, `status_effects`, `sectors`, `planets`, `weathers`, `teams`, `unit_commands`, `unit_stances`) and relationship queries (`requirements_for`, `blocks_using_item`, `status_for_liquid`, `liquids_causing_status`, `status_for_weather`, `status_opposites`, `status_affinities`, `sectors_on_planet`, `planet_of_sector`, `tech_parent`, `tech_children`, `by_token`, `by_logic_id`, `search`, `get`, `require`).
+  - Integrated `mlog.content` definitions with DSL intrinsics (`sensor`, `ubind`, `ucontrol`, `ulocate`, `setblock`, `spawn`, `status`, `fetch`, `query`, `weathersense`, `weatherset`, `control.config`, and `lookup` via `.logic_id`) with static category validation in the compiler and `.pyi` stubs.
+  - Audited and completed all `.pyi` typing stubs (`mlog.pyi`, `src/mlog.pyi`, `mlog/__init__.pyi`, `mlog/mlog_registry.pyi`, `mlog/beta/__init__.pyi`, `mlog/content/__init__.pyi`, `mlog/decompiler/__init__.pyi`) and updated `pyproject.toml` package-data to include `*/*.pyi`.
+- **Optional Content-Aware Decompilation (`d92009f`)**:
+  - Added opt-in `content_aware=False` parameter on `decompile()` / `decompile_with_source_map()` and CLI `--content-aware` flag to emit unambiguous `mlog.content` references while leaving unknown, ambiguous, quoted, or `content`-shadowed programs untouched.
+- **Static Content Dependency Analysis, Validation & CLI Subcommands (`ecc967f`–`a1444ee`)**:
+  - Added `analyze_content()`, `analyze_project()`, `ContentDependencyReport`, `ProjectContentReport`, `ProjectDependencyGraph`, and CLI subcommand `mlog analyze` (`--format {markdown,json}`, `--no-recursive`, `-o/--output`, `--fail-on-unknown`).
+  - Added `validate_content()`, `validate_project()`, `ContentValidationReport`, `ProjectValidationReport`, `ContentDiagnostic`, `DiagnosticSeverity`, and CLI subcommand `mlog validate` (`--severity`, `--code`, `--fail-on {none,error,warning,info}`), covering diagnostic codes `MLOG-C001`–`MLOG-C005`, `MLOG-C010`–`MLOG-C013`, `MLOG-C015`–`MLOG-C016`, and `MLOG-C020`–`MLOG-C025`.
+- **Flow-Sensitive Dataflow Analysis & Provenance Explainability (`e757c1d`–`b275b9b`)**:
+  - Added opt-in `dataflow=False` / `AnalysisOptions(dataflow=...)` (`--dataflow`) for variable tracking, alias chains, lexical reassignment ordering, static literal collections, and deterministic lookups.
+  - Added Analysis Provenance DAG and explainability API (`explain_inference`, `explain_diagnostic`, `build_analysis_trace`, `AnalysisTrace`, `InferenceExplanation`, `DiagnosticExplanation`, `ExplanationStep`, `ProvenanceKind`, `InferenceStatus`) and `--explain` CLI flag.
+- **Incremental Project Analysis Caching & SQLite Backend (`0038f0c`–`a9323bb`)**:
+  - Added `AnalysisCache`, `CacheOptions`, and `CacheStats` (`cache=None` default; `persist=False` in-memory LRU when `cache=True`), keyed by `CACHE_SCHEMA_VERSION = 2`, `ANALYZER_CACHE_VERSION = "mlog-content-v1"`, `MINDUSTRY_VERSION`, `compute_registry_fingerprint()`, analysis options, dependency fingerprint, and UTF-8 content SHA-256.
+  - Added persistent `json` (default, `split-v1` compact encoding with lazy provenance DAG reconstruction) and opt-in `sqlite` (WAL) backends via CLI flags `--cache`, `--no-cache`, `--clear-cache`, `--cache-dir`, `--cache-backend {json,sqlite}`, and `--cache-stats`.
+- **Intra-Module & Cross-Module Interprocedural Analysis (`4e4b592`–`502353d`)**:
+  - Added opt-in `interprocedural=False` / `AnalysisOptions(interprocedural=...)` (`--interprocedural`), `build_call_graph()`, `build_project_call_graph()`, `CallEdge`, `CallGraph`, and `InterproceduralStats`.
+  - Supported static module/package/`__init__.py`/namespace/relative imports, static `__all__` wildcard exports, conditional `if` imports, reusable function summaries, Tarjan SCC fixpoint handling (bounded at `_MAX_SCC_ITERATIONS = 8`), and dependency-aware transitive cache invalidation in `analyze_project()` / `validate_project()`.
+- **Opt-In IR Optimizer Pipeline & Loop Rotation (`7d2708c`, `3fa950c`–`d3111f1`)**:
+  - Implemented `IROptimizerPipeline` (`SelfCopyEliminationPass`, `SingleUseTempPropagationPass`, `JumpThreadingPass`, `FallthroughJumpEliminationPass`, and CFG-liveness `TempRegisterReusePass`), activated strictly via opt-in `compile_py(..., optimize=True)` or CLI `-O` / `--optimize`.
+  - Added post-test loop rotation for `for`/`while` loops with matching decompiler recovery (`7d2708c`) and `BlockArray.fill()` / direct-target codegen improvements (`3fa950c`).
+- **Verification, Benchmarking & CI Infrastructure (`1290051`, `e84c55a`, `ed7e17a`, Milestones R–V)**:
+  - Added differential, metamorphic, lattice, and provenance test suites (`1290051`), JVM memory/halt observability and loop differential suites (`e84c55a`), and `TRACE` execution mode in `MindustryHarness.java` / `tests/execution_trace_harness.py` (`ed7e17a`).
+  - Added optimizer differential equivalence harness (`tests/optimizer_diff_harness.py`), 127-case curated + seeded corpus (`tests/optimizer_corpus.py`), persistent 20-workload benchmark suite (`tools/benchmark_compiler.py`), compatibility regression suite (`tests/test_milestone_u_compat.py`), and GitHub Actions CI matrix (`.github/workflows/ci.yml`, untracked; not yet remotely executed).
+  - Expanded documentation with Milestone A–X reports, `docs/release-readiness-0.9.0.md` (historical pre-freeze audit), and `docs/RELEASE_NOTES_0.10.0.md`.
+
+### Changed
+- **Release Metadata & Version Bump (Milestone X)**:
+  - Bumped project version from `0.9.0` to `0.10.0` in `pyproject.toml`, `mlog/__init__.py`, `src/mlog.py`, and `tests/test_packaging_and_wheel.py` after Milestone W confirmed `v0.9.0` (`0596c23`, `2026-11-08`) is already published on GitHub Releases and PyPI.
+  - Restored the original `[0.9.0] - 2026-11-08` changelog section verbatim and replaced the misnumbered draft `docs/RELEASE_NOTES_0.9.0.md` with `docs/RELEASE_NOTES_0.10.0.md`.
+- **Intentional Validation & Scoping Tightening (Milestones K, L, P, U)**:
+  - **Semicolon Rejection (Milestone P)**: Unquoted `;` statement separators now raise explicit `MlogParseError` / `ValidationError` diagnostics instead of being silently mis-parsed.
+  - **`select` Condition Validation (Milestone P)**: `select` condition operands are validated against `VALID_CONDITION_OPS`.
+  - **Module-Level Function & Parameter Shadowing Rules (Milestone K)**: Nested or conditional `def` statements are explicitly rejected; calling a parameter name as a function inside its own body is rejected; module-level `def <name>(...):` consistently shadows built-in intrinsics (`raw`, `len`, `sensor`, `min`, etc.) across all call sites.
+  - **Scope-Aware `content_aware` Suppression (Milestone L)**: `is_content_shadowed()` is now scoped per function/module with a conservative global-read guard, disabling `content_aware` resolution only inside shadowed `FunctionDef` bodies in both `FunctionDef.to_python()` and `SourceMapEmitter` (`SourceMap` schema `version="1.0"` unchanged).
+  - **Slotted Compiler/Optimizer Dataclasses on Python 3.10+ (Milestones J, T, U)**: `SourceLocation`, `IRNode` subclasses, `IRBasicBlock`, `IRCFG`, and `LivenessResult` use `slots=True` on Python 3.10+ via `_SLOTS_KWARGS` (non-slotted fallback on Python 3.9).
+  - **Compiler Validation Path (`mlog/__init__.py`)**: `compile_py()` validates emitted IR/label tables via `MlogValidator.validate_ir(ir, label_table)` instead of re-parsing emitted mlog text.
+  - **Opt-In Defaults Preserved**: `compile_py(..., optimize=False)`, `decompile(..., content_aware=False)`, and `analyze_*`/`validate_*` (`dataflow=False`, `interprocedural=False`, `explain=False`, `cache=None`) remain conservative opt-in defaults.
+- **Decompiler Structuring & Control Flow (`0a7e914`, Milestones D–F)**:
+  - Improved function loop structuring, shared CFG handling, safe nested `continue` reconstruction, and return-expression simplification.
+- **Public API Export Cleanup (`beacb58`, Milestone G)**:
+  - Separated decompiler DSL symbols from package API exports (`MLOG_EXPORTS`); `mlog.__all__` now exports `sorted(list(MLOG_EXPORTS))` (`150` symbols, keeping `beta` and `content`).
+
+### Fixed
+- **Static Analysis Soundness & Determinism (`1290051`, `502353d`)**:
+  - Hardened cross-module import resolution, dependency-aware cache invalidation, branch-join widening (`_SummaryBranchVal` widens to `UNKNOWN_VAL` past 16 distinct candidates), non-convergent SCC widening (`_MAX_SCC_ITERATIONS = 8`), and provenance determinism.
+- **DSL Symbol Export & SourceMap Correctness (`beacb58`, `459da04`, Milestones G–I, L)**:
+  - Stopped user functions/variables like `main` from emitting spurious `from mlog import main` imports; aligned `SourceMapEmitter` import collection with `content_aware`; fixed lexical scoping for module branches and comprehension walrus expressions.
+- **Intrinsic Dispatch & User-Function Resolution (`beacb58`, Milestone K)**:
+  - Stopped `raw(...)` and `len(...)` fast paths from bypassing module-level user functions of the same name across expressions, assignments, statements, intrinsic args, and loop-rotation purity checks.
+- **Decompiler Semantic Fidelity & Round-Trip Hardening (`c25e35b`, `0273996`, Milestones M, N, P)**:
+  - Fixed operator precedence (`not`, chained comparisons, `**`), string unescaping, color/keyword/hyphen handling, float `emod` folding guards, numeric literal bounds (`parse_mlog_int` / `parse_mlog_float`), complex `pow` and 64-bit bitwise guards, `@counter` op preservation, `ulocate`/`message` fallbacks, loop `pre_instrs` overwrite safety, guarded rotated `for`-`else` exit detection, non-return `@counter` write protection, `_address_shift_positions` tracking, and preamble-gap fallbacks.
+  - Fixed pre-existing P5 JVM/path, ADR-004 realworld, and decompiler example tests (`0273996`).
+- **Optimizer Semantic Equivalence (Milestones R, S)**:
+  - Fixed `_RAW_KEYWORD_INDICES` against Mindustry v160.7 `LStatements.java` for `ubind`, `spawn`, `radar` (`sortOrder`), `weatherset`, `weathersense`, `status` (`effect`), `setprop`, and `ulocate` (`flag`), eliminating confirmed dead-temp deletion and liveness-clobber miscompilations under `optimize=True`.
+  - Marked raw `IRRaw` nodes carrying `set`, `op`, or `jump` as opaque barriers in `_classify_ir_raw()`.
+  - Fixed `SingleUseTempPropagationPass` Rule 3 observable checkpoint ordering and cleared stale `def_sites[x]` entries on chained temp folds.
+- **Custom `IRNode` Subclass Safety & Docstring Accuracy (Milestone U)**:
+  - Restored cold-path `isinstance` fallbacks for custom `IRLabel`/`IRJump`/`IRSet` subclasses in `Emitter` and `MlogValidator`, and treated custom `IRNode` subclasses conservatively as layout-unsafe in `_check_safe_layout()`.
+  - Updated stale `compile_py` docstring describing `optimize` as `"PassThrough in Phase 1"`.
+
+### Performance
+- **Lazy Provenance & Cache Encoding (`a9323bb`)**:
+  - Split compact provenance encoding (`split-v1`) and lazy DAG reconstruction avoid allocating `ExplanationStep` objects until explanations are requested.
+- **Frontend & Lowering Dispatch (`0a7e914`, `beacb58`, `459da04`, Milestones E–G, I, J, L)**:
+  - Replaced generic AST/reflection dispatch with direct type-dispatch tables (`ASTValidator`, `_AST_DISPATCH`, `Compiler`) and single-pass `SourceMap` emission; introduced slotted IR dataclasses on Python 3.10+.
+- **Optimizer, Emitter & Validator Hot Paths (`beacb58`, Milestones K, T)**:
+  - Milestone K reduced `IROptimizerPipeline` latency by `-38.3%` to `-57.1%` (`large_branchy`: `32.121` → `13.787 ms`).
+  - Milestone T precomputed immutable `_RAW_STATIC_INFO`, scoped token/const caches, lazy basic-block setup, exact Phase 1 fixed-point scheduling, and exact-type dispatch, improving all `20 / 20` benchmark workloads (`Opt`: `-3%` to `-28%`, `emit`: `-17%` to `-29%`, `validator`: `-46%` to `-65%`; end-to-end large workloads `-7%` to `-12%`).
+- **JVM Test Harness (`MindustryHarness.resetWorld()`, Milestone S)**:
+  - Fixed an `O(N^2)` `arc.Events` listener leak (`BlockIndexer` / `WaveSpawner`), cutting `python3 run_tests.py --jvm` from `1197.88s` (`722` tests) to `33.98s` (`726` tests) — a **`35.2×`** speedup.
+
+### Compatibility
+- **Python 3.9 Static Compatibility (Milestone U)**:
+  - Replaced PEP 604 `Tuple[str, ...] | List[str]` runtime annotations in `mlog/optimizer.py` with `Union[...]` and guarded dataclass `slots=True` with `_SLOTS_KWARGS`.
+  - **Verification status**: Runtime-verified locally on Python `3.14.10` only. Python `3.9` compatibility is static-AST-verified (`0` issues); Python `3.9`–`3.13` runtime CI execution via `.github/workflows/ci.yml` has **not** yet run remotely.
+
+### Security / Safety
+- **No-`pickle` Persistent Cache & Integrity Verification (`0038f0c`, `9b64fb6`)**:
+  - Persistent cache entries (`json` and `sqlite`) use strict JSON schema validation and SHA-256 envelope checksums (`payload_sha256`) with zero `pickle` deserialization; corrupt, truncated, or version-mismatched entries are discarded and safely recomputed.
+- **Cross-Process Cache Locking & Graceful Degradation (`9b64fb6`)**:
+  - Uses per-directory thread locks plus OS file locks (`fcntl.flock` on POSIX, `msvcrt.locking` on Windows) with bounded `lock_timeout` (`10.0s`), atomic `os.replace`, orphan `.tmp.*.part` reconciliation, and graceful fallback on read-only/disk-full/NFS filesystems.
+- **No Arbitrary Code Execution in Static Analysis (`4e4b592`–`502353d`)**:
+  - Project/module/import analysis operates purely on Python ASTs and `.mlog` text without executing user source code; dynamic constructs (`importlib.import_module`, `__import__`, `sys.path` mutations, `if TYPE_CHECKING:`, closures, `*args`/`**kwargs`) remain conservatively unresolved.
+
 ## [0.9.0] - 2026-11-08
 
 ### Added
