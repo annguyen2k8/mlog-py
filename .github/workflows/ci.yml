@@ -97,3 +97,180 @@ jobs:
           "
             )
           done
+
+  jvm-v160-7:
+    name: Mindustry v160.7 JVM (Python 3.13, JDK 21)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MINDUSTRY_TAG: v160.7
+      MINDUSTRY_SHA: 17012d61d9e4c3cbd9820d87e81c24495486ac53
+      EXPECTED_ARCHASH: 7445105cd2
+      EXPECTED_LZ4_VERSION: 1.10.2
+      MLOG_MINDUSTRY_VERSION: v160.7
+      MINDUSTRY_DIR: ${{ runner.temp }}/mindustry-v160.7
+      GRADLE_USER_HOME: ${{ runner.temp }}/gradle-home-v160.7
+      MINDUSTRY_CORE_PATH: ${{ runner.temp }}/mindustry-v160.7/core/build/classes/java/main
+      MINDUSTRY_ASSETS_PATH: ${{ runner.temp }}/mindustry-v160.7/core/assets
+      ARC_JARS_PATH: ${{ runner.temp }}/gradle-home-v160.7/caches/modules-2/files-2.1/com.github.Anuken.Arc
+      LZ4_CACHE_DIR: ${{ runner.temp }}/gradle-home-v160.7/caches/modules-2/files-2.1/at.yawk.lz4/lz4-java
+      MINDUSTRY_HARNESS_BUILD: ${{ runner.temp }}/harness-build-v160.7
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Set up Temurin JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Show toolchain versions
+        run: |
+          python --version
+          java -version
+
+      - name: Checkout Mindustry v160.7 source (isolated)
+        run: |
+          set -euo pipefail
+          rm -rf "$MINDUSTRY_DIR"
+          mkdir -p "$MINDUSTRY_DIR"
+          cd "$MINDUSTRY_DIR"
+          git init
+          git remote add origin https://github.com/Anuken/Mindustry.git
+          if ! git fetch --depth 1 origin "$MINDUSTRY_SHA"; then
+            git fetch --depth 1 origin "refs/tags/$MINDUSTRY_TAG"
+          fi
+          git checkout --detach FETCH_HEAD
+          ACTUAL_SHA="$(git rev-parse HEAD)"
+          echo "Mindustry HEAD: $ACTUAL_SHA"
+          test "$ACTUAL_SHA" = "$MINDUSTRY_SHA"
+          grep -Fxq "archash=$EXPECTED_ARCHASH" gradle.properties
+          grep -Fq "at.yawk.lz4:lz4-java:$EXPECTED_LZ4_VERSION" build.gradle
+          test -s core/assets/logicids.dat
+
+      - name: Cache Mindustry v160.7 runtime artifacts
+        id: runtime-cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ${{ env.MINDUSTRY_CORE_PATH }}
+            ${{ env.ARC_JARS_PATH }}
+            ${{ env.LZ4_CACHE_DIR }}
+          # Exact key without restore-keys prevents cross-version cache mixing.
+          key: mindustry-v160.7-runtime-${{ runner.os }}-${{ env.MINDUSTRY_SHA }}-${{ env.EXPECTED_ARCHASH }}-${{ env.EXPECTED_LZ4_VERSION }}
+
+      - name: Verify runtime artifacts availability
+        id: check-runtime
+        run: |
+          set -euo pipefail
+          if [ -f "$MINDUSTRY_CORE_PATH/mindustry/Vars.class" ] \
+             && [ -d "$ARC_JARS_PATH/arc-core/$EXPECTED_ARCHASH" ] \
+             && [ -d "$LZ4_CACHE_DIR/$EXPECTED_LZ4_VERSION" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "Runtime artifacts ready (skipping Gradle compile)."
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Runtime artifacts missing (will compile Mindustry core)."
+          fi
+
+      - name: Cache Mindustry v160.7 Gradle home (cold build only)
+        if: steps.check-runtime.outputs.ready != 'true'
+        uses: actions/cache@v6
+        with:
+          path: |
+            ${{ env.GRADLE_USER_HOME }}/caches
+            ${{ env.GRADLE_USER_HOME }}/wrapper
+          key: mindustry-v160.7-gradle-${{ runner.os }}-${{ env.MINDUSTRY_SHA }}-${{ env.EXPECTED_ARCHASH }}-${{ env.EXPECTED_LZ4_VERSION }}
+
+      - name: Compile Mindustry v160.7 core (on cache miss)
+        if: steps.check-runtime.outputs.ready != 'true'
+        run: |
+          set -euo pipefail
+          cd "$MINDUSTRY_DIR"
+          sh ./gradlew :core:compileJava --no-daemon --stacktrace \
+            -Dorg.gradle.jvmargs="-Xms256m -Xmx4096m --illegal-access=permit --add-opens=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED --add-opens=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED --add-opens=jdk.compiler/com.sun.tools.javac.model=ALL-UNNAMED --add-opens=jdk.compiler/com.sun.tools.javac.processing=ALL-UNNAMED --add-opens=jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED --add-opens=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED --add-opens=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED --add-opens=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED --add-opens=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED --add-opens=jdk.compiler/com.sun.tools.javac.jvm=ALL-UNNAMED --add-opens=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED --add-opens=java.base/sun.reflect.annotation=ALL-UNNAMED"
+          test -f "$MINDUSTRY_CORE_PATH/mindustry/Vars.class"
+          test -d "$ARC_JARS_PATH/arc-core/$EXPECTED_ARCHASH"
+          test -d "$LZ4_CACHE_DIR/$EXPECTED_LZ4_VERSION"
+
+      - name: Build Mindustry v160.7 harness and verify discovery
+        run: |
+          set -euo pipefail
+          python tools/build_harness.py -o "$MINDUSTRY_HARNESS_BUILD" --test
+          python -c "
+          import os
+          from mlog.content import MINDUSTRY_VERSION
+          from mlog.mindustry_discovery import discover
+          assert MINDUSTRY_VERSION == 'v160.7', f'Unexpected baseline: {MINDUSTRY_VERSION!r}'
+          d = discover()
+          assert d.available, f'Discovery failed: {d.error}'
+          assert d.core_path == os.path.realpath(os.environ['MINDUSTRY_CORE_PATH']), d.core_path
+          assert d.assets_path == os.path.realpath(os.environ['MINDUSTRY_ASSETS_PATH']), d.assets_path
+          assert d.harness_build == os.path.realpath(os.environ['MINDUSTRY_HARNESS_BUILD']), d.harness_build
+          arc_root = os.path.realpath(os.environ['ARC_JARS_PATH'])
+          archash = os.environ['EXPECTED_ARCHASH']
+          assert len(d.arc_entries) >= 9, f'Too few Arc JARs: {len(d.arc_entries)}'
+          assert all(e.startswith(arc_root + os.sep) and archash in e for e in d.arc_entries), d.arc_entries
+          print(f'Verified v160.7 discovery: {len(d.arc_entries)} Arc JARs ({archash})')
+          "
+
+      - name: Run Mindustry v160.7 JVM test suite
+        id: jvm-tests
+        run: |
+          set -euo pipefail
+          LOG_FILE="$RUNNER_TEMP/jvm-v160-7.log"
+          set +e
+          python run_tests.py --jvm 2>&1 | tee "$LOG_FILE"
+          TEST_EXIT="${PIPESTATUS[0]}"
+          set -e
+          SUMMARY_LINE="$(grep -E '^Completed in .* \| Ran: ' "$LOG_FILE" | tail -n 1 || true)"
+          echo "summary_line=${SUMMARY_LINE:-missing}" >> "$GITHUB_OUTPUT"
+          echo "test_exit=$TEST_EXIT" >> "$GITHUB_OUTPUT"
+          if [ "$TEST_EXIT" -ne 0 ]; then
+            echo "::error::Mindustry v160.7 JVM suite failed (exit $TEST_EXIT)."
+            exit "$TEST_EXIT"
+          fi
+          if [ -z "$SUMMARY_LINE" ]; then
+            echo "::error::Could not parse run_tests.py --jvm summary line."
+            exit 1
+          fi
+          python -c "
+          import re, sys
+          line = sys.argv[1]
+          m = re.search(r'Ran: (\d+) \| Passed: (\d+) \| Skipped: (\d+) \| Failures: (\d+) \| Errors: (\d+)', line)
+          assert m, f'Unparseable summary: {line!r}'
+          ran, passed, skipped, failures, errors = (int(x) for x in m.groups())
+          assert ran > 0, 'No JVM tests ran!'
+          assert skipped == 0, f'Unexpected skipped JVM tests: {skipped}'
+          assert failures == 0 and errors == 0, f'JVM failures/errors: {failures}/{errors}'
+          print(f'Verified JVM execution: {passed}/{ran} passed, 0 skipped.')
+          " "$SUMMARY_LINE"
+
+      - name: Publish JVM v160.7 summary
+        if: always()
+        run: |
+          {
+            echo "### Mindustry v160.7 JVM Suite (Baseline)"
+            echo ""
+            echo "- **Revision**: \`$MINDUSTRY_TAG\` (\`$MINDUSTRY_SHA\`)"
+            echo "- **Dependencies**: \`archash=$EXPECTED_ARCHASH\`, \`lz4-java:$EXPECTED_LZ4_VERSION\`"
+            echo "- **Runtime cache hit**: \`${{ steps.runtime-cache.outputs.cache-hit || 'false' }}\`"
+            echo "- **Summary**: \`${{ steps.jvm-tests.outputs.summary_line || 'not run' }}\`"
+            echo "- **Exit code**: \`${{ steps.jvm-tests.outputs.test_exit || 'n/a' }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload JVM v160.7 log on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: jvm-v160-7-log
+          path: ${{ runner.temp }}/jvm-v160-7.log
+          retention-days: 7
+          if-no-files-found: ignore
