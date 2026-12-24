@@ -202,7 +202,7 @@ def _get_version() -> str:
     except ImportError:
         pass
 
-    return "0.9.0"
+    return "0.10.0"
 
 
 __version__: str = _get_version()
@@ -233,7 +233,7 @@ def compile_py(
     Args:
         source: Python code string.
         filename: Source file name for error reporting.
-        optimize: Enable optimization passes (PassThrough in Phase 1).
+        optimize: Enable conservative IR optimization passes (default: False).
         validate: Validate emitted mlog against Mindustry syntax rules.
         allow_functions: Allow user-defined function definitions and calls.
         fold_constants: Enable compile-time constant folding (default: True).

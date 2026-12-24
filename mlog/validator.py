@@ -259,20 +259,45 @@ class MlogValidator:
             label_table = {}
             address = 0
             for node in ir:
-                if isinstance(node, IRLabel):
+                nt = type(node)
+                if nt is IRLabel:
+                    label_table[node.name] = address
+                elif nt is IRSet or nt is IROp or nt is IRRaw or nt is IRJump:
+                    address += 1
+                elif isinstance(node, IRLabel):
                     label_table[node.name] = address
                 else:
                     address += 1
 
-        line_count = sum(1 for node in ir if not isinstance(node, IRLabel))
-        if line_count > MAX_INSTRUCTIONS:
-            raise ValidationError(
-                f"Instruction count {line_count} exceeds max processor limit {MAX_INSTRUCTIONS}",
-                line_count,
-                "",
-            )
+        if len(ir) > MAX_INSTRUCTIONS:
+            line_count = 0
+            for node in ir:
+                nt = type(node)
+                if nt is IRLabel:
+                    continue
+                if nt is IRSet or nt is IROp or nt is IRRaw or nt is IRJump or not isinstance(node, IRLabel):
+                    line_count += 1
+            if line_count > MAX_INSTRUCTIONS:
+                raise ValidationError(
+                    f"Instruction count {line_count} exceeds max processor limit {MAX_INSTRUCTIONS}",
+                    line_count,
+                    "",
+                )
 
         unsafe_search = _UNSAFE_TOKEN_SEARCH
+        safe_tokens: set[str] = set()
+        safe_add = safe_tokens.add
+
+        def _tok_safe(tok: str) -> bool:
+            if not tok:
+                return False
+            if tok in safe_tokens:
+                return True
+            if unsafe_search(tok) is None:
+                safe_add(tok)
+                return True
+            return False
+
         jump_count = 0
         line_idx = 0
         for node in ir:
@@ -285,12 +310,15 @@ class MlogValidator:
             if node_type is IRSet:
                 to_val = node.to
                 if node.from_ in label_table:
-                    if to_val and unsafe_search(to_val) is None:
+                    if (to_val in safe_tokens) or _tok_safe(to_val):
                         continue
                     from_val = str(label_table[node.from_])
                 else:
                     from_val = node.from_
-                    if to_val and from_val and unsafe_search(to_val) is None and unsafe_search(from_val) is None:
+                    if (
+                        (to_val in safe_tokens or _tok_safe(to_val))
+                        and (from_val in safe_tokens or _tok_safe(from_val))
+                    ):
                         continue
                 raw_line = f"set {to_val} {from_val}"
                 if "\n" in raw_line or "\r" in raw_line:
@@ -303,11 +331,10 @@ class MlogValidator:
             if node_type is IROp:
                 op_v, dest_v, a_v, b_v = node.op, node.dest, node.a, node.b
                 if (
-                    op_v and dest_v and a_v and b_v
-                    and unsafe_search(op_v) is None
-                    and unsafe_search(dest_v) is None
-                    and unsafe_search(a_v) is None
-                    and unsafe_search(b_v) is None
+                    (op_v in safe_tokens or _tok_safe(op_v))
+                    and (dest_v in safe_tokens or _tok_safe(dest_v))
+                    and (a_v in safe_tokens or _tok_safe(a_v))
+                    and (b_v in safe_tokens or _tok_safe(b_v))
                 ):
                     continue
                 raw_line = node.emit_vanilla()
@@ -327,15 +354,14 @@ class MlogValidator:
                 else:
                     resolved_dest = None
                     dest_str = target_str
-                    dest_ok = bool(dest_str) and unsafe_search(dest_str) is None
+                    dest_ok = target_str in safe_tokens or _tok_safe(target_str)
 
                 cond_v, a_v, b_v = node.cond, node.a, node.b
                 if (
                     dest_ok
-                    and cond_v and a_v and b_v
-                    and unsafe_search(cond_v) is None
-                    and unsafe_search(a_v) is None
-                    and unsafe_search(b_v) is None
+                    and (cond_v in safe_tokens or _tok_safe(cond_v))
+                    and (a_v in safe_tokens or _tok_safe(a_v))
+                    and (b_v in safe_tokens or _tok_safe(b_v))
                 ):
                     jump_count += 1
                     if jump_count > MAX_JUMPS:
@@ -388,7 +414,13 @@ class MlogValidator:
             if node_type is IRRaw:
                 opcode = node.opcode
                 args = node.args
-                if opcode and unsafe_search(opcode) is None and all(a and unsafe_search(a) is None for a in args):
+                args_safe = opcode in safe_tokens or _tok_safe(opcode)
+                if args_safe:
+                    for a in args:
+                        if a not in safe_tokens and not _tok_safe(a):
+                            args_safe = False
+                            break
+                if args_safe:
                     n_tokens = 1 + len(args)
                     if n_tokens > MAX_LINE_TOKENS:
                         raise ValidationError(
@@ -456,8 +488,22 @@ class MlogValidator:
                     jump_count = cls._validate_tokens(tokens, line_idx, raw_line, jump_count)
                 continue
 
-            # Unknown IRNode subclass fallback
-            raw_line = node.emit_vanilla()
+            # Custom IRNode subclass fallback
+            if isinstance(node, IRLabel):
+                line_idx -= 1
+                continue
+            if isinstance(node, IRJump):
+                addr = label_table[node.target] if node.target in label_table else node.target
+                raw_line = (
+                    node.emit_with_address(addr)
+                    if isinstance(addr, int)
+                    else f"jump {addr} {node.cond} {node.a} {node.b}"
+                )
+            elif isinstance(node, IRSet):
+                fv = str(label_table[node.from_]) if node.from_ in label_table else node.from_
+                raw_line = f"set {node.to} {fv}"
+            else:
+                raw_line = node.emit_vanilla()
             if "\n" in raw_line or "\r" in raw_line:
                 return cls.validate(cls._emit_ir_text(ir, label_table))
             stripped = raw_line.strip()
@@ -470,9 +516,20 @@ class MlogValidator:
     def _emit_ir_text(ir: Sequence[IRNode], label_table: Dict[str, int]) -> str:
         lines: List[str] = []
         for node in ir:
-            if isinstance(node, IRLabel):
+            nt = type(node)
+            if nt is IRLabel:
                 continue
-            if isinstance(node, IRJump):
+            if nt is IRJump:
+                addr = label_table[node.target] if node.target in label_table else int(node.target)
+                lines.append(node.emit_with_address(addr))
+            elif nt is IRSet:
+                fv = str(label_table[node.from_]) if node.from_ in label_table else node.from_
+                lines.append(f"set {node.to} {fv}")
+            elif nt is IROp or nt is IRRaw:
+                lines.append(node.emit_vanilla())
+            elif isinstance(node, IRLabel):
+                continue
+            elif isinstance(node, IRJump):
                 addr = label_table[node.target] if node.target in label_table else int(node.target)
                 lines.append(node.emit_with_address(addr))
             elif isinstance(node, IRSet):

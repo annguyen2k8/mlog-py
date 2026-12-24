@@ -1,10 +1,13 @@
 """Error definitions and source location tracking for Python-to-mlog compiler."""
 
 from dataclasses import dataclass
-from typing import Optional
+import sys
+from typing import Dict, Optional
+
+_SLOTS_KWARGS: Dict[str, bool] = {"slots": True} if sys.version_info >= (3, 10) else {}
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, **_SLOTS_KWARGS)
 class SourceLocation:
     filename: str = "<stdin>"
     line: int = 1

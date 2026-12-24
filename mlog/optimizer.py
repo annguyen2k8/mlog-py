@@ -10,7 +10,10 @@ Provides modular, conservative IR peephole and CFG optimization passes:
 
 from dataclasses import dataclass, field
 import math
-from typing import Dict, FrozenSet, List, Optional, Set, Tuple
+import sys
+from typing import Dict, FrozenSet, List, Optional, Set, Tuple, Union
+
+_SLOTS_KWARGS: Dict[str, bool] = {"slots": True} if sys.version_info >= (3, 10) else {}
 
 from .compiler import ConstantFolder, fold_constants
 from .ir import IRJump, IRLabel, IRNode, IROp, IRRaw, IRSet
@@ -65,10 +68,14 @@ def _check_safe_layout(instructions: List[IRNode]) -> Tuple[bool, Set[str]]:
     """
     label_names: Set[str] = set()
     for instr in instructions:
-        if type(instr) is IRLabel:
+        it = type(instr)
+        if it is IRLabel:
             if instr.name in label_names:
                 return True, label_names
             label_names.add(instr.name)
+        elif it is not IRSet and it is not IROp and it is not IRJump and it is not IRRaw:
+            # Custom IRNode subclasses may have opaque effects or @counter writes
+            return True, label_names
 
     ret_vars_written_labels_only: Dict[str, bool] = {}
     ret_vars_read_in_counter: Set[str] = set()
@@ -194,31 +201,27 @@ _SINGLE_DEST_RAW_OPCODES: Dict[str, int] = {
 }
 
 # Keyword / enum argument indices on known IRRaw opcodes that must never be substituted as operands.
+# Derived strictly from Mindustry v160.7 LStatements.java field layouts.
 _RAW_KEYWORD_INDICES: Dict[str, Set[int]] = {
     "control": {0},
     "draw": {0},
     "select": {1},
     "lookup": {0},
-    "ulocate": {0},
+    "ulocate": {0, 1},
     "ucontrol": {0},
-    "radar": {0, 1, 2, 3, 5},
+    "radar": {0, 1, 2, 3},
     "uradar": {0, 1, 2, 3},
     "query": {0, 1},
     "getblock": {0},
     "setblock": {0},
-    "spawn": {0},
-    "status": {0, 1},
-    "setprop": {0},
+    "status": {0},
     "fetch": {0},
     "setrule": {0},
-    "weathersense": {0},
-    "weatherset": {0},
     "effect": {0},
     "message": {0},
     "cutscene": {0},
     "makemarker": {0},
     "setmarker": {0},
-    "ubind": {0},
 }
 
 # Block/device reference indices on known IRRaw opcodes.
@@ -233,51 +236,95 @@ _RAW_BLOCK_INDICES: Dict[str, Set[int]] = {
 }
 
 
+_EMPTY_INT_TUPLE: Tuple[int, ...] = ()
+_EMPTY_FSET: FrozenSet[int] = frozenset()
+_RAW_BARRIER_OPS: FrozenSet[str] = frozenset(("sync", "set", "op", "jump"))
+_RAW_DYNAMIC_OPS: FrozenSet[str] = frozenset(("ucontrol", "message", "cutscene"))
+_RAW_KW_FSETS: Dict[str, FrozenSet[int]] = {
+    k: frozenset(v) for k, v in _RAW_KEYWORD_INDICES.items()
+}
+_RAW_BLOCK_FSETS: Dict[str, FrozenSet[int]] = {
+    k: frozenset(v) for k, v in _RAW_BLOCK_INDICES.items()
+}
+# Precomputed immutable IRRaw metadata: opcode -> (expected_arity, def_tuple, def_fset, non_sub_fset)
+_RAW_STATIC_INFO: Dict[
+    str, Tuple[int, Tuple[int, ...], FrozenSet[int], FrozenSet[int]]
+] = {}
+for _op, _arity in OPCODE_ARG_COUNTS.items():
+    if _op in _RAW_BARRIER_OPS or _op in _RAW_DYNAMIC_OPS:
+        continue
+    if _op in _SINGLE_DEST_RAW_OPCODES:
+        _dt: Tuple[int, ...] = (_SINGLE_DEST_RAW_OPCODES[_op],)
+    elif _op == "uradar":
+        _dt = (6,)
+    elif _op == "unpackcolor":
+        _dt = (0, 1, 2, 3)
+    elif _op == "ulocate":
+        _dt = (4, 5, 6, 7)
+    else:
+        _dt = _EMPTY_INT_TUPLE
+    _df = frozenset(_dt) if _dt else _EMPTY_FSET
+    _ns = _df | _RAW_KW_FSETS.get(_op, _EMPTY_FSET) | _RAW_BLOCK_FSETS.get(_op, _EMPTY_FSET)
+    _RAW_STATIC_INFO[_op] = (_arity, _dt, _df, _ns)
+del _op, _arity, _dt, _df, _ns
+
+
+def _classify_ir_raw_fast(
+    instr: IRRaw,
+) -> Tuple[Tuple[int, ...], FrozenSet[int], FrozenSet[int], bool]:
+    """Zero-allocation classification for static IRRaw opcodes.
+
+    Returns (def_indices_tuple, def_indices_fset, non_substitutable_fset, is_known_safe).
+    """
+    op = instr.opcode
+    args = instr.args
+    info = _RAW_STATIC_INFO.get(op)
+    if info is not None:
+        expected_arity, def_tuple, def_fset, non_sub_fset = info
+        if len(args) != expected_arity:
+            return _EMPTY_INT_TUPLE, _EMPTY_FSET, _EMPTY_FSET, False
+        return def_tuple, def_fset, non_sub_fset, True
+
+    expected_arity = OPCODE_ARG_COUNTS.get(op)
+    if expected_arity is None or len(args) != expected_arity or op in _RAW_BARRIER_OPS:
+        return _EMPTY_INT_TUPLE, _EMPTY_FSET, _EMPTY_FSET, False
+
+    def_list: List[int] = []
+    if op == "ucontrol":
+        act = args[0] if args else ""
+        if act == "getBlock":
+            def_list = [3, 4, 5]
+        elif act == "within":
+            def_list = [4]
+    elif op == "message":
+        if len(args) >= 3 and args[2] != "@wait":
+            def_list = [2]
+    elif op == "cutscene":
+        if args and args[0] in ("active", "getHud"):
+            def_list = [1]
+
+    def_tuple = tuple(def_list) if def_list else _EMPTY_INT_TUPLE
+    def_fset = frozenset(def_tuple) if def_tuple else _EMPTY_FSET
+    non_sub = set(def_tuple) | _RAW_KW_FSETS.get(op, _EMPTY_FSET) | _RAW_BLOCK_FSETS.get(op, _EMPTY_FSET)
+    if op == "ucontrol" and args:
+        act = args[0]
+        if act in ("itemDrop", "itemTake"):
+            non_sub.add(1)
+        elif act == "build":
+            non_sub.add(3)
+    return def_tuple, def_fset, frozenset(non_sub), True
+
+
 def _classify_ir_raw(instr: IRRaw) -> Tuple[List[int], Set[int], bool]:
     """Classify an IRRaw instruction using SSOT opcode arity and role tables.
 
     Returns (def_arg_indices, non_substitutable_read_indices, is_known_safe).
     If is_known_safe is False, the instruction acts as an opaque barrier.
     """
-    op = instr.opcode
-    args = instr.args
-    expected_arity = OPCODE_ARG_COUNTS.get(op)
-    if expected_arity is None or len(args) != expected_arity:
+    def_tuple, _, non_sub_fset, is_known = _classify_ir_raw_fast(instr)
+    if not is_known:
         return [], set(), False
-
-    if op == "sync":
-        # sync transmits a live variable externally; treat as conservative barrier.
-        return [], set(), False
-
-    def_indices: List[int] = []
-    if op in _SINGLE_DEST_RAW_OPCODES:
-        def_indices = [_SINGLE_DEST_RAW_OPCODES[op]]
-    elif op == "uradar":
-        def_indices = [6]
-    elif op == "unpackcolor":
-        def_indices = [0, 1, 2, 3]
-    elif op == "ulocate":
-        def_indices = [4, 5, 6, 7]
-    elif op == "ucontrol":
-        act = args[0] if args else ""
-        if act == "getBlock":
-            def_indices = [3, 4, 5]
-        elif act == "within":
-            def_indices = [4]
-    elif op == "message":
-        if len(args) >= 3 and args[2] != "@wait":
-            def_indices = [2]
-    elif op == "cutscene":
-        if args and args[0] in ("active", "getHud"):
-            def_indices = [1]
-
-    non_sub = set(def_indices) | _RAW_KEYWORD_INDICES.get(op, _EMPTY_SET) | _RAW_BLOCK_INDICES.get(op, _EMPTY_SET)
-    if op == "ucontrol" and args and args[0] in ("itemDrop", "itemTake"):
-        non_sub.add(1)
-    if op == "ucontrol" and args and args[0] == "build":
-        non_sub.add(3)
-
-    return def_indices, non_sub, True
+    return list(def_tuple), set(non_sub_fset), True
 
 
 def _get_ir_defs_uses(
@@ -316,24 +363,24 @@ def _get_ir_defs_uses(
         return [], uses, False
 
     if it is IRRaw:
-        def_indices, _, is_known = _classify_ir_raw(instr)
+        def_tuple, def_set, _, is_known = _classify_ir_raw_fast(instr)
+        args = instr.args
         if not is_known:
             # Unknown raw instruction: treat all variable tokens as potential defs/uses + barrier
             tokens = [
-                a for a in instr.args if not _is_literal_or_constant_token(a, label_names)
+                a for a in args if not _is_literal_or_constant_token(a, label_names)
             ]
             return tokens, tokens, True
-        def_set = set(def_indices)
-        kw_set = _RAW_KEYWORD_INDICES.get(instr.opcode, _EMPTY_SET)
+        kw_set = _RAW_KW_FSETS.get(instr.opcode, _EMPTY_FSET)
         defs = [
-            instr.args[idx]
-            for idx in def_indices
-            if idx < len(instr.args)
-            and not _is_literal_or_constant_token(instr.args[idx], label_names)
+            args[idx]
+            for idx in def_tuple
+            if idx < len(args)
+            and not _is_literal_or_constant_token(args[idx], label_names)
         ]
         uses = [
             arg
-            for idx, arg in enumerate(instr.args)
+            for idx, arg in enumerate(args)
             if idx not in def_set
             and idx not in kw_set
             and not _is_literal_or_constant_token(arg, label_names)
@@ -379,7 +426,7 @@ def _compute_basic_block_ids(instructions: List[IRNode], label_names: Set[str]) 
         elif it is IRSet and instr.to == "@counter":
             ends_block = True
         elif it is IRRaw:
-            _, _, is_known = _classify_ir_raw(instr)
+            _, _, _, is_known = _classify_ir_raw_fast(instr)
             if not is_known or instr.opcode in ("stop", "end"):
                 ends_block = True
         if ends_block:
@@ -620,17 +667,15 @@ class SingleUseTempPropagationPass(IROptimizer):
         def_sites: Dict[str, List[int]] = {}
         use_sites: Dict[str, List[int]] = {}
         untouchable_temps: Set[str] = set()
-        instr_defs: List[Tuple[str, ...] | List[str]] = [() for _ in range(n)]
-        instr_uses: List[Tuple[str, ...] | List[str]] = [() for _ in range(n)]
+        instr_defs: List[Union[Tuple[str, ...], List[str]]] = [_EMPTY_TUPLE] * n
+        instr_uses: List[Union[Tuple[str, ...], List[str]]] = [_EMPTY_TUPLE] * n
         instr_barriers: List[bool] = [False] * n
         const_cache: Dict[str, bool] = {}
-
-        def _is_const(tok: str) -> bool:
-            cached = const_cache.get(tok)
-            if cached is None:
-                cached = _is_literal_or_constant_token(tok, label_names)
-                const_cache[tok] = cached
-            return cached
+        known_tmps = _KNOWN_TMP_NAMES
+        unary_ops = UNARY_LOGIC_OPS
+        is_lit_tok = _is_literal_or_constant_token
+        def_setdefault = def_sites.setdefault
+        use_setdefault = use_sites.setdefault
 
         for idx, instr in enumerate(ir_in):
             it = type(instr)
@@ -639,59 +684,138 @@ class SingleUseTempPropagationPass(IROptimizer):
             if it is IRSet:
                 to_tok = instr.to
                 from_tok = instr.from_
-                if not _is_const(to_tok):
+                c_to = const_cache.get(to_tok)
+                if c_to is None:
+                    c_to = is_lit_tok(to_tok, label_names)
+                    const_cache[to_tok] = c_to
+                if not c_to:
                     instr_defs[idx] = (to_tok,)
-                    if _is_compiler_temp(to_tok):
-                        def_sites.setdefault(to_tok, []).append(idx)
-                if not _is_const(from_tok):
+                    if to_tok in known_tmps or (len(to_tok) > 5 and to_tok.startswith("__tmp") and to_tok[5:].isdigit()):
+                        def_setdefault(to_tok, []).append(idx)
+                c_from = const_cache.get(from_tok)
+                if c_from is None:
+                    c_from = is_lit_tok(from_tok, label_names)
+                    const_cache[from_tok] = c_from
+                if not c_from:
                     instr_uses[idx] = (from_tok,)
-                    if _is_compiler_temp(from_tok):
-                        use_sites.setdefault(from_tok, []).append(idx)
+                    if from_tok in known_tmps or (len(from_tok) > 5 and from_tok.startswith("__tmp") and from_tok[5:].isdigit()):
+                        use_setdefault(from_tok, []).append(idx)
             elif it is IROp:
                 dest_tok = instr.dest
                 a_tok = instr.a
-                if not _is_const(dest_tok):
+                c_d = const_cache.get(dest_tok)
+                if c_d is None:
+                    c_d = is_lit_tok(dest_tok, label_names)
+                    const_cache[dest_tok] = c_d
+                if not c_d:
                     instr_defs[idx] = (dest_tok,)
-                    if _is_compiler_temp(dest_tok):
-                        def_sites.setdefault(dest_tok, []).append(idx)
-                u_a = not _is_const(a_tok)
-                u_b = instr.op not in UNARY_LOGIC_OPS and not _is_const(instr.b)
-                if u_a and u_b:
+                    if dest_tok in known_tmps or (len(dest_tok) > 5 and dest_tok.startswith("__tmp") and dest_tok[5:].isdigit()):
+                        def_setdefault(dest_tok, []).append(idx)
+                c_a = const_cache.get(a_tok)
+                if c_a is None:
+                    c_a = is_lit_tok(a_tok, label_names)
+                    const_cache[a_tok] = c_a
+                u_a = not c_a
+                if instr.op in unary_ops:
+                    u_b = False
+                else:
                     b_tok = instr.b
+                    c_b = const_cache.get(b_tok)
+                    if c_b is None:
+                        c_b = is_lit_tok(b_tok, label_names)
+                        const_cache[b_tok] = c_b
+                    u_b = not c_b
+                if u_a and u_b:
                     instr_uses[idx] = (a_tok, b_tok)
-                    if _is_compiler_temp(a_tok):
-                        use_sites.setdefault(a_tok, []).append(idx)
-                    if _is_compiler_temp(b_tok):
-                        use_sites.setdefault(b_tok, []).append(idx)
+                    if a_tok in known_tmps or (len(a_tok) > 5 and a_tok.startswith("__tmp") and a_tok[5:].isdigit()):
+                        use_setdefault(a_tok, []).append(idx)
+                    if b_tok in known_tmps or (len(b_tok) > 5 and b_tok.startswith("__tmp") and b_tok[5:].isdigit()):
+                        use_setdefault(b_tok, []).append(idx)
                 elif u_a:
                     instr_uses[idx] = (a_tok,)
-                    if _is_compiler_temp(a_tok):
-                        use_sites.setdefault(a_tok, []).append(idx)
+                    if a_tok in known_tmps or (len(a_tok) > 5 and a_tok.startswith("__tmp") and a_tok[5:].isdigit()):
+                        use_setdefault(a_tok, []).append(idx)
                 elif u_b:
-                    b_tok = instr.b
                     instr_uses[idx] = (b_tok,)
-                    if _is_compiler_temp(b_tok):
-                        use_sites.setdefault(b_tok, []).append(idx)
+                    if b_tok in known_tmps or (len(b_tok) > 5 and b_tok.startswith("__tmp") and b_tok[5:].isdigit()):
+                        use_setdefault(b_tok, []).append(idx)
             elif it is IRJump:
                 if instr.cond != "always":
                     a_tok = instr.a
                     b_tok = instr.b
-                    u_a = not _is_const(a_tok)
-                    u_b = not _is_const(b_tok)
+                    c_a = const_cache.get(a_tok)
+                    if c_a is None:
+                        c_a = is_lit_tok(a_tok, label_names)
+                        const_cache[a_tok] = c_a
+                    c_b = const_cache.get(b_tok)
+                    if c_b is None:
+                        c_b = is_lit_tok(b_tok, label_names)
+                        const_cache[b_tok] = c_b
+                    u_a = not c_a
+                    u_b = not c_b
                     if u_a and u_b:
                         instr_uses[idx] = (a_tok, b_tok)
-                        if _is_compiler_temp(a_tok):
-                            use_sites.setdefault(a_tok, []).append(idx)
-                        if _is_compiler_temp(b_tok):
-                            use_sites.setdefault(b_tok, []).append(idx)
+                        if a_tok in known_tmps or (len(a_tok) > 5 and a_tok.startswith("__tmp") and a_tok[5:].isdigit()):
+                            use_setdefault(a_tok, []).append(idx)
+                        if b_tok in known_tmps or (len(b_tok) > 5 and b_tok.startswith("__tmp") and b_tok[5:].isdigit()):
+                            use_setdefault(b_tok, []).append(idx)
                     elif u_a:
                         instr_uses[idx] = (a_tok,)
-                        if _is_compiler_temp(a_tok):
-                            use_sites.setdefault(a_tok, []).append(idx)
+                        if a_tok in known_tmps or (len(a_tok) > 5 and a_tok.startswith("__tmp") and a_tok[5:].isdigit()):
+                            use_setdefault(a_tok, []).append(idx)
                     elif u_b:
                         instr_uses[idx] = (b_tok,)
-                        if _is_compiler_temp(b_tok):
-                            use_sites.setdefault(b_tok, []).append(idx)
+                        if b_tok in known_tmps or (len(b_tok) > 5 and b_tok.startswith("__tmp") and b_tok[5:].isdigit()):
+                            use_setdefault(b_tok, []).append(idx)
+            elif it is IRRaw:
+                def_tuple, def_set, _, is_known = _classify_ir_raw_fast(instr)
+                args = instr.args
+                if not is_known:
+                    instr_barriers[idx] = True
+                    tokens: List[str] = []
+                    for a in args:
+                        c_x = const_cache.get(a)
+                        if c_x is None:
+                            c_x = is_lit_tok(a, label_names)
+                            const_cache[a] = c_x
+                        if not c_x:
+                            tokens.append(a)
+                            if a in known_tmps or (len(a) > 5 and a.startswith("__tmp") and a[5:].isdigit()):
+                                untouchable_temps.add(a)
+                                def_setdefault(a, []).append(idx)
+                                use_setdefault(a, []).append(idx)
+                    if tokens:
+                        instr_defs[idx] = tokens
+                        instr_uses[idx] = tokens
+                else:
+                    defs: List[str] = []
+                    for d_idx in def_tuple:
+                        if d_idx < len(args):
+                            d_tok = args[d_idx]
+                            c_x = const_cache.get(d_tok)
+                            if c_x is None:
+                                c_x = is_lit_tok(d_tok, label_names)
+                                const_cache[d_tok] = c_x
+                            if not c_x:
+                                defs.append(d_tok)
+                                if d_tok in known_tmps or (len(d_tok) > 5 and d_tok.startswith("__tmp") and d_tok[5:].isdigit()):
+                                    def_setdefault(d_tok, []).append(idx)
+                    kw_set = _RAW_KW_FSETS.get(instr.opcode, _EMPTY_FSET)
+                    uses: List[str] = []
+                    for a_idx, u_tok in enumerate(args):
+                        if a_idx not in def_set and a_idx not in kw_set:
+                            c_x = const_cache.get(u_tok)
+                            if c_x is None:
+                                c_x = is_lit_tok(u_tok, label_names)
+                                const_cache[u_tok] = c_x
+                            if not c_x:
+                                uses.append(u_tok)
+                                if u_tok in known_tmps or (len(u_tok) > 5 and u_tok.startswith("__tmp") and u_tok[5:].isdigit()):
+                                    use_setdefault(u_tok, []).append(idx)
+                    if defs:
+                        instr_defs[idx] = defs
+                    if uses:
+                        instr_uses[idx] = uses
             else:
                 defs, uses, is_barrier = _get_ir_defs_uses(instr, label_names)
                 if defs:
@@ -708,10 +832,10 @@ class SingleUseTempPropagationPass(IROptimizer):
                             untouchable_temps.add(tok)
                 for d in defs:
                     if _is_compiler_temp(d):
-                        def_sites.setdefault(d, []).append(idx)
+                        def_setdefault(d, []).append(idx)
                 for u in uses:
                     if _is_compiler_temp(u):
-                        use_sites.setdefault(u, []).append(idx)
+                        use_setdefault(u, []).append(idx)
 
         if not def_sites:
             return ir_in, False
@@ -801,7 +925,11 @@ class SingleUseTempPropagationPass(IROptimizer):
                         # Never propagate special @ registers (@time, @counter, @unit, ...) or labels
                         if val.startswith("@") or val in label_names:
                             break
-                        val_is_var = not _is_const(val)
+                        val_is_var = const_cache.get(val)
+                        if val_is_var is None:
+                            val_is_var = is_lit_tok(val, label_names)
+                            const_cache[val] = val_is_var
+                        val_is_var = not val_is_var
                         if val_is_var:
                             val_redefined = False
                             for k in range(i + 1, j):
@@ -842,15 +970,18 @@ class SingleUseTempPropagationPass(IROptimizer):
                                     loc=consumer.loc,
                                 )
                         elif ct is IRRaw:
-                            _, non_sub, is_known = _classify_ir_raw(consumer)
+                            _, _, non_sub, is_known = _classify_ir_raw_fast(consumer)
                             if is_known:
-                                new_args = list(consumer.args)
+                                c_args = consumer.args
                                 replaced = False
-                                for arg_idx, arg_val in enumerate(new_args):
+                                new_args: Optional[List[str]] = None
+                                for arg_idx, arg_val in enumerate(c_args):
                                     if arg_val == tmp and arg_idx not in non_sub:
+                                        if new_args is None:
+                                            new_args = list(c_args)
                                         new_args[arg_idx] = val
                                         replaced = True
-                                if replaced:
+                                if replaced and new_args is not None:
                                     new_consumer = IRRaw(
                                         opcode=consumer.opcode,
                                         args=new_args,
@@ -895,12 +1026,30 @@ class SingleUseTempPropagationPass(IROptimizer):
                         or x.startswith("__ret_")
                     ):
                         break
-                    # Ensure x is not read or written by any intervening instruction in (i, j)
+                    # Ensure x is not read or written by any intervening instruction in (i, j).
+                    # When x is a user-visible variable, also block folding across any
+                    # intervening observable write/effect so trace checkpoint ordering is preserved.
+                    x_is_temp = _is_compiler_temp(x)
                     x_aliased = False
                     for k in range(i + 1, j):
-                        if x in instr_defs[k] or x in instr_uses[k]:
+                        defs_k = instr_defs[k]
+                        if x in defs_k or x in instr_uses[k]:
                             x_aliased = True
                             break
+                        if not x_is_temp:
+                            mid = ir_in[k] if ir is None else ir[k]
+                            if mid is None:
+                                continue
+                            mt = type(mid)
+                            if mt is IRSet or mt is IROp:
+                                if (mt is IROp and mid.op == "rand") or any(
+                                    not _is_compiler_temp(d) for d in defs_k
+                                ):
+                                    x_aliased = True
+                                    break
+                            elif mt is not IRLabel:
+                                x_aliased = True
+                                break
                     if x_aliased:
                         break
 
@@ -914,9 +1063,9 @@ class SingleUseTempPropagationPass(IROptimizer):
                             loc=instr.loc,
                         )
                     elif it is IRRaw:
-                        def_indices, _, is_known = _classify_ir_raw(instr)
-                        if is_known and instr.opcode in _SINGLE_DEST_RAW_OPCODES and len(def_indices) == 1:
-                            d_idx = def_indices[0]
+                        def_tuple, _, _, is_known = _classify_ir_raw_fast(instr)
+                        if is_known and instr.opcode in _SINGLE_DEST_RAW_OPCODES and len(def_tuple) == 1:
+                            d_idx = def_tuple[0]
                             if instr.args[d_idx] == tmp:
                                 new_args = list(instr.args)
                                 new_args[d_idx] = x
@@ -940,6 +1089,9 @@ class SingleUseTempPropagationPass(IROptimizer):
                         sweep_changed = True
                         any_changed = True
                         if _is_compiler_temp(x):
+                            x_defs = def_sites.get(x)
+                            if x_defs is not None and j in x_defs:
+                                x_defs.remove(j)
                             def_sites.setdefault(x, []).append(i)
                             continue
                     break
@@ -959,7 +1111,7 @@ class SingleUseTempPropagationPass(IROptimizer):
         return out
 
 
-@dataclass
+@dataclass(**_SLOTS_KWARGS)
 class IRBasicBlock:
     """Basic block over symbolic IR instructions for CFG and liveness analysis."""
 
@@ -975,7 +1127,7 @@ class IRBasicBlock:
     live_out: Set[str] = field(default_factory=set)
 
 
-@dataclass
+@dataclass(**_SLOTS_KWARGS)
 class IRCFG:
     """Control Flow Graph constructed over symbolic IR."""
 
@@ -984,7 +1136,7 @@ class IRCFG:
     label_to_block: Dict[str, int]
 
 
-@dataclass
+@dataclass(**_SLOTS_KWARGS)
 class LivenessResult:
     """Liveness and interference analysis result for compiler temporaries (__tmpN)."""
 
@@ -1108,26 +1260,33 @@ def analyze_liveness(
     if not instructions:
         return LivenessResult(cfg=cfg, interference={}, pinned_temps=set(), all_temps=[])
 
-    instr_t_info: List[Tuple[Tuple[str, ...] | List[str], Tuple[str, ...] | List[str], bool]] = []
+    instr_t_info: List[Tuple[Union[Tuple[str, ...], List[str]], Union[Tuple[str, ...], List[str]], bool]] = []
     all_temps: List[str] = []
     seen_temps: Set[str] = set()
     unary_ops = UNARY_LOGIC_OPS
+    known_tmps = _KNOWN_TMP_NAMES
+    append_info = instr_t_info.append
+    seen_add = seen_temps.add
+    all_append = all_temps.append
+    raw_kw_fsets = _RAW_KW_FSETS
+    empty_t = _EMPTY_TUPLE
+    empty_fs = _EMPTY_FSET
 
     for instr in instructions:
         it = type(instr)
         if it is IRLabel:
-            instr_t_info.append((_EMPTY_TUPLE, _EMPTY_TUPLE, False))
+            append_info((empty_t, empty_t, False))
             continue
         if it is IROp:
             d = instr.dest
             a = instr.a
-            t_defs = (d,) if _is_compiler_temp(d) else _EMPTY_TUPLE
+            t_defs = (d,) if (d in known_tmps or (len(d) > 5 and d.startswith("__tmp") and d[5:].isdigit())) else empty_t
             if instr.op in unary_ops:
-                t_uses = (a,) if _is_compiler_temp(a) else _EMPTY_TUPLE
+                t_uses = (a,) if (a in known_tmps or (len(a) > 5 and a.startswith("__tmp") and a[5:].isdigit())) else empty_t
             else:
                 b = instr.b
-                ua = _is_compiler_temp(a)
-                ub = _is_compiler_temp(b)
+                ua = a in known_tmps or (len(a) > 5 and a.startswith("__tmp") and a[5:].isdigit())
+                ub = b in known_tmps or (len(b) > 5 and b.startswith("__tmp") and b[5:].isdigit())
                 if ua and ub:
                     t_uses = (a, b)
                 elif ua:
@@ -1135,23 +1294,23 @@ def analyze_liveness(
                 elif ub:
                     t_uses = (b,)
                 else:
-                    t_uses = _EMPTY_TUPLE
+                    t_uses = empty_t
             is_barrier = False
         elif it is IRSet:
             d = instr.to
             u = instr.from_
-            t_defs = (d,) if _is_compiler_temp(d) else _EMPTY_TUPLE
-            t_uses = (u,) if _is_compiler_temp(u) else _EMPTY_TUPLE
+            t_defs = (d,) if (d in known_tmps or (len(d) > 5 and d.startswith("__tmp") and d[5:].isdigit())) else empty_t
+            t_uses = (u,) if (u in known_tmps or (len(u) > 5 and u.startswith("__tmp") and u[5:].isdigit())) else empty_t
             is_barrier = False
         elif it is IRJump:
-            t_defs = _EMPTY_TUPLE
+            t_defs = empty_t
             if instr.cond == "always":
-                t_uses = _EMPTY_TUPLE
+                t_uses = empty_t
             else:
                 a = instr.a
                 b = instr.b
-                ua = _is_compiler_temp(a)
-                ub = _is_compiler_temp(b)
+                ua = a in known_tmps or (len(a) > 5 and a.startswith("__tmp") and a[5:].isdigit())
+                ub = b in known_tmps or (len(b) > 5 and b.startswith("__tmp") and b[5:].isdigit())
                 if ua and ub:
                     t_uses = (a, b)
                 elif ua:
@@ -1159,111 +1318,136 @@ def analyze_liveness(
                 elif ub:
                     t_uses = (b,)
                 else:
-                    t_uses = _EMPTY_TUPLE
+                    t_uses = empty_t
             is_barrier = False
         elif it is IRRaw:
-            def_indices, _, is_known = _classify_ir_raw(instr)
+            def_tuple, def_set, _, is_known = _classify_ir_raw_fast(instr)
             args = instr.args
             if not is_known:
-                t_toks = [tok for tok in args if _is_compiler_temp(tok)]
+                t_toks = [
+                    tok for tok in args
+                    if tok in known_tmps or (len(tok) > 5 and tok.startswith("__tmp") and tok[5:].isdigit())
+                ]
                 t_defs = t_toks
                 t_uses = t_toks
                 is_barrier = True
             else:
-                def_set = set(def_indices)
-                kw_set = _RAW_KEYWORD_INDICES.get(instr.opcode, _EMPTY_SET)
-                t_defs = [
-                    args[idx]
-                    for idx in def_indices
-                    if idx < len(args) and _is_compiler_temp(args[idx])
-                ]
-                t_uses = [
-                    arg
-                    for idx, arg in enumerate(args)
-                    if idx not in def_set and idx not in kw_set and _is_compiler_temp(arg)
-                ]
+                kw_set = raw_kw_fsets.get(instr.opcode, empty_fs)
+                n_args = len(args)
+                t_defs_list: Optional[List[str]] = None
+                for d_idx in def_tuple:
+                    if d_idx < n_args:
+                        tok = args[d_idx]
+                        if tok in known_tmps or (len(tok) > 5 and tok.startswith("__tmp") and tok[5:].isdigit()):
+                            if t_defs_list is None:
+                                t_defs_list = [tok]
+                            else:
+                                t_defs_list.append(tok)
+                t_uses_list: Optional[List[str]] = None
+                for a_idx, arg in enumerate(args):
+                    if a_idx not in def_set and a_idx not in kw_set:
+                        if arg in known_tmps or (len(arg) > 5 and arg.startswith("__tmp") and arg[5:].isdigit()):
+                            if t_uses_list is None:
+                                t_uses_list = [arg]
+                            else:
+                                t_uses_list.append(arg)
+                t_defs = t_defs_list if t_defs_list is not None else empty_t
+                t_uses = t_uses_list if t_uses_list is not None else empty_t
                 is_barrier = False
         else:
             defs, uses, is_barrier = _get_ir_defs_uses(instr, label_names)
             t_defs = [d for d in defs if _is_compiler_temp(d)]
             t_uses = [u for u in uses if _is_compiler_temp(u)]
 
-        instr_t_info.append((t_defs, t_uses, is_barrier))
-        for tok in t_uses:
-            if tok not in seen_temps:
-                seen_temps.add(tok)
-                all_temps.append(tok)
-        for tok in t_defs:
-            if tok not in seen_temps:
-                seen_temps.add(tok)
-                all_temps.append(tok)
+        append_info((t_defs, t_uses, is_barrier))
+        if t_uses:
+            for tok in t_uses:
+                if tok not in seen_temps:
+                    seen_add(tok)
+                    all_append(tok)
+        if t_defs:
+            for tok in t_defs:
+                if tok not in seen_temps:
+                    seen_add(tok)
+                    all_append(tok)
 
     blocks = cfg.blocks
     # Compute per-block upward-exposed use_set and def_set (restricted to __tmpN)
     for blk in blocks:
         use_set = blk.use_set
         def_set = blk.def_set
+        use_add = use_set.add
+        def_add = def_set.add
         for idx in blk.instr_indices:
             t_defs, t_uses, _ = instr_t_info[idx]
-            for u in t_uses:
-                if u not in def_set:
-                    use_set.add(u)
-            for d in t_defs:
-                def_set.add(d)
+            if t_uses:
+                for u in t_uses:
+                    if u not in def_set:
+                        use_add(u)
+            if t_defs:
+                for d in t_defs:
+                    def_add(d)
         if use_set:
             blk.live_in = set(use_set)
 
-    # Backward dataflow fixed-point iteration
-    changed = True
-    while changed:
-        changed = False
-        for blk in reversed(blocks):
-            succs = blk.succs
-            n_succs = len(succs)
-            if n_succs == 0:
-                continue
-            if n_succs == 1:
-                succ_in = blocks[succs[0]].live_in
-                if succ_in == blk.live_out:
+    # Backward dataflow fixed-point iteration (skip when single block has no successors)
+    if len(blocks) > 1 or (blocks and blocks[0].succs):
+        changed = True
+        while changed:
+            changed = False
+            for blk in reversed(blocks):
+                succs = blk.succs
+                n_succs = len(succs)
+                if n_succs == 0:
                     continue
-                new_out: Set[str] = set(succ_in)
-            else:
-                new_out = set()
-                for succ_id in succs:
-                    new_out |= blocks[succ_id].live_in
-                if new_out == blk.live_out:
-                    continue
-            new_in = blk.use_set | (new_out - blk.def_set)
-            blk.live_out = new_out
-            if new_in != blk.live_in:
-                blk.live_in = new_in
-            changed = True
+                if n_succs == 1:
+                    succ_in = blocks[succs[0]].live_in
+                    if succ_in == blk.live_out:
+                        continue
+                    new_out: Set[str] = set(succ_in)
+                else:
+                    new_out = set()
+                    for succ_id in succs:
+                        new_out |= blocks[succ_id].live_in
+                    if new_out == blk.live_out:
+                        continue
+                new_in = blk.use_set | (new_out - blk.def_set)
+                blk.live_out = new_out
+                if new_in != blk.live_in:
+                    blk.live_in = new_in
+                changed = True
 
     interference: Dict[str, Set[str]] = {t: set() for t in all_temps}
     pinned: Set[str] = set()
 
     # Any temporary live-in at program entry may be read before definition -> pin it
-    if blocks:
+    if blocks and blocks[0].live_in:
         pinned.update(blocks[0].live_in)
 
     # Intra-block backward sweep to build exact interference edges
     for blk in blocks:
         live = set(blk.live_out)
+        live_discard = live.discard
+        live_add = live.add
         for idx in reversed(blk.instr_indices):
             t_defs, t_uses, is_barrier = instr_t_info[idx]
 
             if is_barrier:
-                pinned.update(live)
-                pinned.update(t_defs)
-                pinned.update(t_uses)
+                if live:
+                    pinned.update(live)
+                if t_defs:
+                    pinned.update(t_defs)
+                if t_uses:
+                    pinned.update(t_uses)
 
             if t_defs:
                 for d in t_defs:
                     int_d = interference[d]
-                    for v in live:
-                        if d != v:
-                            int_d.add(v)
-                            interference[v].add(d)
+                    if live:
+                        for v in live:
+                            if d != v:
+                                int_d.add(v)
+                                interference[v].add(d)
                     if len(t_defs) > 1:
                         for d2 in t_defs:
                             if d != d2:
@@ -1275,9 +1459,10 @@ def analyze_liveness(
                                 interference[u].add(d)
 
                 for d in t_defs:
-                    live.discard(d)
-            for u in t_uses:
-                live.add(u)
+                    live_discard(d)
+            if t_uses:
+                for u in t_uses:
+                    live_add(u)
 
     return LivenessResult(
         cfg=cfg,
@@ -1295,41 +1480,45 @@ def _rewrite_ir_temps(
         return list(instructions)
 
     out: List[IRNode] = []
+    out_append = out.append
+    map_get = mapping.get
+    unary_ops = UNARY_LOGIC_OPS
+    raw_kw_fsets = _RAW_KW_FSETS
+    empty_fs = _EMPTY_FSET
     for instr in instructions:
         it = type(instr)
         if it is IRSet:
-            new_to = mapping.get(instr.to, instr.to)
-            new_from = (
-                instr.from_
-                if instr.from_ in label_names
-                else mapping.get(instr.from_, instr.from_)
-            )
-            if new_to != instr.to or new_from != instr.from_:
-                out.append(IRSet(to=new_to, from_=new_from, loc=instr.loc))
+            to_v = instr.to
+            from_v = instr.from_
+            new_to = map_get(to_v, to_v)
+            new_from = from_v if from_v in label_names else map_get(from_v, from_v)
+            if new_to is not to_v or new_from is not from_v:
+                out_append(IRSet(to=new_to, from_=new_from, loc=instr.loc))
             else:
-                out.append(instr)
+                out_append(instr)
         elif it is IROp:
-            new_dest = mapping.get(instr.dest, instr.dest)
-            new_a = mapping.get(instr.a, instr.a)
-            new_b = (
-                instr.b
-                if instr.op in UNARY_LOGIC_OPS
-                else mapping.get(instr.b, instr.b)
-            )
-            if new_dest != instr.dest or new_a != instr.a or new_b != instr.b:
-                out.append(
+            dest_v = instr.dest
+            a_v = instr.a
+            b_v = instr.b
+            new_dest = map_get(dest_v, dest_v)
+            new_a = map_get(a_v, a_v)
+            new_b = b_v if instr.op in unary_ops else map_get(b_v, b_v)
+            if new_dest is not dest_v or new_a is not a_v or new_b is not b_v:
+                out_append(
                     IROp(op=instr.op, dest=new_dest, a=new_a, b=new_b, loc=instr.loc)
                 )
             else:
-                out.append(instr)
+                out_append(instr)
         elif it is IRJump:
             if instr.cond == "always":
-                out.append(instr)
+                out_append(instr)
             else:
-                new_a = mapping.get(instr.a, instr.a)
-                new_b = mapping.get(instr.b, instr.b)
-                if new_a != instr.a or new_b != instr.b:
-                    out.append(
+                a_v = instr.a
+                b_v = instr.b
+                new_a = map_get(a_v, a_v)
+                new_b = map_get(b_v, b_v)
+                if new_a is not a_v or new_b is not b_v:
+                    out_append(
                         IRJump(
                             target=instr.target,
                             cond=instr.cond,
@@ -1339,25 +1528,26 @@ def _rewrite_ir_temps(
                         )
                     )
                 else:
-                    out.append(instr)
+                    out_append(instr)
         elif it is IRRaw:
-            _, _, is_known = _classify_ir_raw(instr)
+            _, _, _, is_known = _classify_ir_raw_fast(instr)
             if not is_known:
-                out.append(instr)
+                out_append(instr)
                 continue
-            kw_set = _RAW_KEYWORD_INDICES.get(instr.opcode, _EMPTY_SET)
-            new_args = list(instr.args)
-            changed = False
-            for idx, arg in enumerate(new_args):
+            kw_set = raw_kw_fsets.get(instr.opcode, empty_fs)
+            orig_args = instr.args
+            new_args: Optional[List[str]] = None
+            for idx, arg in enumerate(orig_args):
                 if idx not in kw_set and arg in mapping:
+                    if new_args is None:
+                        new_args = list(orig_args)
                     new_args[idx] = mapping[arg]
-                    changed = True
-            if changed:
-                out.append(IRRaw(opcode=instr.opcode, args=new_args, loc=instr.loc))
+            if new_args is not None:
+                out_append(IRRaw(opcode=instr.opcode, args=new_args, loc=instr.loc))
             else:
-                out.append(instr)
+                out_append(instr)
         else:
-            out.append(instr)
+            out_append(instr)
     return out
 
 

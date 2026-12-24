@@ -7,7 +7,7 @@ Pass 2: Resolves label references in jumps to numeric instruction indices.
 from typing import Dict, List, Tuple
 
 from .errors import CompileError
-from .ir import IRJump, IRLabel, IRNode, IRSet
+from .ir import IRJump, IRLabel, IRNode, IROp, IRRaw, IRSet
 
 
 # Mindustry processor limits (from Mindustry source specifications)
@@ -28,7 +28,16 @@ class Emitter:
         self.label_table.clear()
         address = 0
         for instr in self.ir_instructions:
-            if isinstance(instr, IRLabel):
+            it = type(instr)
+            if it is IRLabel:
+                if instr.name in self.label_table:
+                    raise CompileError(
+                        f"Duplicate label: '{instr.name}'", instr.loc
+                    )
+                self.label_table[instr.name] = address
+            elif it is IRSet or it is IROp or it is IRRaw or it is IRJump:
+                address += 1
+            elif isinstance(instr, IRLabel):
                 if instr.name in self.label_table:
                     raise CompileError(
                         f"Duplicate label: '{instr.name}'", instr.loc
@@ -41,33 +50,65 @@ class Emitter:
     def pass2_emit(self) -> List[str]:
         """Pass 2: Resolve labels and emit canonical vanilla mlog lines."""
         self.emitted_lines.clear()
+        emitted = self.emitted_lines
+        emit_append = emitted.append
+        labels = self.label_table
         jump_count = 0
         for instr in self.ir_instructions:
-            if isinstance(instr, IRLabel):
+            it = type(instr)
+            if it is IRLabel:
                 # Labels are not emitted in vanilla mlog
                 continue
-            elif isinstance(instr, IRJump):
+            elif it is IRJump:
                 jump_count += 1
-                if instr.target in self.label_table:
-                    numeric_address = self.label_table[instr.target]
-                elif instr.target.isdigit() or (
-                    instr.target.startswith("-") and instr.target[1:].isdigit()
+                target = instr.target
+                if target in labels:
+                    numeric_address = labels[target]
+                elif target.isdigit() or (
+                    target.startswith("-") and target[1:].isdigit()
                 ):
-                    numeric_address = int(instr.target)
+                    numeric_address = int(target)
                 else:
                     raise CompileError(
-                        f"Undefined jump label: '{instr.target}'", instr.loc
+                        f"Undefined jump label: '{target}'", instr.loc
                     )
-                self.emitted_lines.append(instr.emit_with_address(numeric_address))
+                emit_append(f"jump {numeric_address} {instr.cond} {instr.a} {instr.b}")
+
+            elif it is IRSet:
+                from_val = instr.from_
+                if from_val in labels:
+                    from_val = str(labels[from_val])
+                emit_append(f"set {instr.to} {from_val}")
+
+            elif it is IROp or it is IRRaw:
+                emit_append(instr.emit_vanilla())
+
+            elif isinstance(instr, IRLabel):
+                continue
+
+            elif isinstance(instr, IRJump):
+                jump_count += 1
+                target = instr.target
+                if target in labels:
+                    numeric_address = labels[target]
+                elif target.isdigit() or (
+                    target.startswith("-") and target[1:].isdigit()
+                ):
+                    numeric_address = int(target)
+                else:
+                    raise CompileError(
+                        f"Undefined jump label: '{target}'", instr.loc
+                    )
+                emit_append(instr.emit_with_address(numeric_address))
 
             elif isinstance(instr, IRSet):
                 from_val = instr.from_
-                if from_val in self.label_table:
-                    from_val = str(self.label_table[from_val])
-                self.emitted_lines.append(f"set {instr.to} {from_val}")
+                if from_val in labels:
+                    from_val = str(labels[from_val])
+                emit_append(f"set {instr.to} {from_val}")
 
             else:
-                self.emitted_lines.append(instr.emit_vanilla())
+                emit_append(instr.emit_vanilla())
 
         # Enforce Mindustry processor limits
         if len(self.emitted_lines) > MAX_INSTRUCTIONS:

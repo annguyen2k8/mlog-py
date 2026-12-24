@@ -1284,7 +1284,17 @@ class Compiler:
 
     def loc(self, node: ast.AST) -> SourceLocation:
         """Get source location for an AST node."""
-        return get_loc(node, self.filename)
+        try:
+            end_col = node.end_col_offset
+            return SourceLocation(
+                filename=self.filename,
+                line=node.lineno,
+                col=node.col_offset + 1,
+                end_line=node.end_lineno,
+                end_col=end_col + 1 if end_col is not None else None,
+            )
+        except AttributeError:
+            return get_loc(node, self.filename)
 
     def error(self, msg: str, node: ast.AST):
         """Raise a CompileError at the AST node's source location."""
