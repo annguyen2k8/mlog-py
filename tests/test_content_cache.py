@@ -15,6 +15,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from unittest import mock
 
+from tests._mypy_helper import mypy_cmd
 from mlog import (
     AnalysisCache,
     AnalysisOptions,
@@ -859,7 +860,7 @@ class TestIncrementalAnalysisCache(unittest.TestCase):
         ]
         for f in targets:
             mypy_res = subprocess.run(
-                [sys.executable, "-m", "mypy", "--no-native-parser", "--follow-imports=silent", str(f)],
+                [*mypy_cmd(sys.executable, "-m", "mypy"), "--follow-imports=silent", str(f)],
                 capture_output=True,
                 text=True,
                 cwd=str(REPO_ROOT),

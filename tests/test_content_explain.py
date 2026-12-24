@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests._mypy_helper import mypy_cmd
 from mlog import (
     AnalysisOptions,
     AnalysisTrace,
@@ -272,7 +273,7 @@ ubind(b)
         ]
         for f in targets:
             mypy_res = subprocess.run(
-                [sys.executable, "-m", "mypy", "--no-native-parser", "--follow-imports=silent", str(f)],
+                [*mypy_cmd(sys.executable, "-m", "mypy"), "--follow-imports=silent", str(f)],
                 capture_output=True,
                 text=True,
                 cwd=str(repo_root),

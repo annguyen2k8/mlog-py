@@ -16,6 +16,7 @@ from src.metadata import (
 )
 from src.mlog import compile_py
 from src.validator import MlogValidator
+from tests._mypy_helper import mypy_cmd
 import mlog
 
 
@@ -363,7 +364,7 @@ t_val: Any = Vars.this
             env = os.environ.copy()
             env["PYTHONPATH"] = root_dir
             proc = subprocess.run(
-                [mypy_bin, "--no-native-parser", "--follow-imports=silent", test_py],
+                [*mypy_cmd(mypy_bin), "--follow-imports=silent", test_py],
                 capture_output=True,
                 text=True,
                 env=env,

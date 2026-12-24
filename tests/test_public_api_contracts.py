@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests._mypy_helper import mypy_cmd
 import mlog
 import mlog.beta
 import mlog.content
@@ -548,7 +549,7 @@ flare: UnitDef = units.air.flare
             env = os.environ.copy()
             env["PYTHONPATH"] = repo_root
             proc = subprocess.run(
-                [mypy_bin, "--no-native-parser", "--follow-imports=silent", test_py],
+                [*mypy_cmd(mypy_bin), "--follow-imports=silent", test_py],
                 capture_output=True,
                 text=True,
                 env=env,

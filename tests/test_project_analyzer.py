@@ -16,6 +16,7 @@ from mlog import (
     analyze_project,
 )
 from mlog.content import ContentType, content
+from tests._mypy_helper import mypy_cmd
 
 
 class TestProjectContentAnalyzer(unittest.TestCase):
@@ -179,7 +180,7 @@ js: str = rep.to_json()
             f.write_text(sample, encoding="utf-8")
 
             mypy_res = subprocess.run(
-                [sys.executable, "-m", "mypy", "--no-native-parser", "--follow-imports=silent", str(f)],
+                [*mypy_cmd(sys.executable, "-m", "mypy"), "--follow-imports=silent", str(f)],
                 cwd=str(repo_root),
                 capture_output=True,
                 text=True,

@@ -18,6 +18,7 @@ from mlog import (
     compile_py,
 )
 from mlog.content import ContentType
+from tests._mypy_helper import mypy_cmd
 
 
 class TestContentDependencyAnalyzer(unittest.TestCase):
@@ -194,7 +195,7 @@ js: str = report.to_json()
             f.write_text(sample, encoding="utf-8")
 
             mypy_res = subprocess.run(
-                [sys.executable, "-m", "mypy", "--no-native-parser", "--follow-imports=silent", str(f)],
+                [*mypy_cmd(sys.executable, "-m", "mypy"), "--follow-imports=silent", str(f)],
                 cwd=str(repo_root),
                 capture_output=True,
                 text=True,

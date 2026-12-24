@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 
+from tests._mypy_helper import mypy_cmd
 from mlog import content
 from mlog.content import (
     MINDUSTRY_VERSION,
@@ -270,7 +271,7 @@ class TestContentAPI(unittest.TestCase):
         try:
             repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
             res = subprocess.run(
-                [sys.executable, "-m", "mypy", "--no-native-parser", "--follow-imports=silent", tmp_path],
+                [*mypy_cmd(sys.executable, "-m", "mypy"), "--follow-imports=silent", tmp_path],
                 cwd=repo_root,
                 capture_output=True,
                 text=True,

@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from mlog import compile_py, decompile, decompile_with_source_map
 from mlog.decompiler.content_resolver import resolve_content_token_expr
+from tests._mypy_helper import mypy_cmd
 
 
 class TestContentAwareDecompiler(unittest.TestCase):
@@ -156,7 +157,7 @@ py3, sm3 = decompile_with_source_map("ubind @flare\\n", content_aware=True)
 
             for target in (api_file, out_file):
                 mypy_res = subprocess.run(
-                    [sys.executable, "-m", "mypy", "--no-native-parser", "--follow-imports=silent", str(target)],
+                    [*mypy_cmd(sys.executable, "-m", "mypy"), "--follow-imports=silent", str(target)],
                     cwd=str(repo_root),
                     capture_output=True,
                     text=True,

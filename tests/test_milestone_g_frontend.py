@@ -3,6 +3,7 @@
 import ast
 import glob
 import os
+import sys
 import unittest
 
 from mlog import compile_py
@@ -39,10 +40,13 @@ class TestG1ASTValidatorParity(unittest.TestCase):
                 self.assertEqual(ctx.exception.loc.col, exp_col)
 
     def test_unsupported_nested_function_constructs(self):
-        # TypeVar / type_params (Python 3.12+)
+        # TypeVar / type_params (Python 3.12+ PEP 695 syntax)
         with self.assertRaises(CompileError) as ctx_tp:
             parse_and_validate("def f[T]():\n    pass\n", allow_functions=True)
-        self.assertIn("TypeVar", str(ctx_tp.exception))
+        if sys.version_info >= (3, 12):
+            self.assertIn("TypeVar", str(ctx_tp.exception))
+        else:
+            self.assertIn("syntax error", str(ctx_tp.exception))
 
         # Invalid decorator expression
         with self.assertRaises(CompileError) as ctx_dec:

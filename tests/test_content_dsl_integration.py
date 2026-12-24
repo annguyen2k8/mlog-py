@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from mlog import CompileError, compile_py, decompile
+from tests._mypy_helper import mypy_cmd
 
 
 class TestContentDSLIntegration(unittest.TestCase):
@@ -190,7 +191,7 @@ setblock(TileLayer.BLOCK, content.items.copper, 1, 2)
             bad_file.write_text(bad_code, encoding="utf-8")
 
             mypy_res = subprocess.run(
-                [sys.executable, "-m", "mypy", "--no-native-parser", "--follow-imports=silent", str(good_file)],
+                [*mypy_cmd(sys.executable, "-m", "mypy"), "--follow-imports=silent", str(good_file)],
                 cwd=str(repo_root),
                 capture_output=True,
                 text=True,
@@ -199,7 +200,7 @@ setblock(TileLayer.BLOCK, content.items.copper, 1, 2)
             self.assertEqual(mypy_res.returncode, 0, mypy_res.stdout + mypy_res.stderr)
 
             mypy_bad = subprocess.run(
-                [sys.executable, "-m", "mypy", "--no-native-parser", "--follow-imports=silent", str(bad_file)],
+                [*mypy_cmd(sys.executable, "-m", "mypy"), "--follow-imports=silent", str(bad_file)],
                 cwd=str(repo_root),
                 capture_output=True,
                 text=True,
