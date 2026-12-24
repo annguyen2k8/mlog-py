@@ -1,0 +1,5 @@
+# Development and CI test dependencies for mlog-py (Python 3.9-3.14).
+# pip automatically selects the latest version compatible with the active Python
+# (e.g. build 1.4.x / mypy 1.19.x on Python 3.9; latest releases on 3.10+).
+build>=1.0
+mypy>=1.0
