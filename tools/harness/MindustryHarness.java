@@ -551,6 +551,9 @@ public class MindustryHarness {
 
                 Block containerBlock = Blocks.container != null ? Blocks.container : Vars.content.block("container");
                 Block payConvBlock = Blocks.payloadConveyor != null ? Blocks.payloadConveyor : Vars.content.block("payload-conveyor");
+                Block tankAssemblerBlock = Blocks.tankAssembler != null ? Blocks.tankAssembler : Vars.content.block("tank-assembler");
+                Block shipAssemblerBlock = Blocks.shipAssembler != null ? Blocks.shipAssembler : Vars.content.block("ship-assembler");
+                Block mechAssemblerBlock = Blocks.mechAssembler != null ? Blocks.mechAssembler : Vars.content.block("mech-assembler");
 
                 Seq<Building> linkedBuilds = new Seq<>();
                 Seq<String> linkNames = new Seq<>();
@@ -573,6 +576,7 @@ public class MindustryHarness {
                 }
 
                 Building containerLinked = null;
+                int assemblerCount = 0;
                 for (String vname : linkNames) {
                     LVar v = asm.getVar(vname);
                     boolean isMsg = vname.matches("^(enemy_|dead_)?(message|enemymessage)[0-9]*$");
@@ -583,10 +587,16 @@ public class MindustryHarness {
                     boolean isSwitch = vname.matches("^(enemy_|dead_)?switch[0-9]*$");
                     boolean isContainer = vname.matches("^(enemy_|dead_)?(container|storage)[0-9]*$");
                     boolean isPayloadConveyor = vname.matches("^(enemy_|dead_)?(conv|conveyor|payloadconveyor)[0-9]*$");
+                    boolean isTankAssembler = vname.matches("^(enemy_|dead_)?(tankassembler|tank-assembler|assembler)[0-9]*$");
+                    boolean isShipAssembler = vname.matches("^(enemy_|dead_)?(shipassembler|ship-assembler)[0-9]*$");
+                    boolean isMechAssembler = vname.matches("^(enemy_|dead_)?(mechassembler|mech-assembler)[0-9]*$");
+                    boolean isAssembler = isTankAssembler || isShipAssembler || isMechAssembler;
 
                     int offset = linkedBuilds.size + 1;
-                    Tile t = new Tile(50 + offset, 50);
-                    Vars.world.tiles.set(50 + offset, 50, t);
+                    int tileX = isAssembler ? (55 + (assemblerCount % 7) * 6) : (50 + offset);
+                    int tileY = isAssembler ? (50 + (assemblerCount / 7) * 6) : 50;
+                    Tile t = new Tile(tileX, tileY);
+                    Vars.world.tiles.set(tileX, tileY, t);
 
                     Building b = null;
                     if (mb != null && isMsg) {
@@ -621,9 +631,24 @@ public class MindustryHarness {
                     } else if (payConvBlock != null && isPayloadConveyor) {
                         b = payConvBlock.newBuilding();
                         b.block = payConvBlock;
+                    } else if (tankAssemblerBlock != null && isTankAssembler) {
+                        b = tankAssemblerBlock.newBuilding();
+                        b.block = tankAssemblerBlock;
+                    } else if (shipAssemblerBlock != null && isShipAssembler) {
+                        b = shipAssemblerBlock.newBuilding();
+                        b.block = shipAssemblerBlock;
+                    } else if (mechAssemblerBlock != null && isMechAssembler) {
+                        b = mechAssemblerBlock.newBuilding();
+                        b.block = mechAssemblerBlock;
                     }
 
                     if (b != null) {
+                        if (b instanceof mindustry.world.blocks.units.UnitAssembler.UnitAssemblerBuild abld) {
+                            assemblerCount++;
+                            if (mlog.contains("#assembler_tier:1") || mlog.contains("#assembler_tier: 1")) {
+                                abld.currentTier = 1;
+                            }
+                        }
                         b.tile = t;
                         t.build = b;
                         try {
@@ -631,7 +656,7 @@ public class MindustryHarness {
                             bf.setAccessible(true);
                             bf.set(t, b.block);
                         } catch (Exception ignored) {}
-                        b.set(procBuild.x + offset * 8f, procBuild.y);
+                        b.set(tileX * 8f, tileY * 8f);
                         b.team = (vname.contains("enemy") ? Team.crux : Team.sharded);
                         if (vname.contains("dead")) {
                             b.dead = true;
