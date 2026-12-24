@@ -1,9 +1,11 @@
 """Regression and parity tests for Milestone J compiler lowering optimizations."""
 
 import ast
+import dataclasses
 import glob
 import inspect
 import os
+import sys
 import unittest
 
 from mlog import compile_py
@@ -16,11 +18,20 @@ class TestMilestoneJLowering(unittest.TestCase):
     """Verify Milestone J lowering optimizations preserve exact IR, diagnostics, and semantics."""
 
     def test_ir_nodes_use_slots_and_tmp_names_isolated_per_compiler(self):
-        for cls in (IRNode, IRLabel, IRSet, IROp, IRJump, IRRaw):
-            self.assertTrue(hasattr(cls, "__slots__"), f"{cls.__name__} missing __slots__")
         node = IROp(op="add", dest="x", a="1", b="2")
-        with self.assertRaises(AttributeError):
-            _ = node.__dict__
+        if sys.version_info >= (3, 10):
+            for cls in (IRNode, IRLabel, IRSet, IROp, IRJump, IRRaw):
+                self.assertTrue(hasattr(cls, "__slots__"), f"{cls.__name__} missing __slots__")
+            with self.assertRaises(AttributeError):
+                _ = node.__dict__
+        else:
+            for cls in (IRNode, IRLabel, IRSet, IROp, IRJump, IRRaw):
+                self.assertTrue(dataclasses.is_dataclass(cls), f"{cls.__name__} is not a dataclass")
+            self.assertEqual(node.emit_vanilla(), "op add x 1 2")
+            self.assertEqual(str(IRLabel(name="L0")), "L0:")
+            self.assertEqual(IRSet(to="a", from_="1").emit_vanilla(), "set a 1")
+            self.assertEqual(IRJump(target="L0").emit_with_address(3), "jump 3 always 0 0")
+            self.assertEqual(IRRaw(opcode="end", args=[]).emit_vanilla(), "end")
 
         c1 = Compiler()
         c2 = Compiler()

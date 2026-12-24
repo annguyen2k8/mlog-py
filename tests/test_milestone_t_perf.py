@@ -5,8 +5,10 @@ deltas are measured reproducibly via ``tools/benchmark_compiler.py``.
 """
 
 import ast
+import dataclasses
 import inspect
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -27,6 +29,7 @@ from mlog.optimizer import (
     _classify_ir_raw_fast,
     _is_compiler_temp,
     analyze_liveness,
+    build_ir_cfg,
 )
 from mlog.parser import get_loc
 from mlog.validator import MlogValidator, OPCODE_ARG_COUNTS, ValidationError
@@ -64,9 +67,21 @@ class TestMilestoneTOptimizerContracts(unittest.TestCase):
             self.assertEqual(set(ns), ns_set, instr)
 
     def test_cfg_and_liveness_dataclasses_use_slots(self):
-        for cls in (IRBasicBlock, IRCFG, LivenessResult):
-            self.assertTrue(hasattr(cls, "__slots__"), f"{cls.__name__} missing __slots__")
-            self.assertNotIn("__dict__", cls.__slots__, f"{cls.__name__} should not have __dict__")
+        if sys.version_info >= (3, 10):
+            for cls in (IRBasicBlock, IRCFG, LivenessResult):
+                self.assertTrue(hasattr(cls, "__slots__"), f"{cls.__name__} missing __slots__")
+                self.assertNotIn("__dict__", cls.__slots__, f"{cls.__name__} should not have __dict__")
+        else:
+            for cls in (IRBasicBlock, IRCFG, LivenessResult):
+                self.assertTrue(dataclasses.is_dataclass(cls), f"{cls.__name__} is not a dataclass")
+            ir = [IRSet(to="__tmp0", from_="1"), IRRaw(opcode="end", args=[])]
+            cfg = build_ir_cfg(ir)
+            self.assertIsInstance(cfg, IRCFG)
+            self.assertTrue(cfg.blocks)
+            self.assertIsInstance(cfg.blocks[0], IRBasicBlock)
+            lv = analyze_liveness(ir)
+            self.assertIsInstance(lv, LivenessResult)
+            self.assertIn("__tmp0", lv.all_temps)
 
     def test_temps_above_512_handled_identically_by_fast_paths(self):
         ir = [

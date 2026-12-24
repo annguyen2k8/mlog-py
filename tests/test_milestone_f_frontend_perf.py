@@ -1,6 +1,8 @@
 """Regression tests for Milestone F2: SourceLocation accuracy & ConstantFolder parity."""
 
 import ast
+from dataclasses import FrozenInstanceError, is_dataclass
+import sys
 import unittest
 
 from mlog import compile_py
@@ -18,8 +20,16 @@ class TestF2SourceLocationAccuracy(unittest.TestCase):
         self.assertEqual(str(loc), "a.py:3:5")
         self.assertEqual(loc.end_line, 3)
         self.assertEqual(loc.end_col, 10)
-        with self.assertRaises(AttributeError):
-            _ = loc.__dict__
+        if sys.version_info >= (3, 10):
+            with self.assertRaises(AttributeError):
+                _ = loc.__dict__
+        else:
+            self.assertTrue(is_dataclass(loc))
+            self.assertEqual(loc.filename, "a.py")
+            self.assertEqual(loc.line, 3)
+            self.assertEqual(loc.col, 5)
+            with self.assertRaises(FrozenInstanceError):
+                loc.line = 9  # type: ignore[misc]
 
     def test_get_loc_exact_and_missing_location_fallback(self):
         tree = ast.parse("x = 10 + 20\n")
