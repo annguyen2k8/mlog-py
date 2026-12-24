@@ -12,8 +12,11 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import importlib.machinery
+import os
 import posixpath
 import sys
+import sysconfig
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Set, Tuple, Union
@@ -2019,7 +2022,113 @@ def build_call_graph(source_or_tree: Union[str, ast.Module]) -> CallGraph:
 # Static Cross-Module Resolver & Unified Project Call Graph
 # ---------------------------------------------------------------------------
 
-_STDLIB_MODULES: Set[str] = set(getattr(sys, "stdlib_module_names", ()))
+_STDLIB_EXCLUDED_DIR_NAMES: FrozenSet[str] = frozenset(
+    {"site-packages", "dist-packages", "lib-dynload", "__pycache__"}
+)
+
+
+def _discover_stdlib_modules_from_filesystem() -> FrozenSet[str]:
+    """Discover stdlib top-level modules without ``sys.stdlib_module_names``.
+
+    Scans only ``sys.builtin_module_names``, ``sysconfig`` stdlib/platstdlib
+    directories, their ``lib-dynload`` subdirectories, and ``DLLs`` (Windows)
+    without importing or executing code and while excluding ``site-packages``,
+    ``dist-packages``, ``purelib``, and ``platlib`` (including symlink aliases).
+    """
+    names: Set[str] = set(sys.builtin_module_names)
+    ext_suffixes: Tuple[str, ...] = tuple(
+        sorted(importlib.machinery.EXTENSION_SUFFIXES, key=len, reverse=True)
+    )
+    excluded_paths: Set[str] = set()
+    for key in ("purelib", "platlib"):
+        lib_path = sysconfig.get_path(key)
+        if lib_path:
+            excluded_paths.add(os.path.normcase(os.path.realpath(lib_path)))
+
+    stdlib_dirs: List[str] = []
+    seen_stdlib: Set[str] = set()
+    for key in ("stdlib", "platstdlib"):
+        path = sysconfig.get_path(key)
+        if not path:
+            continue
+        norm = os.path.normcase(os.path.realpath(path))
+        if norm not in seen_stdlib and norm not in excluded_paths:
+            seen_stdlib.add(norm)
+            stdlib_dirs.append(path)
+
+    ext_dirs: List[str] = []
+    seen_ext: Set[str] = set()
+    for std_dir in stdlib_dirs:
+        dynload = os.path.join(std_dir, "lib-dynload")
+        norm = os.path.normcase(os.path.realpath(dynload))
+        if norm not in seen_ext:
+            seen_ext.add(norm)
+            ext_dirs.append(dynload)
+    for base in (sys.prefix, getattr(sys, "base_prefix", sys.prefix)):
+        if not base:
+            continue
+        dlls = os.path.join(base, "DLLs")
+        norm = os.path.normcase(os.path.realpath(dlls))
+        if norm not in seen_ext:
+            seen_ext.add(norm)
+            ext_dirs.append(dlls)
+
+    for std_dir in stdlib_dirs:
+        try:
+            with os.scandir(std_dir) as entries:
+                for entry in entries:
+                    try:
+                        ename = entry.name
+                        if ename in _STDLIB_EXCLUDED_DIR_NAMES:
+                            continue
+                        if os.path.normcase(os.path.realpath(entry.path)) in excluded_paths:
+                            continue
+                        if entry.is_file():
+                            if ename.endswith((".py", ".pyc")):
+                                stem = ename.rsplit(".", 1)[0]
+                                if stem.isidentifier():
+                                    names.add(stem)
+                        elif entry.is_dir() and ename.isidentifier():
+                            if os.path.isfile(os.path.join(entry.path, "__init__.py")) or os.path.isfile(
+                                os.path.join(entry.path, "__init__.pyc")
+                            ):
+                                names.add(ename)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+
+    for ext_dir in ext_dirs:
+        try:
+            with os.scandir(ext_dir) as entries:
+                for entry in entries:
+                    try:
+                        if not entry.is_file():
+                            continue
+                        ename = entry.name
+                        for suf in ext_suffixes:
+                            if ename.endswith(suf):
+                                stem = ename[: -len(suf)]
+                                if stem.isidentifier():
+                                    names.add(stem)
+                                break
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+
+    return frozenset(names)
+
+
+def _discover_stdlib_modules() -> FrozenSet[str]:
+    """Return top-level standard library module names for the active Python runtime."""
+    native = getattr(sys, "stdlib_module_names", None)
+    if native is not None:
+        return frozenset(native)
+    return _discover_stdlib_modules_from_filesystem()
+
+
+_STDLIB_MODULES: FrozenSet[str] = _discover_stdlib_modules()
 
 
 @dataclass(frozen=True)
