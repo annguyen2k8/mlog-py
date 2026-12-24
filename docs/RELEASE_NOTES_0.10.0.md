@@ -1,10 +1,10 @@
 # mlog-py 0.10.0 Release Notes
 
-- **Version**: `0.10.0` (Prepared; **not yet tagged or published**)
+- **Version**: `0.10.0`
 - **Previous Published Release**: `v0.9.0` (`0596c23`, `2026-11-08`, live on GitHub Releases and PyPI)
 - **Date**: `2026-12-24`
 - **Target Engine**: Mindustry v8 (`v160.7`)
-- **Python Compatibility**: `requires-python = ">=3.9"` (**runtime-verified locally on Python `3.14.10` only**; Python `3.9` checked statically; remote Python `3.9`–`3.14` CI matrix prepared in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) with **0 remote runs yet**)
+- **Python Compatibility**: `requires-python = ">=3.9"` (runtime-tested on Python `3.9`–`3.14` in GitHub Actions CI run [`51562694627`](https://github.com/annguyen2k8/mlog-py/actions/runs/51562694627); local Termux runtime verification used Python `3.14.10`)
 - **Runtime Dependencies**: None (pure Python standard library)
 
 > [!NOTE]
@@ -156,13 +156,19 @@ These changes intentionally tighten validation, scoping, or internal layout comp
 
 ## Python Compatibility Verification Status
 
-| Python Version | Status | Evidence |
-| --- | :---: | --- |
-| `3.9` | **Static-checked only (runtime NOT yet verified)** | `0` AST errors (`feature_version=(3, 9)`), `Union[...]` annotations in `optimizer.py`, `_SLOTS_KWARGS` guard. Configured in untracked `.github/workflows/ci.yml` (`0` remote runs yet). |
-| `3.10`–`3.13` | **Runtime NOT yet verified** | Configured in untracked `.github/workflows/ci.yml` (`0` remote runs yet). |
-| `3.14` (`3.14.10`) | **Runtime-verified locally** | Full `--fast` / `--jvm` / `--all` suites and packaging/clean-install tests executed locally on Linux `aarch64` (Termux). |
+Python `3.9`–`3.14` runtime compatibility was verified in GitHub Actions CI run [`51562694627`](https://github.com/annguyen2k8/mlog-py/actions/runs/51562694627) (`6/6` jobs green on commit `d46df6c` using [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)), where each job ran `python run_tests.py --fast` plus wheel and sdist clean-install smoke tests. Local Termux runtime verification used Python `3.14.10`.
 
-Do **not** claim Python `3.9`–`3.13` runtime compatibility as verified until `.github/workflows/ci.yml` completes green on GitHub Actions.
+| Python Version | Environment | Status | Evidence |
+| --- | --- | :---: | --- |
+| `3.9` (`3.9.25`) | GitHub Actions (`ubuntu-22.04`) | **Verified (CI)** | `1482` ran / `1472` passed / `10` skipped / `0` fail / `0` err (`38.92s`), `mypy 1.19.1`, `build 1.4.4`, wheel + sdist smoke `OK: 0.10.0 3.9.25` |
+| `3.10` (`3.10.22`) | GitHub Actions (`ubuntu-latest`) | **Verified (CI)** | `1482` ran / `1472` passed / `10` skipped / `0` fail / `0` err (`29.98s`), `mypy 2.5.0`, `build 1.6.1`, wheel + sdist smoke `OK: 0.10.0 3.10.22` |
+| `3.11` (`3.11.18`) | GitHub Actions (`ubuntu-latest`) | **Verified (CI)** | `1482` ran / `1472` passed / `10` skipped / `0` fail / `0` err (`30.45s`), `mypy 2.5.0`, `build 1.6.1`, wheel + sdist smoke `OK: 0.10.0 3.11.18` |
+| `3.12` (`3.12.16`) | GitHub Actions (`ubuntu-latest`) | **Verified (CI)** | `1482` ran / `1472` passed / `10` skipped / `0` fail / `0` err (`33.65s`), `mypy 2.5.0`, `build 1.6.1`, wheel + sdist smoke `OK: 0.10.0 3.12.16` |
+| `3.13` (`3.13.18`) | GitHub Actions (`ubuntu-latest`) | **Verified (CI)** | `1482` ran / `1472` passed / `10` skipped / `0` fail / `0` err (`33.31s`), `mypy 2.5.0`, `build 1.6.1`, wheel + sdist smoke `OK: 0.10.0 3.13.18` |
+| `3.14` (`3.14.11`) | GitHub Actions (`ubuntu-latest`) | **Verified (CI)** | `1482` ran / `1472` passed / `10` skipped / `0` fail / `0` err (`34.21s`), `mypy 2.5.0`, `build 1.6.1`, wheel + sdist smoke `OK: 0.10.0 3.14.11` |
+| `3.14` (`3.14.10`) | Local Linux `aarch64` (Termux) | **Verified (local)** | Pure-Python `--fast` (`1482/1482`, `0` skips), Mindustry v160.7 `--jvm` (`726/726`, `0` skips, `97.01s`, OpenJDK `21.0.13.1`), and wheel/sdist clean-install smoke tests |
+
+CI total across 6 matrix jobs: `8892` ran / `8832` passed / `60` skipped / `0` failures / `0` errors. The `10` skipped tests per CI job are expected environmental skips: `9` tests requiring the sibling Mindustry v160.7 / JVM checkout (`test_block_array.py`: `2`, `test_local_array.py`: `1`, `test_unified_array.py`: `2`, `test_p5_remediation.py`: `2`, `test_int_enum.py`: `1`, `test_content_api.py`: `1`) and `1` test requiring optional `pyright` (`test_packaging_and_wheel.py`: `1`). The JVM tier (`run_tests.py --jvm`) runs locally against Mindustry v160.7 rather than inside the pure-Python CI workflow.
 
 ---
 
@@ -174,13 +180,18 @@ Do **not** claim Python `3.9`–`3.13` runtime compatibility as verified until `
    - Remove any nested/conditional `def` statements or parameter-name calls inside DSL functions.
    - If custom tooling sets ad-hoc attributes on `SourceLocation`, `IRNode`, `IRBasicBlock`, `IRCFG`, or `LivenessResult`, expect `AttributeError` on Python 3.10+ due to `slots=True`.
    - Note that `mlog.beta` remains explicitly beta/evolving alongside `Development Status :: 4 - Beta`.
-2. **Remote CI & Packaging Tools**:
-   - `.github/workflows/ci.yml` is untracked and has **0 remote runs**; `twine` and `check-wheel-contents` are not installed in the local Termux environment (both run in `.github/workflows/publish.yml` during GitHub Release publication).
-3. **Sdist Tar/Gzip Mtime Reproducibility**:
+2. **CI & Packaging Tools**:
+   - [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) is tracked on `main` and passed `6/6` jobs on GitHub Actions run [`51562694627`](https://github.com/annguyen2k8/mlog-py/actions/runs/51562694627) (pure-Python tier + wheel/sdist clean-install smoke); the JVM tier runs locally where the Mindustry v160.7 checkout is available. `twine` and `check-wheel-contents` are not installed in the local Termux environment (both run in `.github/workflows/publish.yml` during GitHub Release publication).
+3. **Python 3.9 Stdlib Discovery Edge Cases (AD3)**:
+   - Because Python `3.9` lacks `sys.stdlib_module_names`, static cross-module import classification falls back to filesystem metadata discovery (`_discover_stdlib_modules_from_filesystem()` in `mlog/content_dataflow.py`). This covers standard CPython layouts (`stdlib`, `platstdlib`, `lib-dynload/`, Windows `DLLs/`, and `sys.builtin_module_names`) and passed native Python `3.9.25` CI, but has minor edge cases: it does not discover frozen modules, zip-packaged stdlib archives (e.g., Windows embeddable `python39.zip`), or non-standard multiarch extension directories; it can include distro packages placed directly inside `stdlib` outside `site-packages`/`dist-packages`/`purelib`/`platlib` (e.g., `debpython`); it skips `stdlib/lib-dynload` when `stdlib == purelib`; and it degrades to `sys.builtin_module_names` if `stdlib`/`platstdlib` are missing or unreadable. Python `3.10+` uses `sys.stdlib_module_names` directly and is unaffected.
+4. **Minor `mlog.beta.Array` Typing Stub Limitations (AD4)**:
+   - To preserve exact `LocalArray[T]` / `BlockArray[T]` return-type inference under `mypy 1.19.1` on Python `3.9`, `mlog/beta/__init__.pyi` models `Array` as a factory (`Array: _ArrayFactory`) rather than a generic class type, so using `Array[int]` as a type annotation is rejected by type checkers (use `LocalArray[T]` or `BlockArray[T]` in annotations instead; runtime behavior is unchanged and no repository code uses `Array[T]` as an annotation).
+   - Two minor pre-existing overload edge cases remain: `Array[float](size=2, block="cell1", default=1.0)` is accepted statically despite raising `ValueError` at runtime, and contextual `BlockArray[str] = Array("cell1", 10, int)` falls through the `dtype` overload to `BlockArray[Any]`.
+5. **Sdist Tar/Gzip Mtime Reproducibility**:
    - While wheel contents are reproducible under `SOURCE_DATE_EPOCH`, `setuptools` sdist `.tar.gz` archives can vary in directory/egg-info/gzip mtimes across builds (`0` file-content diffs observed in Milestone W).
-4. **Sdist Omissions**:
+6. **Sdist Omissions**:
    - `MANIFEST.in` currently includes `mlog/py.typed`, `mlog/**/*.pyi`, `mlog.pyi`, and `src/mlog.pyi`; `CHANGELOG.md`, `docs/`, and `examples/` are not included in sdists.
-5. **Pre-Existing Typing & Platform Boundaries**:
+7. **Pre-Existing Typing & Platform Boundaries**:
    - Pre-existing `mypy` narrowing diagnostics remain on `type(x) is ...` exact-type dispatch paths in `optimizer.py`, `emitter.py`, and `validator.py` (no runtime impact).
    - Mindustry v8 (`v160.7`) flat memory model, `is` → `strictEqual` semantics, World Processor privilege requirements for the 25 privileged opcodes, and conservative `UnstructuredNode` fallbacks remain unchanged.
    - Historical `docs/release-readiness-0.9.0.md`, `docs/MILESTONE_V_RELEASE_CANDIDATE.md`, and `docs/MILESTONE_W_FINAL_FREEZE.md` are retained as historical audit records and intentionally keep their original `0.9.0` references.

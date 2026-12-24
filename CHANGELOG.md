@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.10.0] - Unreleased
+## [0.10.0] - 2026-12-24
 
 ### Added
 - **Typed Mindustry v160.7 Static Content API (`mlog.content`, `c4e05c3`–`47d42c7`)**:
@@ -31,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added post-test loop rotation for `for`/`while` loops with matching decompiler recovery (`7d2708c`) and `BlockArray.fill()` / direct-target codegen improvements (`3fa950c`).
 - **Verification, Benchmarking & CI Infrastructure (`1290051`, `e84c55a`, `ed7e17a`, Milestones R–V)**:
   - Added differential, metamorphic, lattice, and provenance test suites (`1290051`), JVM memory/halt observability and loop differential suites (`e84c55a`), and `TRACE` execution mode in `MindustryHarness.java` / `tests/execution_trace_harness.py` (`ed7e17a`).
-  - Added optimizer differential equivalence harness (`tests/optimizer_diff_harness.py`), 127-case curated + seeded corpus (`tests/optimizer_corpus.py`), persistent 20-workload benchmark suite (`tools/benchmark_compiler.py`), compatibility regression suite (`tests/test_milestone_u_compat.py`), and GitHub Actions CI matrix (`.github/workflows/ci.yml`, untracked; not yet remotely executed).
+  - Added optimizer differential equivalence harness (`tests/optimizer_diff_harness.py`), 127-case curated + seeded corpus (`tests/optimizer_corpus.py`), persistent 20-workload benchmark suite (`tools/benchmark_compiler.py`), compatibility regression suite (`tests/test_milestone_u_compat.py`), and GitHub Actions CI matrix (`.github/workflows/ci.yml`, `requirements-dev.txt`; tracked and green across Python `3.9`–`3.14` in run [`51562694627`](https://github.com/annguyen2k8/mlog-py/actions/runs/51562694627)).
   - Expanded documentation with Milestone A–X reports, `docs/release-readiness-0.9.0.md` (historical pre-freeze audit), and `docs/RELEASE_NOTES_0.10.0.md`.
 
 ### Changed
@@ -68,6 +68,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Custom `IRNode` Subclass Safety & Docstring Accuracy (Milestone U)**:
   - Restored cold-path `isinstance` fallbacks for custom `IRLabel`/`IRJump`/`IRSet` subclasses in `Emitter` and `MlogValidator`, and treated custom `IRNode` subclasses conservatively as layout-unsafe in `_check_safe_layout()`.
   - Updated stale `compile_py` docstring describing `optimize` as `"PassThrough in Phase 1"`.
+- **Cross-Version Typing & Python 3.9 Compatibility (Milestones AC–AD, `cf7d7bf`, `fa51e1c`)**:
+  - Replaced `hasattr(...)` dispatch in `build_analysis_trace()` (`mlog/content_explain.py`) with `isinstance(...)` narrowing to satisfy `mypy 2.5.0` union checks without `# type: ignore` suppressions.
+  - Modeled `Array` in `mlog/beta/__init__.pyi` via `_ArrayFactory` / `_SpecializedArray` so `mypy 1.19.1` on Python `3.9` resolves `Array[T](...)` to `LocalArray[T]` / `BlockArray[T]` while preserving `default`/`dtype` inference.
+  - Added filesystem stdlib module discovery fallback (`_discover_stdlib_modules_from_filesystem()`) in `mlog/content_dataflow.py` for Python `3.9`, where `sys.stdlib_module_names` does not exist.
 
 ### Performance
 - **Lazy Provenance & Cache Encoding (`a9323bb`)**:
@@ -81,9 +85,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Fixed an `O(N^2)` `arc.Events` listener leak (`BlockIndexer` / `WaveSpawner`), cutting `python3 run_tests.py --jvm` from `1197.88s` (`722` tests) to `33.98s` (`726` tests) — a **`35.2×`** speedup.
 
 ### Compatibility
-- **Python 3.9 Static Compatibility (Milestone U)**:
-  - Replaced PEP 604 `Tuple[str, ...] | List[str]` runtime annotations in `mlog/optimizer.py` with `Union[...]` and guarded dataclass `slots=True` with `_SLOTS_KWARGS`.
-  - **Verification status**: Runtime-verified locally on Python `3.14.10` only. Python `3.9` compatibility is static-AST-verified (`0` issues); Python `3.9`–`3.13` runtime CI execution via `.github/workflows/ci.yml` has **not** yet run remotely.
+- **Python 3.9–3.14 Matrix & Compatibility Remediation (Milestones U, AC–AD, `f085251`, `1ef2ed3`, `cf7d7bf`, `fa51e1c`, `ffc2f73`)**:
+  - Replaced PEP 604 `Tuple[str, ...] | List[str]` runtime annotations in `mlog/optimizer.py` with `Union[...]`, guarded dataclass `slots=True` with `_SLOTS_KWARGS`, and added version-aware test guards for PEP 695 syntax, `match`/`case`, `mypy` CLI flags, and Python `3.10+` dataclass `__slots__` assertions.
+  - Configured Python `3.9` CI on `ubuntu-22.04` with `requirements-dev.txt` and hardened clean-install wheel/sdist smoke tests in `.github/workflows/ci.yml`.
+  - **Verification status**: Runtime-tested across Python `3.9`–`3.14` in GitHub Actions CI run [`51562694627`](https://github.com/annguyen2k8/mlog-py/actions/runs/51562694627) (`6/6` jobs green: `3.9.25` on `ubuntu-22.04`; `3.10.22`, `3.11.18`, `3.12.16`, `3.13.18`, `3.14.11` on `ubuntu-latest`; `1482` ran / `1472` passed / `10` environmental skips / `0` failures per job = `8892` ran / `8832` passed / `60` skipped total; wheel + sdist clean-install smoke passed on every job). Local Termux runtime verification used Python `3.14.10`.
+  - **Minor compatibility limitations (AD3/AD4)**: On Python `3.9`, filesystem stdlib discovery does not cover frozen modules, zip-packaged stdlib archives, or non-standard multiarch extension dirs, may include distro packages placed directly inside `stdlib` (e.g., `debpython`), skips `stdlib/lib-dynload` when `stdlib == purelib`, and degrades to `sys.builtin_module_names` if `stdlib`/`platstdlib` are missing or unreadable (Python `3.10+` uses `sys.stdlib_module_names`). In `mlog/beta/__init__.pyi`, `Array` is typed as a factory (`Array: _ArrayFactory`) rather than a generic type annotation, `Array[float](size=2, block="cell1", default=1.0)` remains accepted statically despite raising `ValueError` at runtime, and contextual `BlockArray[str] = Array("cell1", 10, int)` falls through to `BlockArray[Any]`.
 
 ### Security / Safety
 - **No-`pickle` Persistent Cache & Integrity Verification (`0038f0c`, `9b64fb6`)**:
