@@ -1,96 +1,42 @@
-# Handoff: Milestone AI — Pre-release Finalization (`mlog-py` `0.10.0`)
+# Handoff: Milestone AO4 — Handoff Reconciliation & Integration Readiness
 
 - **Updated**: 2026-12-24
-- **Status**: **READY WITH CAVEATS** (pre-release finalization complete; no runtime code modified; no files staged, committed, or pushed; no tags, GitHub Releases, or PyPI uploads performed).
-- **Local HEAD / Remote HEAD (`origin/main`)**: **`d46df6c`** (`d46df6c3957e54e43d12c46bf696577b7671f24b`)
-- **Latest Tag / Release / PyPI**: `v0.9.0` (`0596c235b22ab6350b1fb62ab6b06884af8a1bed`, `2026-11-08`); **`v0.10.0` does not exist** locally or remotely.
-- **CI Run**: [`51562694627`](https://github.com/annguyen2k8/mlog-py/actions/runs/51562694627) — **`success`** (`6/6` matrix jobs green across Python `3.9`–`3.14`)
-- **Version Strings**: **`0.10.0`** (`pyproject.toml`, `mlog/__init__.py`, `src/mlog.py`, `requires-python = ">=3.9"`, `optimize=False` default preserved)
-- **Reports**: [`docs/RELEASE_NOTES_0.10.0.md`](RELEASE_NOTES_0.10.0.md) | [`docs/MILESTONE_AD_COMPAT_REMEDIATION.md`](MILESTONE_AD_COMPAT_REMEDIATION.md) | [`docs/MILESTONE_AB_CI_REMEDIATION.md`](MILESTONE_AB_CI_REMEDIATION.md) | [`docs/MILESTONE_AA_REMOTE_CI.md`](MILESTONE_AA_REMOTE_CI.md)
+- **Status**: **ready-for-review** (AO3 recovery reconciled; ready for an explicitly authorized 4-commit integration session; **no** staging, commits, pushes, tags, releases, or uploads performed; repository is **not** clean or integrated yet).
+- **Local HEAD / Remote HEAD (`origin/main`)**: **`1395571`** (`139557110b96a002f765162768c19963ac8ad685`, tag `v0.10.0`)
+- **Default Semantic Baseline (Unchanged)**: Mindustry **`v160.7`** (`17012d61d9e4c3cbd9820d87e81c24495486ac53`, `archash=7445105cd2`, `lz4-java:1.10.2`)
+- **Milestone AO4 Report**: [`docs/MILESTONE_AO4_INTEGRATION_READINESS.md`](MILESTONE_AO4_INTEGRATION_READINESS.md)
+- **Prior Reports**: [`docs/MILESTONE_AO3_RECOVERY_PLAN.md`](MILESTONE_AO3_RECOVERY_PLAN.md) | [`docs/MILESTONE_AO2_POST_RUFF_AUDIT.md`](MILESTONE_AO2_POST_RUFF_AUDIT.md) | [`docs/MILESTONE_AO1_WORKTREE_AUDIT.md`](MILESTONE_AO1_WORKTREE_AUDIT.md) | [`docs/MILESTONE_AN_CI_IMPLEMENTATION.md`](MILESTONE_AN_CI_IMPLEMENTATION.md) | [`docs/MILESTONE_AM_BASELINE_POLICY.md`](MILESTONE_AM_BASELINE_POLICY.md) | [`docs/MILESTONE_AL_MINDUSTRY_160_9_VERIFICATION.md`](MILESTONE_AL_MINDUSTRY_160_9_VERIFICATION.md) | [`docs/MILESTONE_AK_MINDUSTRY_160_9_COMPATIBILITY.md`](MILESTONE_AK_MINDUSTRY_160_9_COMPATIBILITY.md)
+- **ADR**: [`docs/adr/0006-mindustry-baseline-policy.md`](adr/0006-mindustry-baseline-policy.md)
 
 ---
 
-## 1. Milestone AH Findings Resolved
+## 1. Executive Summary
 
-Updated three release docs while keeping `[0.10.0] - Unreleased`, preserving historical `0.9.0` notes verbatim, and inventing no release date:
-
-| File | Updates Made |
-| --- | --- |
-| `docs/RELEASE_NOTES_0.10.0.md` | Replaced stale pre-CI claims and untracked `.github/workflows/ci.yml` statements; set `Date: Unreleased (notes last updated 2026-12-24)`; recorded full Python `3.9`–`3.14` CI matrix (run `51562694627`) and local Termux `3.14.10` verification including fresh `--jvm` (`726/726`, `97.01s`); documented AD3/AD4 compatibility limitations. |
-| `CHANGELOG.md` | Kept `## [0.10.0] - Unreleased` and preserved `[0.9.0] - 2026-11-08` and older sections verbatim; updated `.github/workflows/ci.yml` status; added AC/AD cross-version fixes (`f085251`, `1ef2ed3`, `cf7d7bf`, `fa51e1c`, `ffc2f73`), verified Python `3.9`–`3.14` CI matrix vs local Python `3.14.10`, and AD3/AD4 limitations. |
-| `README.md` | Updated requirements line to reflect verified Python `3.9`–`3.14` CI run `51562694627` and local Termux Python `3.14.10`; added concise note on minor AD3/AD4 limitations under `Limitations`. |
-
----
-
-## 2. Fresh Verification Evidence on `d46df6c`
-
-### Local Environment
-- **OS/Arch**: `Linux localhost 6.12.30-android16-5-g6e872b4863d6-ab13847919-4k #1 SMP PREEMPT Tue Jul 29 02:56:16 UTC 2025 aarch64 Android` (Termux)
-- **Python**: `3.14.10`
-- **Java**: `openjdk version "21.0.13.1" 2026-11-17` (`OpenJDK 64-Bit Server VM`, mixed mode)
-
-### Test Suites
-| Command | Ran | Passed | Skipped | Failures | Errors | Duration | Result |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
-| `python run_tests.py --jvm` | 726 | 726 | 0 | 0 | 0 | `97.01s` (`97.013s`) | **PASS** |
-| `python run_tests.py --fast` | 1482 | 1482 | 0 | 0 | 0 | `172.13s` (`172.132s`) | **PASS** |
-| **Combined local total** | **2208** | **2208** | **0** | **0** | **0** | — | **PASS** |
-
-*Note*: The fresh JVM duration (`97.01s`) is slower than the earlier Milestone S timing (`33.98s`), with `0` failures, `0` errors, and `0` skips (no timeouts or runtime code were modified).
-
-### GitHub Actions CI Run [`51562694627`](https://github.com/annguyen2k8/mlog-py/actions/runs/51562694627) (Unchanged `d46df6c`)
-| Job / Runner | Exact Python | Ran | Passed | Skipped | Failures | Errors | Test Time | Packaging & Smoke |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| Python 3.9 (`ubuntu-22.04`) | `3.9.25` | 1482 | 1472 | 10 | 0 | 0 | `38.92s` | **PASS** (wheel + sdist) |
-| Python 3.10 (`ubuntu-latest`) | `3.10.22` | 1482 | 1472 | 10 | 0 | 0 | `29.98s` | **PASS** (wheel + sdist) |
-| Python 3.11 (`ubuntu-latest`) | `3.11.18` | 1482 | 1472 | 10 | 0 | 0 | `30.45s` | **PASS** (wheel + sdist) |
-| Python 3.12 (`ubuntu-latest`) | `3.12.16` | 1482 | 1472 | 10 | 0 | 0 | `33.65s` | **PASS** (wheel + sdist) |
-| Python 3.13 (`ubuntu-latest`) | `3.13.18` | 1482 | 1472 | 10 | 0 | 0 | `33.31s` | **PASS** (wheel + sdist) |
-| Python 3.14 (`ubuntu-latest`) | `3.14.11` | 1482 | 1472 | 10 | 0 | 0 | `34.21s` | **PASS** (wheel + sdist) |
-| **Total (6 jobs)** | — | **8892** | **8832** | **60** | **0** | **0** | — | **6/6 PASS** |
-
-The `10` skips per CI job are expected environmental skips (`9` Mindustry/JVM checkout checks + `1` optional `pyright`).
-
-### Integrity & Consistency Checks
-- **Mirror consistency (`mlog/` ↔ `src/`)**: `51` pairs checked; `50/50` byte-identical, plus intentional 3-line compatibility alias `mlog/mlog.py` (`from . import *`, `from . import __all__`). `mlog/__init__.py == src/mlog.py` (`35395` bytes).
-- **Stub parity**: `mlog.pyi == src/mlog.pyi == mlog/__init__.pyi` (`68802` bytes).
-- **Version & defaults**: `0.10.0` in `pyproject.toml`, `mlog.__version__`, and `src.mlog.__version__`; `requires-python = ">=3.9"`; `optimize=False` default verified in `mlog/__init__.py`, `src/mlog.py`, `mlog/metadata.py`, `src/metadata.py`, `mlog.pyi`, `src/mlog.pyi`, and `mlog/__init__.pyi` (plus runtime `inspect.signature`).
-- **Legacy artifact**: `dist/mlog_py-0.8.0-py3-none-any.whl` untouched (`189305` bytes, `sha256: 79e448c35c5f1ba7ee0a1e9f567ea69f717dc588e140d4561a2c9804a08ab069`).
-- **`AGENTS.md`**: untouched.
-- **Diff hygiene**: `git diff --check` passed cleanly; no stale claims remain in `docs/RELEASE_NOTES_0.10.0.md` or `README.md` (only historical `0.6.0` line 259 remains in `CHANGELOG.md`).
+- **AO2 Incident (Resolved in AO3):** Unconfigured `ruff check . --fix --unsafe-fixes` (`2026-12-24 22:39 +0700`, `ruff 0.17.6`) modified `209` tracked files + untracked `tests/test_milestone_al_jvm.py` and introduced **4 confirmed regressions (9 test failures)**:
+  1. `mlog/content_cache.py:27` & `src/content_cache.py:27` (`PYI034`): injected undeclared `from typing_extensions import Self` (3 packaging tests failed).
+  2. `mlog/content_dataflow.py:263,1627,2448` (`B010`/`SIM114`) & `mlog/content_validator.py:865` (`SIM114`): 4 `mypy` errors (2 typing tests failed).
+  3. `mlog/__init__.py` vs `src/mlog.py`: mirror parity broken (`170`–`174` diff lines, `4,190` bytes stripped from `src/mlog.py`; 3 mirror tests failed).
+  4. All 7 generated `.pyi` stubs drifted from `python -m mlog.metadata` (dropped `BuiltinVarToken.__repr__`/`__str__`; 1 compat test failed).
+- **AO3 Controlled Recovery (Verified):** Restored Option 1 scope (G4 generated stubs, G5 pure-Ruff, G6 mixed `isort`+Ruff, G8 pure-`isort`, and formatter-only hunks in G7 `run_tests.py` and both `mindustry_discovery.py` mirrors), while preserving G1 (AL/AM), G2 (AN), G3 (handoffs), AL/AM hunks in G7, and all untracked files. Recovery mtimes are `2026-12-24 23:28:50`–`23:29:06 +0700`. *(Note: `docs/MILESTONE_AO3_RECOVERY_PLAN.md` remains preserved as the pre-execution plan; no separate AO3 execution report file exists.)*
+- **Test & Verification State:**
+  - **Carried forward from AO3 completion summary (not re-run in AO4):** Full suite **`2,213/2,213` passed, `0` skips** (stub mtimes `23:30:59 +0700` match AO3's post-recovery run); `mypy` passed with repo-compatible `--no-native-parser` config.
+  - **Directly re-verified read-only in AO4:** All 15 AO2 regression files clean vs `HEAD`; zero-dep import (`sys.modules["typing_extensions"] = None`) passes; `mlog/__init__.py == src/mlog.py == HEAD` (`fd4b8925ce47d32a`) with `50` shared (`48` identical, `2` expected entry-point diffs); all 7 `.pyi` stubs match `HEAD` and in-memory generators (`6840f6dd0565f3ba`, `46c8add4a415bcdc`, `97a8471b310c03c8`); 6 exact non-mutating AO2 regression tests passed (`6/6 OK`); `git diff --check` exit `0`; `AGENTS.md` and `../Mindustry` clean.
+- **Working Tree State:** **`9` modified tracked + `11` untracked = `20` entries** (pre-AO4: `9 M + 10 ?? = 19`; `0` staged). Only intended AK–AN changes, AO1–AO4 audit artifacts, and updated handoffs remain.
+- **Tooling Diagnostics (Read-Only, Unconfigured):**
+  - Versions: Python **`3.14.10`**, Ruff **`0.17.6`**, `isort` **`9.0.2`**, `mypy` **`2.4.1 (compiled: no)`**.
+  - `ruff check . --statistics` → exit **`1`**, **`8,537`** errors (`1,075` auto-fixable, `6,400` unsafe fixes available).
+  - `isort --check-only .` → exit **`1`**, **`213`** failing files (`4` skipped).
+  - Neither Ruff nor `isort` is safely configured or declared in `requirements-dev.txt`. Do **not** run autofixers.
+- **Known Open Risks / Technical Debt:**
+  - **Generated-stub test side effect (AO6):** `tests/test_imports_and_stub.py:520-530` (`test_python_m_mlog_metadata_entrypoint`) runs `python -m mlog.metadata` and overwrites all 7 live `.pyi` stubs alphabetically before `test_single_source_of_truth_stub_in_sync` (L161) and `test_registry_and_submodule_stubs_in_sync_and_complete` (L240).
+  - **Unresolved untracked fixture baseline:** `tests/test_milestone_al_jvm.py` has mtime `2026-12-24 22:39:47 +0700` (during the Ruff run), no `git HEAD` baseline, `0` Ruff errors, and is flagged by `isort --check-only`. Kept untouched.
+  - **No commit, push, tag, release, or upload has occurred.**
 
 ---
 
-## 3. Exact Git State
+## 2. Next Actions
 
-- Branch: `main...origin/main` at `d46df6c3957e54e43d12c46bf696577b7671f24b`
-- Staged changes: **none**
-- Unstaged modified files (5, docs/handoff only):
-  - `.agents/memory/handoff.md`
-  - `CHANGELOG.md`
-  - `README.md`
-  - `docs/HANDOFF.md`
-  - `docs/RELEASE_NOTES_0.10.0.md`
-- Runtime code changes: **none**
-- Tags/releases/PyPI actions performed: **none**
-
----
-
-## 4. Remaining Limitations (Caveats)
-
-1. **AD3 (Python `3.9` filesystem stdlib discovery)**: Does not discover frozen modules, zip-packaged stdlib archives (e.g., Windows embeddable `python39.zip`), or non-standard multiarch extension directories; may include distro packages placed directly inside `stdlib` (e.g., `debpython`); skips `stdlib/lib-dynload` when `stdlib == purelib`; degrades to `sys.builtin_module_names` if `stdlib`/`platstdlib` are missing or unreadable. Python `3.10+` uses `sys.stdlib_module_names` directly.
-2. **AD4 (`mlog.beta.__init__.pyi` `Array` typing stub)**: `Array` is modeled as a factory (`Array: _ArrayFactory`) rather than a generic type annotation (`x: Array[int]` is rejected; use `LocalArray[T]` or `BlockArray[T]`). Pre-existing minor overload edge cases permit `Array[float](size=2, block="cell1", default=1.0)` statically (runtime raises `ValueError`) and widen contextual `BlockArray[str] = Array("cell1", 10, int)` to `BlockArray[Any]`.
-3. **Uncommitted doc/handoff updates**: The 5 modified files above remain intentionally uncommitted pending explicit authorization.
-4. **Release-time checks**: `twine check --strict` and `check-wheel-contents` are not installed locally in Termux and run inside `.github/workflows/publish.yml` upon GitHub Release publication.
-5. **Non-deterministic sdist/wheel timestamps without `SOURCE_DATE_EPOCH`**: Observed in Milestone AH (identical wheel byte size `447463`, differing SHA-256 across independent rebuilds).
-
----
-
-## 5. Verdict & Next Steps (Requires Explicit Authorization)
-
-- **Verdict**: **READY WITH CAVEATS** (all runtime, JVM, pure-Python, CI matrix, and documentation checks pass; caveats are strictly non-blocking documented limitations and uncommitted doc edits).
-- **Explicit next steps for release execution**:
-  1. Review `git diff` on the 5 modified documentation/handoff files.
-  2. When ready to finalize the release commit, set the release date in `CHANGELOG.md` (`[0.10.0] - YYYY-MM-DD`) and `docs/RELEASE_NOTES_0.10.0.md`, then stage, commit, and push the doc/handoff updates to `origin/main` (note: pushing docs to `main` will trigger `.github/workflows/ci.yml`; wait for green CI if desired).
-  3. Create annotated tag `v0.10.0` pointing at the release commit and push the tag.
-  4. Publish the GitHub Release for `v0.10.0` using `docs/RELEASE_NOTES_0.10.0.md` (which triggers `.github/workflows/publish.yml` to build, run `twine check --strict`, `check-wheel-contents`, clean-wheel smoke test, and publish to PyPI via OIDC).
+1. Review [`docs/MILESTONE_AO4_INTEGRATION_READINESS.md`](MILESTONE_AO4_INTEGRATION_READINESS.md) — especially §4 (updated 4-commit plan with **20 exact files**: Commit 1 `3`, Commit 2 `3`, Commit 3 `2`, Commit 4 `12`).
+2. Run `/clear` before starting an explicitly authorized commit-execution session.
+3. Upon explicit approval, execute the 4 commits (and push / remote CI verification only if separately authorized).
+4. Follow up separately with **AO5** (Ruff/isort tooling policy) and **AO6** (generated-stub test isolation).

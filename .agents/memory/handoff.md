@@ -3,40 +3,52 @@
 - **Updated**: 2026-12-24
 - **Agent**: Antigravity / Gemini Helium (High)
 - **Status**: ready-for-review
-- **Goal**: Milestone AI — pre-release finalization for `mlog-py` `0.10.0`: resolve Milestone AH release-doc caveats and obtain fresh JVM verification on `d46df6c3957e54e43d12c46bf696577b7671f24b`. Verdict: **READY WITH CAVEATS**.
+- **Goal**: Milestone AO4 — reconcile project handoffs with verified AO3 recovery state, audit the four-commit integration plan, document remaining AO5/AO6 debt, and confirm commit readiness without staging, committing, pushing, tagging, or releasing.
 
 ## Done
 
-- **Baseline verified**: Confirmed `HEAD == origin/main == d46df6c3957e54e43d12c46bf696577b7671f24b`; preserved prior uncommitted edits in `docs/HANDOFF.md` and `.agents/memory/handoff.md`; no runtime code modified.
-- **AH documentation caveats resolved** (kept `## [0.10.0] - Unreleased`, preserved historical `0.9.0` notes verbatim, no release date invented):
-  - `docs/RELEASE_NOTES_0.10.0.md`: Removed stale pre-CI / untracked `.github/workflows/ci.yml` statements; set `Date: Unreleased (notes last updated 2026-12-24)`; recorded verified Python `3.9`–`3.14` CI matrix (`51562694627`), local Termux `3.14.10` verification (including fresh `--jvm` `726/726`, `97.01s`), and AD3/AD4 limitations.
-  - `CHANGELOG.md`: Updated `.github/workflows/ci.yml` status; added AC/AD cross-version notes (`f085251`, `1ef2ed3`, `cf7d7bf`, `fa51e1c`, `ffc2f73`), verified Python `3.9`–`3.14` CI matrix vs local Python `3.14.10`, and AD3/AD4 limitations.
-  - `README.md`: Updated Python `3.9`–`3.14` CI verification statement (`51562694627`) vs local Termux `3.14.10` and added concise AD3/AD4 note under `Limitations`.
-- **Fresh JVM & fast suites passed** on `d46df6c` (Termux Linux `aarch64`, Python `3.14.10`, OpenJDK `21.0.13.1`):
-  - `python run_tests.py --jvm`: `726/726` passed, `0` skipped, `0` failures, `0` errors (`97.01s` / `97.013s`).
-  - `python run_tests.py --fast`: `1482/1482` passed, `0` skipped, `0` failures, `0` errors (`172.13s` / `172.132s`).
-- **Consistency & integrity verified**:
-  - `mlog/` ↔ `src/`: `50/50` mirror pairs byte-identical + intentional 3-line `mlog/mlog.py` alias; `mlog/__init__.py == src/mlog.py` (`35395` bytes).
-  - Stubs: `mlog.pyi == src/mlog.pyi == mlog/__init__.pyi` (`68802` bytes).
-  - Version & defaults: `0.10.0` (`pyproject.toml`, `mlog.__version__`, `src.mlog.__version__`), `requires-python = ">=3.9"`, `optimize=False` default preserved across all 7 locations.
-  - `AGENTS.md` and `dist/mlog_py-0.8.0-py3-none-any.whl` (`189305` bytes, `sha256: 79e448c35c5f1ba7ee0a1e9f567ea69f717dc588e140d4561a2c9804a08ab069`) untouched.
-  - `git diff --check` clean; only 5 modified unstaged doc/handoff files: `.agents/memory/handoff.md`, `CHANGELOG.md`, `README.md`, `docs/HANDOFF.md`, `docs/RELEASE_NOTES_0.10.0.md`.
-- **Remaining caveats**: AD3 Python `3.9` filesystem stdlib discovery edge cases (frozen/zip stdlib, distro packages in `stdlib` like `debpython`, `stdlib == purelib` skipping `lib-dynload`, non-standard multiarch dirs, degrade to `sys.builtin_module_names`); AD4 `Array: _ArrayFactory` stub limitations (`x: Array[int]` invalid as type annotation, pre-existing `Array[float](size=2, block="cell1", default=1.0)` and contextual `BlockArray[str] = Array("cell1", 10, int)` overload edge cases); uncommitted doc/handoff edits; `twine`/`check-wheel-contents` run only in `.github/workflows/publish.yml`; build timestamp variance without `SOURCE_DATE_EPOCH`.
+- Audited current working tree (`git status --short`: `9` modified tracked + `10` untracked = `19` entries pre-AO4; **`9` M + `11` ?? = `20`** after adding `docs/MILESTONE_AO4_INTEGRATION_READINESS.md`; `0` staged; `HEAD == origin/main == 139557110b96a002f765162768c19963ac8ad685`, tag `v0.10.0`).
+- Recorded AO2 unsafe Ruff autofix incident (`2026-12-24 22:39 +0700`, `ruff 0.17.6`, `ruff check . --fix --unsafe-fixes`) and its 4 confirmed regressions (9 test failures):
+  1. `mlog/content_cache.py:27` & `src/content_cache.py:27` (`PYI034`): injected undeclared `from typing_extensions import Self` (3 packaging tests failed).
+  2. `mlog/content_dataflow.py:263,1627,2448` (`B010`/`SIM114`) & `mlog/content_validator.py:865` (`SIM114`): 4 `mypy` errors (2 typing tests failed).
+  3. `mlog/__init__.py` vs `src/mlog.py`: byte-identical mirror broken (`170`–`174` diff lines, `4,190` bytes stripped from `src/mlog.py`; 3 mirror tests failed).
+  4. All 7 generated `.pyi` stubs drifted from `python -m mlog.metadata` (dropped `BuiltinVarToken.__repr__`/`__str__`; 1 compat test failed).
+- Verified AO3 controlled recovery scope (Option 1 — G4/G5/G6/G8 and formatter-only hunks in G7 restored to `HEAD`; G1/G2/G3, AL/AM hunks in G7, and untracked files preserved; recovery mtimes `23:28:50`–`23:29:06 +0700`). Note: `docs/MILESTONE_AO3_RECOVERY_PLAN.md` remains intact as the pre-execution plan (`AWAITING EXPLICIT USER APPROVAL`); no separate AO3 execution report file exists.
+- Re-verified all 4 AO2 regressions resolved via non-mutating checks (`REG_FILES_CLEAN_VS_HEAD=PASS`, `REG1_ZERO_DEP_IMPORT=PASS`, `mlog/__init__.py == src/mlog.py == HEAD` `fd4b8925ce47d32a`, `50` shared mirror files = `48` identical + `2` expected entry-point diffs, all 7 `.pyi` stubs match `HEAD` and in-memory generators, 6 exact AO2 regression tests passed). Full-suite result **`2,213/2,213` passed, `0` skips** and full repo-compatible `mypy` pass are carried forward from the AO3 completion summary (not re-run in AO4; stub mtimes `23:30:59 +0700` align with AO3's post-recovery suite run).
+- Ran read-only diagnostics (no autofixers): `ruff 0.17.6` = **`8,537`** errors (`1,075` auto-fixable, `6,400` unsafe fixes, exit `1`); `isort 9.0.2` = **`213`** failing files (`4` skipped, exit `1`); `mypy 2.4.1 (compiled: no)`; Python `3.14.10`. Ruff and `isort` remain **unconfigured** and incompatible.
+- Audited the 4-commit integration plan from `docs/MILESTONE_AO1_WORKTREE_AUDIT.md` §8 and updated Commit 4 from `9` → **`12`** files to include `AO2`, `AO3`, and `AO4` reports (`3+3+2+12 = 20` exact files, `0` omitted, `0` stray).
+- Documented remaining technical debt without implementing it:
+  - **AO5 (Ruff/isort Tooling Policy)**: project-specific Ruff config, `requires-python >=3.9` evaluation, package re-exports, generated `.pyi` handling, `src/mlog.py` entrypoint distinction, Ruff/`isort` compatibility, clean-baseline validation, ban on global unsafe autofixes.
+  - **AO6 (Generated Stub Test Isolation)**: `tests/test_imports_and_stub.py:520-530` (`test_python_m_mlog_metadata_entrypoint`) mutates all 7 live `.pyi` stubs in-place alphabetically before `test_single_source_of_truth_stub_in_sync` (L161) and `test_registry_and_submodule_stubs_in_sync_and_complete` (L240).
+- Preserved unresolved attribution note on untracked `tests/test_milestone_al_jvm.py` (mtime `2026-12-24 22:39:47 +0700`, no `git HEAD` baseline, `0` Ruff errors, flagged by `isort --check-only`).
+- Created `docs/MILESTONE_AO4_INTEGRATION_READINESS.md` and updated `docs/HANDOFF.md` and `.agents/memory/handoff.md`.
+- No commit, push, tag, release, upload, or staging performed. The repository is **not** clean or integrated yet.
 
 ## Next
 
-1. Review `git diff` on the 5 modified documentation/handoff files.
-2. When authorized to cut the release: set the release date in `CHANGELOG.md` and `docs/RELEASE_NOTES_0.10.0.md`, then stage, commit, and push doc/handoff updates to `origin/main`.
-3. Wait for explicit authorization before creating annotated tag `v0.10.0`, pushing the tag, publishing the GitHub Release, or triggering `.github/workflows/publish.yml` (PyPI OIDC).
+1. Review `docs/MILESTONE_AO4_INTEGRATION_READINESS.md` (and run `/clear` before a commit-execution session).
+2. With **explicit user authorization**, execute the updated 4-commit integration plan in order (Commit 1: discovery, Commit 2: JVM harness + AL test, Commit 3: Option B CI workflows, Commit 4: ADR-006 + AK–AN + AO1–AO4 + handoffs).
+3. Push to `origin/main` only if explicitly requested, then verify remote `jvm-v160-7` CI and manual `mindustry-v160-9.yml` dispatch.
+4. Schedule **AO5** (Ruff/isort tooling policy) and **AO6** (generated-stub test isolation) as separate follow-up milestones.
 
 ## Blocked
 
-- none (awaiting explicit authorization before any commit, push, tag, release, or PyPI action).
+- Staging, committing, pushing, tagging, releasing, and remote CI verification await explicit user authorization.
+- `tests/test_milestone_al_jvm.py` pre-Ruff import-formatting baseline remains unresolved (no `git HEAD` baseline; kept untouched).
+- Repository is **not** clean or integrated (`9` modified tracked + `11` untracked = `20` entries).
 
 ## Verification
 
-- `python run_tests.py --jvm` (Termux Linux `aarch64`, Python `3.14.10`, OpenJDK `21.0.13.1`) -> **PASS** (`Ran: 726 | Passed: 726 | Skipped: 0 | Failures: 0 | Errors: 0`, `97.01s`)
-- `python run_tests.py --fast` (Termux Linux `aarch64`, Python `3.14.10`) -> **PASS** (`Ran: 1482 | Passed: 1482 | Skipped: 0 | Failures: 0 | Errors: 0`, `172.13s`)
-- GitHub Actions CI run [`51562694627`](https://github.com/annguyen2k8/mlog-py/actions/runs/51562694627) (unchanged `d46df6c`) -> **SUCCESS** (`6/6` jobs: `3.9.25`–`3.14.11`, `8892` ran / `8832` passed / `60` expected environmental skips / `0` fail / `0` err, wheel + sdist smoke passed on every job)
-- `git diff --check`, mirror/stub byte-identity, `0.10.0` version check, `optimize=False` default check, `dist/mlog_py-0.8.0-py3-none-any.whl` SHA-256 check -> **PASS**
-- No staging, commits, pushes, tags, GitHub Releases, or PyPI uploads performed.
+- `git status --short` -> `9 M` + `10 ??` (`19` pre-AO4; `9 M` + `11 ??` = `20` post-AO4), `0` staged
+- `git diff --check` -> exit `0`
+- `git diff -- AGENTS.md` / `git -C ../Mindustry status --short` -> clean
+- AO3 completion summary (carried forward, not re-run in AO4): full suite **`2,213/2,213` passed, `0` skips**; `mypy` passed with repo-compatible `--no-native-parser` config
+- AO4 read-only regression checks:
+  - `sys.modules["typing_extensions"] = None; import mlog` -> `PASS`; no `typing_extensions` in `content_cache.py`
+  - `mlog/__init__.py == src/mlog.py == HEAD` -> `PASS` (`fd4b8925ce47d32a`); `50` shared (`48` identical, `2` expected entry-point diffs)
+  - All 7 generated `.pyi` stubs match `HEAD` and in-memory generators -> `PASS` (`6840f6dd0565f3ba`, `46c8add4a415bcdc`, `97a8471b310c03c8`)
+  - 6 exact non-mutating AO2 regression tests (`test_mypy_and_pyright_dataflow_example_typing`, `test_mypy_and_pyright_content_validator_typing`, `test_mlog_and_src_mirrors_byte_identical`, `test_src_and_mlog_mirror_consistency`, `test_pyproject_metadata_and_src_mlog_mirror_sync`, `test_generated_stubs_match_metadata_and_mirrors`) -> **`6/6 OK`**
+- Read-only diagnostics (non-blocking for docs/handoff milestone; tools unconfigured):
+  - `ruff check . --statistics` (`ruff 0.17.6`) -> exit `1` (`8,537` errors; `1,075` fixable, `6,400` unsafe fixes)
+  - `isort --check-only .` (`isort 9.0.2`) -> exit `1` (`213` failing files, `4` skipped)
+  - `tests/test_imports_and_stub.py` -> **NOT RUN** (mutates live generated `.pyi` stubs in-place)

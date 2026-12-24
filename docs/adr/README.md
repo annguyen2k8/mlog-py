@@ -11,6 +11,7 @@ Keep long rationale here, not in the task handoff.
 | [ADR-003](0003-p6-control-flow-and-recursion-contracts.md) | Accepted | Preserve every unconditional jump edge, capture function results in value contexts, share jump formatting, and reject recursion until a software stack exists. |
 | [ADR-004](0004-p7-decompiler-fidelity-contracts.md) | Accepted | Preserve enclosing else edges, emit bare `@` registers through `raw()`, make loop exit addresses authoritative, and separate coarse from statement-level source maps. |
 | [ADR-005](0005-p9-p12-hybrid-array-architecture.md) | Accepted | Implement dual-backend Hybrid Array architecture (`LocalArray` and `BlockArray`) with unified factory `mlog.beta.Array` while isolating legacy `Array`. |
+| [ADR-006](0006-mindustry-baseline-policy.md) | Accepted | Keep Mindustry `v160.7` as default baseline with required single-Python JVM CI (`ci.yml`) and isolate `v160.9` in a non-blocking experimental workflow (`mindustry-v160-9.yml`). |
 
 ## Adding an ADR
 
