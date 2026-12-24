@@ -3,32 +3,37 @@
 - **Updated**: 2026-12-24
 - **Agent**: Antigravity / Gemini Helium (High)
 - **Status**: ready-for-review
-- **Goal**: Milestone Y — audit Git state, unpushed L–Q commits, and R–X working tree; critique Milestone X's grouping; produce an exact, copy-paste-ready local commit plan for `0.10.0` without executing any Git mutation.
+- **Goal**: Milestone Z — execute the exact 7 approved local commits from `docs/MILESTONE_Y_COMMIT_REVIEW.md` and verify post-commit state (no push, tag, release, upload, or 8th commit).
 
 ## Done
 
-- **Y1 Git State Audit**: `main...origin/main [ahead 5]` (`85ef624` vs `beacb58`, `32` commits ahead of `v0.9.0`/`0596c23`). Working tree: `22` modified tracked + `19` untracked non-ignored = **`41` files** (`0` staged, `AGENTS.md` unchanged, `dist/mlog_py-0.8.0-py3-none-any.whl` ignored/untouched, `git diff --check` exit `0`).
-- **Y2 Boundary Review**: Found overlapping hunks in `optimizer.py` (R–S+T+U), `emitter.py`/`validator.py` (T+U), and duplicate listing of `mlog/__init__.py`/`src/mlog.py` in Milestone X's 6-commit plan. Refined into a **7-commit, zero-`git add -p`, mirror-atomic plan** (`1 + 14 + 9 + 3 + 2 + 1 + 11 = 41` files).
-- **Y3 L–Q Review**: Preserved all `5` unpushed commits (`459da04`, `ed7e17a`, `c25e35b`, `d79f19b`, `85ef624`). Verified `R–X` depend directly on `ed7e17a` (`TRACE` mode / `execution_trace_harness.py`) and `c25e35b` (`run_tests.py` context). All `30/30` commit SHAs cited in `CHANGELOG.md` and `docs/RELEASE_NOTES_0.10.0.md` resolve cleanly.
-- **Y4 Commit Plan**: Documented exact messages, file lists, dependencies, verification evidence, and copy-paste-ready commands in `docs/MILESTONE_Y_COMMIT_REVIEW.md`.
-- **Y5 Verification**: Confirmed `0.10.0` consistent, `optimize=False` default, `45/45` `.py` mirrors, `6/6` `.pyi` stub pairs, `0` deletions in `CHANGELOG.md` vs `0596c23`, `RELEASE_NOTES_0.10.0.md` present (`0.9.0` draft absent). No code changed since Milestone X, so test suites were not rerun (Milestone X: `1480/1480` fast, `7/7` packaging; Milestone V: `726/726` JVM).
-- **Y6 Docs**: Created `docs/MILESTONE_Y_COMMIT_REVIEW.md`; updated `docs/HANDOFF.md` and `.agents/memory/handoff.md`.
+- Executed exact **7 local commits** (`41` files total, verified staged list + `git diff --cached --stat` + `git diff --cached --check` before each):
+  1. `8934751` (`1` file) — `test(harness): fix arc.Events listener leak in MindustryHarness.resetWorld()`
+  2. `b017d85` (`14` files) — `fix(compiler): integrate optimizer equivalence, hot-path speedups, and Py3.9/IR compat (Milestones R-U)`
+  3. `9069cad` (`9` files) — `test(optimizer): add equivalence harness, 127-case corpus, and R-S regression suites`
+  4. `3fc6836` (`3` files) — `perf(compiler): add 20-workload benchmark suite and Milestone T perf tests`
+  5. `8c110f8` (`2` files) — `test(compat): add Milestone U API, typing, and Python 3.9 compatibility suite`
+  6. `65afa80` (`1` file) — `ci: add Python 3.9-3.14 test and packaging verification matrix`
+  7. `ba573d2` (`11` files) — `chore(release): prepare mlog-py 0.10.0`
+- Verified all `5` pre-existing `L–Q` commits (`459da04`, `ed7e17a`, `c25e35b`, `d79f19b`, `85ef624`) remain intact ancestors of `HEAD` (`ba573d2`).
+- Confirmed post-commit tree (prior to Z docs) was clean (`main...origin/main [ahead 12]`, `0 12`). No push, tag, release, or upload performed; `AGENTS.md` and `dist/mlog_py-0.8.0-py3-none-any.whl` untouched.
+- Created `docs/MILESTONE_Z_LOCAL_COMMITS.md` and updated `docs/HANDOFF.md` and `.agents/memory/handoff.md` (intentionally left **uncommitted** — no 8th commit authorized).
 
 ## Next
 
-1. Maintainer reviews and approves the 7-commit plan in `docs/MILESTONE_Y_COMMIT_REVIEW.md` (optional: decide whether to `git add -p` the 1-line fallback `"0.10.0"` hunk in `mlog/__init__.py` / `src/mlog.py` into Commit 7).
-2. Execute the 7 local commits (do not stage `dist/`).
-3. Push `main` (12 commits ahead of `origin/main`) when authorized and verify `.github/workflows/ci.yml` passes on Python `3.9`–`3.14`.
-4. After green CI, create annotated tag `v0.10.0` and publish GitHub Release `mlog-py v0.10.0` using `docs/RELEASE_NOTES_0.10.0.md` to trigger `publish.yml`.
+1. Optionally commit Milestone Z docs (`docs/MILESTONE_Z_LOCAL_COMMITS.md`, `docs/HANDOFF.md`, `.agents/memory/handoff.md`).
+2. Push `main` (12 commits ahead of `origin/main`) when authorized and verify `.github/workflows/ci.yml` passes across Python `3.9`–`3.14`.
+3. Never upload stale `dist/mlog_py-0.8.0-py3-none-any.whl`; rely on `publish.yml` clean runner (`twine` + `check-wheel-contents`).
+4. After green CI, create annotated tag `v0.10.0`, push, and publish GitHub Release `mlog-py v0.10.0` using `docs/RELEASE_NOTES_0.10.0.md`.
 
 ## Blocked
 
-- Executing commits/tag/push: awaiting explicit maintainer approval (prohibited in Milestone Y).
-- Publishing `0.10.0`: blocked on (1) local commits + push, (2) remote `.github/workflows/ci.yml` runs on Python `3.9`–`3.14` (`0` runs yet; only `3.14.10` runtime-verified locally), and (3) `twine`/`check-wheel-contents` unavailable locally (present in `publish.yml`).
+- Publishing `0.10.0`: blocked on (1) pushing `main`, (2) remote `.github/workflows/ci.yml` runs on Python `3.9`–`3.14` (`0` runs yet; only `3.14.10` runtime-verified locally), and (3) `twine`/`check-wheel-contents` unavailable locally (configured in `publish.yml`).
 
 ## Verification
 
-- `Y5` script -> **Pass** (`version=0.10.0`, `optimize=False`, `mirrors=45/45`, `stubs=6/6`, `changelog_deletions=0`)
-- Commit hash ref check (`CHANGELOG.md`, `RELEASE_NOTES_0.10.0.md`) -> **30/30 reachable**
-- `git diff --cached --stat` -> **empty**; `AGENTS.md` -> **unchanged**; `git diff --check` -> **exit `0`**
-- Baseline suites (unchanged since X): `tests.test_packaging_and_wheel` **7/7**, `--fast` **1480/1480**, Milestone V `--jvm` **726/726**
+- `git rev-list --left-right --count origin/main...HEAD` -> **`0 12`** (`5` L–Q + `7` R–Y)
+- `git diff --check` -> **Pass** (exit `0`); `AGENTS.md` -> **unchanged**; tags -> **`v0.9.0` latest**
+- Invariants -> **`version=0.10.0`, `optimize=False`, `mirrors=45/45`, `stubs=6/6`**
+- `python -m unittest tests.test_milestone_u_compat tests.test_packaging_and_wheel -v` -> **`19/19` Pass** (`35.955s`, incl. Pyright clean-wheel check)
+- Prior baselines (unchanged since X/V): `--fast` **`1480/1480`**, `--jvm` **`726/726`**, benchmark **`20/20` `eq=True`**
