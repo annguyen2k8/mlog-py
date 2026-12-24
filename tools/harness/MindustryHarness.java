@@ -82,8 +82,12 @@ public class MindustryHarness {
             }
         }
 
-        Vars.indexer = new BlockIndexer();
-        Vars.spawner = new WaveSpawner();
+        if (Vars.indexer == null) {
+            Vars.indexer = new BlockIndexer();
+        }
+        if (Vars.spawner == null) {
+            Vars.spawner = new WaveSpawner();
+        }
         arc.Events.fire(new mindustry.game.EventType.WorldLoadEvent());
 
         Vars.state.set(GameState.State.playing);
