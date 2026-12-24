@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-matrix:
+    name: Python ${{ matrix.python-version }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Show Python version
+        run: python --version
+
+      - name: Run pure-Python test suite
+        run: python run_tests.py --fast
+
+      - name: Build wheel and sdist and verify clean installation
+        run: |
+          python -m pip install --upgrade pip build
+          DIST_DIR="$(mktemp -d)"
+          WHEEL_VENV="$(mktemp -d)/venv"
+          SDIST_VENV="$(mktemp -d)/venv"
+          python -m build --outdir "$DIST_DIR"
+          python -m venv "$WHEEL_VENV"
+          "$WHEEL_VENV/bin/pip" install --no-deps "$DIST_DIR"/mlog_py-*.whl
+          python -m venv "$SDIST_VENV"
+          "$SDIST_VENV/bin/pip" install --no-deps "$DIST_DIR"/mlog_py-*.tar.gz
+          for VENV in "$WHEEL_VENV" "$SDIST_VENV"; do
+            (
+              cd /tmp
+              "$VENV/bin/mlog" --version
+              "$VENV/bin/mlog-py" --version
+              "$VENV/bin/python" -m mlog --version
+              "$VENV/bin/python" -c "
+          import importlib.util, sys
+          import mlog
+          from mlog import compile_py, decompile, decompile_with_source_map
+          from mlog.optimizer import IROptimizerPipeline
+          assert importlib.util.find_spec('src') is None, 'src leaked into package'
+          src = 'x = 1 + 2\nif x > 1:\n    print(x)\n'
+          r_off = compile_py(src)
+          r_on = compile_py(src, optimize=True)
+          assert r_off.mlog.strip() and r_on.mlog.strip()
+          py_back = decompile(r_off.mlog)
+          _, smap = decompile_with_source_map(r_off.mlog)
+          assert py_back.strip() and smap.version == '1.0'
+          print('OK:', mlog.__version__, sys.version.split()[0])
+          "
+            )
+          done
