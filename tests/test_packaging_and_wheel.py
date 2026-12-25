@@ -8,6 +8,8 @@ Verifies:
 5. Resilience against local 'src/' directory name shadowing collisions.
 """
 
+import importlib.metadata
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -25,6 +27,22 @@ import src
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+def _host_has_build_backend() -> bool:
+    """Return True if the host interpreter can run `python -m build --no-isolation`."""
+    if importlib.util.find_spec("setuptools") is None:
+        return False
+    if importlib.util.find_spec("setuptools.build_meta") is None:
+        return False
+    try:
+        version_str = importlib.metadata.version("setuptools")
+        parts = tuple(int(p) for p in version_str.split(".")[:2])
+    except (importlib.metadata.PackageNotFoundError, ValueError):
+        return False
+    if parts < (61, 0):
+        return False
+    return parts >= (70, 1) or importlib.util.find_spec("wheel") is not None
+
+
 class TestPackagingAndWheel(unittest.TestCase):
     """Verifies that mlog-py packages cleanly without polluting global namespaces."""
 
@@ -37,9 +55,13 @@ class TestPackagingAndWheel(unittest.TestCase):
         cls.sdist_venv_dir = os.path.join(cls.temp_dir, "venv_sdist")
         os.makedirs(cls.dist_dir, exist_ok=True)
 
-        # Build wheel and sdist without network isolation dependency on host build backend
+        # Use --no-isolation only when the host interpreter provides setuptools>=61.0
+        # (enabling offline builds); otherwise let `build` provision an isolated env
+        # (required on Python 3.12+ where setuptools is not bundled by default).
+        isolation_args = ["--no-isolation"] if _host_has_build_backend() else []
+
         proc = subprocess.run(
-            [sys.executable, "-m", "build", "--no-isolation", "--outdir", cls.dist_dir, REPO_ROOT],
+            [sys.executable, "-m", "build", *isolation_args, "--outdir", cls.dist_dir, REPO_ROOT],
             capture_output=True,
             text=True,
             check=False,
@@ -96,8 +118,8 @@ class TestPackagingAndWheel(unittest.TestCase):
             shutil.rmtree(cls.temp_dir, ignore_errors=True)
             raise RuntimeError(f"Wheel pip install failed:\n{install_proc.stderr}")
 
-        # Build a wheel from the extracted sdist using host build backend (--no-isolation)
-        # and install it into the independent sdist venv so offline environments work too.
+        # Build a wheel from the extracted sdist (offline-friendly when host backend
+        # is available; isolated build otherwise) and install into independent sdist venv.
         sdist_extract_dir = os.path.join(cls.temp_dir, "sdist_src")
         sdist_wheel_dir = os.path.join(cls.temp_dir, "sdist_wheel")
         os.makedirs(sdist_extract_dir, exist_ok=True)
@@ -113,7 +135,7 @@ class TestPackagingAndWheel(unittest.TestCase):
             shutil.rmtree(cls.temp_dir, ignore_errors=True)
             raise RuntimeError(f"Unexpected sdist root layout: {extracted_roots}")
         sdist_build_proc = subprocess.run(
-            [sys.executable, "-m", "build", "--wheel", "--no-isolation", "--outdir", sdist_wheel_dir, extracted_roots[0]],
+            [sys.executable, "-m", "build", "--wheel", *isolation_args, "--outdir", sdist_wheel_dir, extracted_roots[0]],
             capture_output=True,
             text=True,
             check=False,
@@ -122,6 +144,9 @@ class TestPackagingAndWheel(unittest.TestCase):
             shutil.rmtree(cls.temp_dir, ignore_errors=True)
             raise RuntimeError(f"Wheel-from-sdist build failed:\nSTDOUT:\n{sdist_build_proc.stdout}\nSTDERR:\n{sdist_build_proc.stderr}")
         rebuilt_wheels = [f for f in os.listdir(sdist_wheel_dir) if f.endswith(".whl")]
+        if not rebuilt_wheels:
+            shutil.rmtree(cls.temp_dir, ignore_errors=True)
+            raise RuntimeError("No wheel produced when building from sdist")
         sdist_install_proc = subprocess.run(
             [cls.sdist_venv_pip, "install", "--no-deps", os.path.join(sdist_wheel_dir, rebuilt_wheels[0])],
             capture_output=True,
