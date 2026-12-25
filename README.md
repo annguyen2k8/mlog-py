@@ -1,6 +1,7 @@
 # mlog-py: Python-to-Mindustry Logic (mlog) Compiler & Decompiler
 
 [![PyPI - Version](https://img.shields.io/pypi/v/mlog-py)](https://pypi.org/project/mlog-py/)
+[![CI](https://github.com/annguyen2k8/mlog-py/actions/workflows/ci.yml/badge.svg)](https://github.com/annguyen2k8/mlog-py/actions/workflows/ci.yml)
 [![GitHub Actions Workflow Status](https://img.shields.io/github/actions/workflow/status/annguyen2k8/mlog-py/publish.yml)](https://github.com/annguyen2k8/mlog-py/actions/workflows/publish.yml)
 [![PyPI - License](https://img.shields.io/pypi/l/mlog-py)](https://github.com/annguyen2k8/mlog-py/blob/main/LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/annguyen2k8/mlog-py)](https://github.com/annguyen2k8/mlog-py/stargazers)
@@ -397,7 +398,7 @@ The JVM harness is auto-discovered from `Mindustry`/`Mindustry-source` and `Arc`
 
 Agents working in this repository should read [`AGENTS.md`](AGENTS.md) and [`.agents/memory/handoff.md`](.agents/memory/handoff.md) before starting. See [Shared Agent Memory and Handoff](docs/agent-memory.md) for the workflow.
 
-- **2,200+ Automated Tests**: 100% passing baseline across compiler, decompiler, optimizer, registry, CFG, structuring, dataflow, function recovery, bitwise operators, min/max, for loops, memory arrays (int, float, bool), Memory Bank Header Protocol (inter-processor communication layout), Callable Namespace Objects (`draw.<method>`, `ucontrol.<method>`, `ulocate.<method>`, `op.<method>`), augmented assignment, constant folding, system clipboard, built-in variables (Vars API), Mindustry v8 modulo semantics, color packing/unpacking, printchar, format & f-strings, setrate, select & ternary expressions, comprehensive `is`/`is not` semantics, all 25 World Processor privileged statements, CLI stdin/paste decompile, user-defined `enum.IntEnum` named constants, source mapping, and real JVM runtime verification.
+- **2,200+ Automated Tests**: 100% passing baseline across compiler, decompiler, optimizer, registry, CFG, structuring, dataflow, function recovery, native chained comparisons (`a < b < c` with volatile operand snapshotting), bitwise operators, min/max, for loops, memory arrays (int, float, bool), Memory Bank Header Protocol (inter-processor communication layout), Callable Namespace Objects (`draw.<method>`, `ucontrol.<method>`, `ulocate.<method>`, `op.<method>`), augmented assignment, constant folding, system clipboard, built-in variables (Vars API), Mindustry v8 modulo semantics, color packing/unpacking, printchar, format & f-strings, setrate, select & ternary expressions, comprehensive `is`/`is not` semantics, all 25 World Processor privileged statements, CLI stdin/paste decompile, user-defined `enum.IntEnum` named constants, source mapping, and real JVM runtime verification.
 - **Real-World Test Corpus**: 32 representative programs across handwritten scripts, compiler-generated programs, control flow patterns, and pathological edge cases.
 - **Round-Trip Verification**: Guarantees that `MLog → Decompiler → Compiler` produces valid, functionally equivalent instructions.
 
@@ -443,6 +444,7 @@ Detailed architecture specifications are available in [`docs/`](docs/):
 - [ADR-002: Shared Agent Memory](docs/adr/0002-shared-agent-memory.md): Filesystem Markdown memory and handoff for Antigravity and OpenCode.
 - [Shared Agent Memory and Handoff](docs/agent-memory.md): Setup, workflow, and verified limits for the shared memory files.
 - [Upstream Mindustry Sync Guide](docs/mindustry-updates.md): Guide for updating and syncing mlog-py when new Mindustry versions release.
+- [0.11.0 Release Notes](docs/RELEASE_NOTES_0.11.0.md): Release notes covering all changes since `v0.10.0` (Python `>=3.11` policy, native chained comparisons with volatile operand snapshotting, AO5–B9 Ruff/`isort`/typing cleanup, isolated stub tests, and Mindustry `v160.7` / `v160.9` CI workflows).
 - [0.10.0 Release Notes](docs/RELEASE_NOTES_0.10.0.md): Release notes covering all changes since `v0.9.0` (`mlog.content`, analysis/validation/caching, interprocedural analysis, optimizer equivalence, performance engineering, and intentional behavior changes).
 - [Milestone V Release Candidate Report](docs/MILESTONE_V_RELEASE_CANDIDATE.md): Packaging, compatibility, artifact hashes, and release readiness verification.
 

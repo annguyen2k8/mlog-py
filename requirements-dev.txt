@@ -3,3 +3,5 @@
 # pip automatically selects the latest version compatible with the active Python.
 build>=1.0
 mypy>=1.0
+ruff>=0.17.6,<0.18
+isort>=9.0.2,<10

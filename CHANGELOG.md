@@ -5,16 +5,44 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.11.0] - 2026-12-25
+
+### Added
+- **Native Chained Comparisons (`78c71b2`, Milestones B6 & B6.1)**:
+  - Added full compiler support for arbitrary-length Python chained comparisons (`a < b < c`, `0 < Vars.time < 1e18`, `None is not x is not None`, etc.) in both value and condition contexts with left-to-right, at-most-once, short-circuit, mutation-safe evaluation and strict `is`/`is not` (`strictEqual`) semantics.
+  - Snapshots intermediate volatile `@*` built-in registers and operands threatened by `ast.Call` mutations before their first comparison use, reusing the snapshot across adjacent links under both `optimize=False` and `optimize=True` (verified with unit, IR, and Mindustry `v160.7` JVM regression tests including `@counter` double-read protection).
+  - Updated `tests/corpus/control_flow/short_circuit_ladder.py` to `(a < b < c)`, resolving the final repository-wide Ruff diagnostic (`PLR1716`).
+- **Mindustry Baseline CI & Experimental v160.9 Workflow (`9adc855`, `ed475b8`, `f3218e0`, `a15ffb7`, ADR-006)**:
+  - Added required `jvm-v160-7` CI job (Python `3.13`, JDK `21`, exact `archash=7445105cd2` and `lz4-java:1.10.2` verification) to `.github/workflows/ci.yml`.
+  - Added isolated, non-blocking `.github/workflows/mindustry-v160-9.yml` workflow (`workflow_dispatch` and weekly Monday `06:00 UTC` schedule; never runs on push/PR) and `UnitAssembler` `@config` differential harness/discovery verification (`tests/test_harness_classpath.py`, `tests/test_milestone_al_jvm.py`).
+- **Ruff & isort Policy and CI Integration (`9024c39`, Milestone AO5 & B10)**:
+  - Configured `[tool.ruff]` and `[tool.isort]` in `pyproject.toml` with aligned `I001`/`isort` fixed point (`combine-as-imports = true`, `line-length = 88`, exact exclusion of the `7` generated `.pyi` stubs and `1` UTF-16 fixture while linting hand-maintained stubs).
+  - Added `ruff>=0.17.6,<0.18` and `isort>=9.0.2,<10` to `requirements-dev.txt` and added a dedicated `lint` job running `ruff check .` and `isort --check-only .` in `.github/workflows/ci.yml`.
 
 ### Changed
-- **Minimum Python Version Raised to 3.11**:
-  - Updated `requires-python` from `>=3.9` to `>=3.11` in `pyproject.toml`, dropped Python `3.9` and `3.10` classifiers, and kept supported classifiers at `3.11`–`3.14` (Python `3.15` is deferred/unsupported until the full development toolchain and build backend are verified).
+- **Minimum Python Version Raised to 3.11 (`f72f094`, `3e09e67`, Milestone B9)**:
+  - Updated `requires-python` from `>=3.9` to `>=3.11` in `pyproject.toml`, dropped Python `3.9` and `3.10` classifiers, and restricted officially supported and CI-verified classifiers/matrix to Python `3.11`–`3.14` (Python `3.15` is deferred/unsupported pending full toolchain and build-backend verification).
   - Updated Ruff `target-version` to `"py311"` and `isort` `py_version` to `311`; dropped obsolete `PYI034` and `FA100` ignores (keeping `UP007` and `UP045` deferred as a separate typing-style follow-up).
-  - Updated `.github/workflows/ci.yml` test matrix to Python `3.11`, `3.12`, `3.13`, and `3.14` only (keeping the required `jvm-v160-7` job on Python `3.13` / JDK `21`).
   - Removed proven-unnecessary Python `<3.11` runtime workarounds (`_SLOTS_KWARGS`, `hasattr(ast, "Match"|"TryStar"|"unparse")`, and filesystem stdlib discovery fallback in favor of native `sys.stdlib_module_names`), adopted `typing.Self` for `_CrossProcessLock.__enter__`, and migrated `typing.Callable` imports to `collections.abc.Callable` (Ruff `UP035`).
-  - Declared explicit narrowed type for `mod_sdata3: _LocalModuleStaticData` in `mlog/content_dataflow.py` / `src/content_dataflow.py`.
-  - Updated compatibility tests and documentation (`README.md`, `requirements-dev.txt`). Zero runtime dependencies and public API surface remain unchanged.
+  - Updated compatibility tests and documentation (`tests/test_milestone_u_compat.py`, `tests/test_public_api_contracts.py`, `tests/test_cross_module_interprocedural.py`, `README.md`, `requirements-dev.txt`). Zero runtime dependencies, `optimize=False` default, `150`-symbol public API surface, and all `7` generated `.pyi` stubs remain unchanged.
+- **Repository-Wide Lint, Safety & PEP 585 Typing Cleanup (`0e70f01`, `874d420`, Milestones B1–B5)**:
+  - Reduced Ruff diagnostics from `5,598` (post-AO5 policy) to **`0`** (`B1`: `I001` `-170`; `B2`: unused/redef `-285`; `B3`: safety/exceptions `-273`; `B4.1`–`B4.4`: `-542` net incl. `RUF059` cleanup; `B5`: `UP006`/`UP035` `-4,327`; `B6`: `PLR1716` `-1`) and `isort --check-only .` failures from `141` to **`0`** across `mlog/`, `src/`, `tests/`, `tools/`, and `examples/` while preserving runtime behavior, mirror parity (`48/50`), and generated stubs (`7/7`).
+- **Release Metadata & Version Bump (Milestone B10)**:
+  - Bumped project version from `0.10.0` to `0.11.0` in `pyproject.toml`, `mlog/__init__.py`, `src/mlog.py`, and `tests/test_packaging_and_wheel.py`.
+  - Added `docs/RELEASE_NOTES_0.11.0.md`, CI workflow badge in `README.md`, and Milestone B10 release-preparation report.
+
+### Fixed
+- **Live Generated Stub Test Mutation (`64c9eeb`, Milestone AO6)**:
+  - Isolated `test_python_m_mlog_metadata_entrypoint` in `tests/test_imports_and_stub.py` to execute `python -m mlog.metadata` inside a unique `tempfile.TemporaryDirectory` with `PYTHONPATH=root_dir`, verifying all `7` generated `.pyi` stubs without overwriting live repository files.
+- **Volatile Intermediate Operand Double-Read (`78c71b2`, Milestone B6.1 / B7-1)**:
+  - Snapshotted volatile `@*` intermediate operands in `_compile_chained_compare_condition` before their first comparison use to preserve Python's once-only operand evaluation guarantee.
+- **GitHub Actions Workflow Parse Error (`a15ffb7`)**:
+  - Moved `${{ runner.temp }}` path variables from job-level `env:` to a `$GITHUB_ENV` setup step in `.github/workflows/ci.yml` and `.github/workflows/mindustry-v160-9.yml`.
+- **Cross-Version Typing & AST Safety (`f72f094`, `de0be2d`)**:
+  - Declared explicit narrowed type for `mod_sdata3: _LocalModuleStaticData` and guarded `if node.value is not None:` on `ast.DictComp.value` (sound on Python `3.11`–`3.14`; originally caught on Python `3.15.3` CI run `51765132433`) in `mlog/content_dataflow.py` / `src/content_dataflow.py`.
+
+### Documentation
+- Added `docs/adr/0006-mindustry-baseline-policy.md`, Milestone AK–AN reports, AO1–AO6 audits, B1–B9 reports, and `docs/RELEASE_NOTES_0.11.0.md`.
 
 ## [0.10.0] - 2026-12-24
 
