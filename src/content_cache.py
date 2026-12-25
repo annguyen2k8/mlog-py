@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,9 +19,9 @@ from typing import (
     IO,
     TYPE_CHECKING,
     Any,
-    Callable,
     Literal,
     Optional,
+    Self,
     Union,
 )
 
@@ -1522,7 +1522,7 @@ class _CrossProcessLock:
         self.locking_supported = (_fcntl is not None) or (_msvcrt is not None)
         self._reentrant = False
 
-    def __enter__(self) -> _CrossProcessLock:
+    def __enter__(self) -> Self:
         held: Optional[dict[str, tuple[int, bool]]] = getattr(
             _LOCK_THREAD_LOCAL, "held", None
         )

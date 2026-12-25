@@ -4,9 +4,10 @@ import argparse
 import builtins
 import os
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import IntEnum
-from typing import Callable, Optional
+from typing import Optional
 
 _cli_print = builtins.print
 

@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- **Minimum Python Version Raised to 3.11**:
+  - Updated `requires-python` from `>=3.9` to `>=3.11` in `pyproject.toml`, dropped Python `3.9` and `3.10` classifiers, and added `3.15`.
+  - Updated Ruff `target-version` to `"py311"` and `isort` `py_version` to `311`; dropped obsolete `PYI034` and `FA100` ignores (keeping `UP007` and `UP045` deferred as a separate typing-style follow-up).
+  - Updated `.github/workflows/ci.yml` test matrix to Python `3.11`, `3.12`, `3.13`, `3.14`, and `3.15` (keeping the required `jvm-v160-7` job on Python `3.13` / JDK `21`).
+  - Removed proven-unnecessary Python `<3.11` runtime workarounds (`_SLOTS_KWARGS`, `hasattr(ast, "Match"|"TryStar"|"unparse")`, and filesystem stdlib discovery fallback in favor of native `sys.stdlib_module_names`), adopted `typing.Self` for `_CrossProcessLock.__enter__`, and migrated `typing.Callable` imports to `collections.abc.Callable` (Ruff `UP035`).
+  - Declared explicit narrowed type for `mod_sdata3: _LocalModuleStaticData` in `mlog/content_dataflow.py` / `src/content_dataflow.py`.
+  - Updated compatibility tests and documentation (`README.md`, `requirements-dev.txt`). Zero runtime dependencies and public API surface remain unchanged.
+
 ## [0.10.0] - 2026-12-24
 
 ### Added

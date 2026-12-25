@@ -405,23 +405,12 @@ class TestCliContracts(unittest.TestCase):
             self.assertEqual(mlog.main(["compile", str(fn_py), "--no-functions", "--no-clipboard"]), 1)
 
 
-class TestPython39AstCompatibility(unittest.TestCase):
-    """Verify AST handling guards against Python 3.9/3.10 missing node types."""
+class TestPython311AstCompatibility(unittest.TestCase):
+    """Verify AST handling guards against Python 3.12+ missing node types."""
 
-    def test_no_unguarded_python310_ast_attributes_in_mlog_package(self) -> None:
+    def test_no_unguarded_python312_ast_attributes_in_mlog_package(self) -> None:
         mlog_dir = Path(__file__).resolve().parent.parent / "mlog"
-        py310_only_attrs = {
-            "Match",
-            "match_case",
-            "MatchValue",
-            "MatchSingleton",
-            "MatchSequence",
-            "MatchMapping",
-            "MatchClass",
-            "MatchStar",
-            "MatchAs",
-            "MatchOr",
-            "TryStar",
+        py312_only_attrs = {
             "TypeAlias",
         }
         violations = []
@@ -445,7 +434,7 @@ class TestPython39AstCompatibility(unittest.TestCase):
             if isinstance(node, ast.If):
                 extra = {
                     attr
-                    for attr in py310_only_attrs
+                    for attr in py312_only_attrs
                     if _is_hasattr_guard(node.test, attr)
                 }
                 for child_stmt in node.body:
@@ -456,7 +445,7 @@ class TestPython39AstCompatibility(unittest.TestCase):
             if isinstance(node, ast.IfExp):
                 extra = {
                     attr
-                    for attr in py310_only_attrs
+                    for attr in py312_only_attrs
                     if _is_hasattr_guard(node.test, attr)
                 }
                 _scan(node.body, file_path, guarded | extra)
@@ -466,7 +455,7 @@ class TestPython39AstCompatibility(unittest.TestCase):
                 isinstance(node, ast.Attribute)
                 and isinstance(node.value, ast.Name)
                 and node.value.id == "ast"
-                and node.attr in py310_only_attrs
+                and node.attr in py312_only_attrs
                 and node.attr not in guarded
             ):
                 violations.append((str(file_path), node.lineno, node.attr))
@@ -476,7 +465,7 @@ class TestPython39AstCompatibility(unittest.TestCase):
         for py_file in sorted(mlog_dir.rglob("*.py")):
             tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
             _scan(tree, py_file, frozenset())
-        self.assertEqual(violations, [], f"Found unguarded Python 3.10+ ast attrs: {violations}")
+        self.assertEqual(violations, [], f"Found unguarded Python 3.12+ ast attrs: {violations}")
 
 
 class TestTypingContractForNewPublicApis(unittest.TestCase):

@@ -12,17 +12,13 @@ from __future__ import annotations
 
 import ast
 import hashlib
-import importlib.machinery
-import os
 import posixpath
 import sys
-import sysconfig
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import (
     Any,
-    Callable,
     Optional,
     Union,
 )
@@ -1541,14 +1537,11 @@ def _subscript_root_name(node: ast.AST) -> Optional[str]:
     return None
 
 
-_AST_MATCH_TYPES: tuple[type, ...] = (ast.Match,) if hasattr(ast, "Match") else ()
-_AST_MATCH_BINDING_TYPES: tuple[type, ...] = tuple(
-    t for t in (
-        getattr(ast, "MatchAs", None),
-        getattr(ast, "MatchStar", None),
-        getattr(ast, "MatchMapping", None),
-    )
-    if t is not None
+_AST_MATCH_TYPES: tuple[type, ...] = (ast.Match,)
+_AST_MATCH_BINDING_TYPES: tuple[type, ...] = (
+    ast.MatchAs,
+    ast.MatchStar,
+    ast.MatchMapping,
 )
 
 
@@ -1793,7 +1786,7 @@ def _node_loc(
 
 
 def _unparse_expr(node: ast.AST) -> str:
-    return ast.unparse(node) if hasattr(ast, "unparse") else type(node).__name__
+    return ast.unparse(node)
 
 
 def _call_name(func: ast.AST) -> Optional[str]:
@@ -2026,117 +2019,7 @@ def build_call_graph(source_or_tree: Union[str, ast.Module]) -> CallGraph:
 # Static Cross-Module Resolver & Unified Project Call Graph
 # ---------------------------------------------------------------------------
 
-_STDLIB_EXCLUDED_DIR_NAMES: frozenset[str] = frozenset(
-    {"site-packages", "dist-packages", "lib-dynload", "__pycache__"}
-)
-
-
-def _discover_stdlib_modules_from_filesystem() -> frozenset[str]:
-    """Discover stdlib top-level modules without ``sys.stdlib_module_names``.
-
-    Scans only ``sys.builtin_module_names``, ``sysconfig`` stdlib/platstdlib
-    directories, their ``lib-dynload`` subdirectories, and ``DLLs`` (Windows)
-    without importing or executing code and while excluding ``site-packages``,
-    ``dist-packages``, ``purelib``, and ``platlib`` (including symlink aliases).
-    """
-    names: set[str] = set(sys.builtin_module_names)
-    ext_suffixes: tuple[str, ...] = tuple(
-        sorted(importlib.machinery.EXTENSION_SUFFIXES, key=len, reverse=True)
-    )
-    excluded_paths: set[str] = set()
-    for key in ("purelib", "platlib"):
-        lib_path = sysconfig.get_path(key)
-        if lib_path:
-            excluded_paths.add(os.path.normcase(os.path.realpath(lib_path)))
-
-    stdlib_dirs: list[str] = []
-    seen_stdlib: set[str] = set()
-    for key in ("stdlib", "platstdlib"):
-        path = sysconfig.get_path(key)
-        if not path:
-            continue
-        norm = os.path.normcase(os.path.realpath(path))
-        if norm not in seen_stdlib and norm not in excluded_paths:
-            seen_stdlib.add(norm)
-            stdlib_dirs.append(path)
-
-    ext_dirs: list[str] = []
-    seen_ext: set[str] = set()
-    for std_dir in stdlib_dirs:
-        dynload = os.path.join(std_dir, "lib-dynload")
-        norm = os.path.normcase(os.path.realpath(dynload))
-        if norm not in seen_ext:
-            seen_ext.add(norm)
-            ext_dirs.append(dynload)
-    for base in (sys.prefix, getattr(sys, "base_prefix", sys.prefix)):
-        if not base:
-            continue
-        dlls = os.path.join(base, "DLLs")
-        norm = os.path.normcase(os.path.realpath(dlls))
-        if norm not in seen_ext:
-            seen_ext.add(norm)
-            ext_dirs.append(dlls)
-
-    for std_dir in stdlib_dirs:
-        try:
-            with os.scandir(std_dir) as entries:
-                for entry in entries:
-                    try:
-                        ename = entry.name
-                        if ename in _STDLIB_EXCLUDED_DIR_NAMES:
-                            continue
-                        if os.path.normcase(os.path.realpath(entry.path)) in excluded_paths:
-                            continue
-                        if entry.is_file():
-                            if ename.endswith((".py", ".pyc")):
-                                stem = ename.rsplit(".", 1)[0]
-                                if stem.isidentifier():
-                                    names.add(stem)
-                        elif (
-                            entry.is_dir()
-                            and ename.isidentifier()
-                            and (
-                                os.path.isfile(os.path.join(entry.path, "__init__.py"))
-                                or os.path.isfile(os.path.join(entry.path, "__init__.pyc"))
-                            )
-                        ):
-                            names.add(ename)
-                    except OSError:
-                        continue
-        except OSError:
-            continue
-
-    for ext_dir in ext_dirs:
-        try:
-            with os.scandir(ext_dir) as entries:
-                for entry in entries:
-                    try:
-                        if not entry.is_file():
-                            continue
-                        ename = entry.name
-                        for suf in ext_suffixes:
-                            if ename.endswith(suf):
-                                stem = ename[: -len(suf)]
-                                if stem.isidentifier():
-                                    names.add(stem)
-                                break
-                    except OSError:
-                        continue
-        except OSError:
-            continue
-
-    return frozenset(names)
-
-
-def _discover_stdlib_modules() -> frozenset[str]:
-    """Return top-level standard library module names for the active Python runtime."""
-    native = getattr(sys, "stdlib_module_names", None)
-    if native is not None:
-        return frozenset(native)
-    return _discover_stdlib_modules_from_filesystem()
-
-
-_STDLIB_MODULES: frozenset[str] = _discover_stdlib_modules()
+_STDLIB_MODULES: frozenset[str] = sys.stdlib_module_names
 
 
 @dataclass(frozen=True)
@@ -3766,8 +3649,9 @@ def resolve_project_modules(
         return merged
 
     for mid, info in modules_by_id.items():
-        mod_sdata3 = info.static_data
-        assert mod_sdata3 is not None
+        _raw_sdata3 = info.static_data
+        assert _raw_sdata3 is not None
+        mod_sdata3: _LocalModuleStaticData = _raw_sdata3
         for ie in info.import_edges:
             import_edges.append(ie)
             if ie.resolved and ie.callee_module and ie.callee_module in modules_by_id:

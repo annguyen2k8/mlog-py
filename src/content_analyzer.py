@@ -606,7 +606,7 @@ class _PythonContentVisitor(ast.NodeVisitor):
             )
         except CompileError as exc:
             self.acc.add_unknown(
-                token=ast.unparse(node) if hasattr(ast, "unparse") else node.attr,
+                token=ast.unparse(node),
                 reason="unknown_token",
                 message=str(exc),
                 loc=loc,

@@ -8,7 +8,7 @@ version = "0.10.0"
 description = "Verified Python-to-Mindustry Logic (mlog) Compiler and Decompiler"
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 authors = [
     { name = "Anzuno", email = "anzunonguyen@gmail.com" }
 ]
@@ -19,12 +19,11 @@ classifiers = [
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Software Development :: Compilers",
     "Topic :: Software Development :: Code Generators",
     "Topic :: Software Development :: Disassemblers",
@@ -48,7 +47,7 @@ exclude = ["src*", "tests*", "tools*", "examples*"]
 mlog = ["py.typed", "*.pyi", "*/*.pyi"]
 
 [tool.ruff]
-target-version = "py39"
+target-version = "py311"
 line-length = 88
 # Exclude only the 7 auto-generated typing stubs (SSOT: python -m mlog.metadata)
 # and the single UTF-16 LE decompiler fixture. Hand-maintained stubs remain checked:
@@ -67,19 +66,13 @@ extend-exclude = [
 
 [tool.ruff.lint]
 # Retain Ruff's default rule set (407 rules on Ruff 0.17.6); no blanket ignores.
-# Ignore only rules directly incompatible with requires-python = ">=3.9",
-# zero runtime dependencies, or deliberate repo-wide annotation semantics.
+# Python >=3.11 supports typing.Self (PYI034) and future annotations are no longer
+# required (FA100). Defer PEP 604 `X | Y` / `X | None` bulk rewrite (~1,550 sites)
+# to a dedicated typing-style follow-up milestone.
 ignore = [
-    # Incompatible with Python 3.9 + zero runtime deps: typing.Self requires
-    # Python 3.11+, and Ruff's unsafe fix injects undeclared typing_extensions.
-    "PYI034",
-    # Requires adding `from __future__ import annotations` across 59 files, which
-    # changes runtime annotation evaluation semantics on Python 3.9.
-    "FA100",
-    # PEP 604 `X | Y` unions are unsupported at runtime on Python 3.9 without
-    # `from __future__ import annotations`.
+    # Deferred pure-style migration (224 sites across the codebase).
     "UP007",
-    # PEP 604 `X | None` optionals share the same Python 3.9 runtime constraint.
+    # Deferred pure-style migration (1,326 sites across the codebase).
     "UP045",
 ]
 
@@ -110,7 +103,7 @@ combine-as-imports = true
 [tool.isort]
 profile = "black"
 line_length = 88
-py_version = 39
+py_version = 311
 skip_gitignore = true
 known_first_party = ["mlog", "src"]
 combine_as_imports = true

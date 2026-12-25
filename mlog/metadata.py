@@ -7,9 +7,10 @@ and keeps runtime module, IDE stubs, and compiler passes strictly synchronized.
 
 import math
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Callable, NamedTuple, Optional, Union
+from typing import Any, NamedTuple, Optional, Union
 
 from .mlog_registry import (
     Align,

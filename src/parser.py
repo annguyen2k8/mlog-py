@@ -163,11 +163,9 @@ UNSUPPORTED_NAMES = {
     ast.Await: "await expression",
     ast.Starred: "starred expression (*args)",
     ast.Slice: "slice",
+    ast.Match: "match statement",
+    ast.TryStar: "try/except* statement",
 }
-if hasattr(ast, "Match"):
-    UNSUPPORTED_NAMES[ast.Match] = "match statement"
-if hasattr(ast, "TryStar"):
-    UNSUPPORTED_NAMES[ast.TryStar] = "try/except* statement"
 
 UNSUPPORTED_HINTS = {
     ast.List: " (Mindustry processors have no heap; use Array('cell1', size, dtype=...) for hardware memory cells/banks instead)",

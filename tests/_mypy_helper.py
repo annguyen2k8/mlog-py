@@ -18,10 +18,9 @@ def _supports_no_native_parser(cmd: tuple[str, ...]) -> bool:
 def mypy_cmd(*base_cmd: str) -> list[str]:
     """Return mypy command with ``--no-native-parser`` only when supported.
 
-    mypy 1.19.x (the last release supporting Python 3.9) predates the
-    ``--no-native-parser`` flag introduced in mypy 1.20.0. Newer uncompiled
-    mypy builds (for example 2.4.x on Termux) require ``--no-native-parser``
-    to avoid an internal error.
+    Uncompiled mypy builds (for example 2.4.x on Termux) require
+    ``--no-native-parser`` to avoid an internal error, while older mypy
+    releases predate the flag.
     """
     cmd = list(base_cmd)
     if _supports_no_native_parser(tuple(base_cmd)):

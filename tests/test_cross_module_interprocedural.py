@@ -8,7 +8,6 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 from mlog import (
     AnalysisCache,
@@ -1201,14 +1200,10 @@ bridge(content.blocks.duo)
                     r_rec = analyze_project(root, options=opts, cache=corrupt_sq)
                     self.assertEqual(r_rec.to_json(include_explanations=True), r_rel.to_json(include_explanations=True))
 
-    def test_stdlib_module_detection_and_py39_fallback(self) -> None:
+    def test_stdlib_module_detection(self) -> None:
         from mlog import content_dataflow as cd
 
-        # Active detector (native sys.stdlib_module_names on 3.10+, fallback on 3.9)
-        active = cd._discover_stdlib_modules()
-        # Direct filesystem fallback (always exercised even on Python 3.10+)
-        fallback = cd._discover_stdlib_modules_from_filesystem()
-
+        self.assertIs(cd._STDLIB_MODULES, cd.sys.stdlib_module_names)
         representative_stdlib = (
             "math",
             "os",
@@ -1222,111 +1217,10 @@ bridge(content.blocks.duo)
             "importlib",
             "urllib",
         )
-        for mod_set_name, mod_set in (("active", active), ("fallback", fallback)):
-            for mod in representative_stdlib:
-                self.assertIn(mod, mod_set, f"{mod_set_name} missing stdlib module {mod!r}")
-            for non_stdlib in ("missing_mod_xyz", "totally_external_pkg", "mlog"):
-                self.assertNotIn(non_stdlib, mod_set, f"{mod_set_name} falsely classified {non_stdlib!r}")
-
-        # Simulated Python 3.9 runtime where sys.stdlib_module_names is absent
-        with patch.object(cd.sys, "stdlib_module_names", None, create=True):
-            fallback_via_dispatch = cd._discover_stdlib_modules()
-        self.assertEqual(fallback_via_dispatch, fallback)
-
-        # Synthetic stdlib layout verifying site-packages/dist-packages exclusion,
-        # packages, sourceless .pyc modules, lib-dynload extensions, and Windows DLLs.
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            stdlib_dir = base / "lib" / "python3.9"
-            platstdlib_dir = base / "lib64" / "python3.9"
-            dynload_dir = platstdlib_dir / "lib-dynload"
-            dlls_dir = base / "DLLs"
-            site_dir = stdlib_dir / "site-packages"
-            dist_dir = stdlib_dir / "dist-packages"
-            for d in (stdlib_dir, platstdlib_dir, dynload_dir, dlls_dir, site_dir, dist_dir):
-                d.mkdir(parents=True)
-
-            (stdlib_dir / "fake_stdlib_py.py").write_text("", encoding="utf-8")
-            (stdlib_dir / "fake_stdlib_pyc.pyc").write_bytes(b"")
-            (stdlib_dir / "fake_pkg").mkdir()
-            (stdlib_dir / "fake_pkg" / "__init__.py").write_text("", encoding="utf-8")
-            (dynload_dir / "math.cpython-39-x86_64-linux-gnu.so").write_bytes(b"")
-            (dlls_dir / "fake_winreg.pyd").write_bytes(b"")
-            (site_dir / "third_party_pkg").mkdir()
-            (site_dir / "third_party_pkg" / "__init__.py").write_text("", encoding="utf-8")
-            (site_dir / "third_party_mod.py").write_text("", encoding="utf-8")
-            (dist_dir / "distro_ext.py").write_text("", encoding="utf-8")
-            # Directories without __init__.py/pyc must not be treated as packages
-            (stdlib_dir / "not_a_pkg").mkdir()
-
-            def _fake_get_path(name: str) -> str:
-                return {
-                    "stdlib": str(stdlib_dir),
-                    "platstdlib": str(platstdlib_dir),
-                    "purelib": str(site_dir),
-                    "platlib": str(dist_dir),
-                }.get(name, "")
-
-            with (
-                patch.object(cd.sys, "builtin_module_names", ("sys", "builtins")),
-                patch.object(cd.sys, "prefix", str(base)),
-                patch.object(cd.sys, "base_prefix", str(base), create=True),
-                patch.object(cd.sysconfig, "get_path", side_effect=_fake_get_path),
-                patch.object(
-                    cd.importlib.machinery,
-                    "EXTENSION_SUFFIXES",
-                    [".cpython-39-x86_64-linux-gnu.so", ".pyd"],
-                ),
-            ):
-                synthetic = cd._discover_stdlib_modules_from_filesystem()
-
-            for expected in ("sys", "builtins", "fake_stdlib_py", "fake_stdlib_pyc", "fake_pkg", "math", "fake_winreg"):
-                self.assertIn(expected, synthetic)
-            for excluded in ("third_party_pkg", "third_party_mod", "distro_ext", "site-packages", "dist-packages", "lib-dynload", "not_a_pkg"):
-                self.assertNotIn(excluded, synthetic)
-
-            # Symlink alias to purelib under a non-standard name must be excluded,
-            # and a symlink loop / unreadable entry must not abort scanning siblings.
-            alias_link = stdlib_dir / "vendor_alias"
-            loop_link = stdlib_dir / "aaa_loop.py"
-            ext_loop_link = dynload_dir / "aaa_bad.cpython-39-x86_64-linux-gnu.so"
-            try:
-                alias_link.symlink_to(site_dir, target_is_directory=True)
-                loop_link.symlink_to(loop_link)
-                ext_loop_link.symlink_to(ext_loop_link)
-                symlinks_supported = True
-            except (NotImplementedError, OSError):
-                symlinks_supported = False
-
-            if symlinks_supported:
-                with (
-                    patch.object(cd.sys, "builtin_module_names", ("sys", "builtins")),
-                    patch.object(cd.sys, "prefix", str(base)),
-                    patch.object(cd.sys, "base_prefix", str(base), create=True),
-                    patch.object(cd.sysconfig, "get_path", side_effect=_fake_get_path),
-                    patch.object(
-                        cd.importlib.machinery,
-                        "EXTENSION_SUFFIXES",
-                        [".cpython-39-x86_64-linux-gnu.so", ".pyd"],
-                    ),
-                ):
-                    with_symlinks = cd._discover_stdlib_modules_from_filesystem()
-                self.assertNotIn("vendor_alias", with_symlinks)
-                self.assertNotIn("aaa_loop", with_symlinks)
-                self.assertNotIn("aaa_bad", with_symlinks)
-                self.assertIn("fake_stdlib_py", with_symlinks)
-                self.assertIn("math", with_symlinks)
-
-            # Missing/non-existent stdlib directories degrade gracefully to builtins
-            missing_dir = base / "does_not_exist"
-            with (
-                patch.object(cd.sys, "builtin_module_names", ("sys", "builtins")),
-                patch.object(cd.sys, "prefix", str(missing_dir)),
-                patch.object(cd.sys, "base_prefix", str(missing_dir), create=True),
-                patch.object(cd.sysconfig, "get_path", return_value=str(missing_dir)),
-            ):
-                degraded = cd._discover_stdlib_modules_from_filesystem()
-            self.assertEqual(degraded, frozenset({"sys", "builtins"}))
+        for mod in representative_stdlib:
+            self.assertIn(mod, cd._STDLIB_MODULES, f"missing stdlib module {mod!r}")
+        for non_stdlib in ("missing_mod_xyz", "totally_external_pkg", "mlog"):
+            self.assertNotIn(non_stdlib, cd._STDLIB_MODULES, f"falsely classified {non_stdlib!r}")
 
         # Verify _classify_import_target preserves external_module vs missing_or_external_module
         dummy_info = cd._ModuleStaticInfo(

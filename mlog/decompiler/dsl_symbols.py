@@ -6,8 +6,8 @@ SSOT: src.metadata.DSL_SYMBOLS and src.metadata.ALL_REGISTRY_ENUMS.
 """
 
 import ast
-from collections.abc import Iterable
-from typing import Any, Callable, Optional, Union
+from collections.abc import Callable, Iterable
+from typing import Any, Optional, Union
 
 from ..metadata import DSL_SYMBOLS
 
@@ -790,9 +790,8 @@ _AST_DISPATCH: dict[type, Callable[[_DSLSymbolASTVisitor, Any], None]] = {
     ast.Load: _DSLSymbolASTVisitor._visit_noop,
     ast.Store: _DSLSymbolASTVisitor._visit_noop,
     ast.Del: _DSLSymbolASTVisitor._visit_noop,
+    ast.TryStar: _DSLSymbolASTVisitor.visit_TryStar,
 }
-if hasattr(ast, "TryStar"):
-    _AST_DISPATCH[ast.TryStar] = _DSLSymbolASTVisitor.visit_TryStar
 
 
 def extract_dsl_symbols_from_ast(code: str) -> set[str]:

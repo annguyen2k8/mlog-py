@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import itertools
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -171,8 +170,7 @@ with ctx() as u:
         self.assertEqual(r_with.unresolved_references[0].expression, "u")
 
         # 3. match/case partial vs exhaustive (Python 3.10+ syntax)
-        if sys.version_info >= (3, 10):
-            src_match = """
+        src_match = """
 from mlog import content, ubind
 u = content.units.flare
 match mode:
@@ -180,8 +178,8 @@ match mode:
         u = content.items.copper
 ubind(u)
 """
-            v_match = validate_content(src_match, dataflow=True)
-            self.assertEqual(len(v_match.by_code("MLOG-C016")), 1)
+        v_match = validate_content(src_match, dataflow=True)
+        self.assertEqual(len(v_match.by_code("MLOG-C016")), 1)
 
         # 4. walrus inside if & comprehension, plus nonlocal mutation
         src_mut = """

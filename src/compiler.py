@@ -4,7 +4,8 @@ import ast
 import difflib
 import math
 import re
-from typing import Any, Callable, Optional, Union
+from collections.abc import Callable
+from typing import Any, Optional, Union
 
 from .allocator import MemoryBlockAllocator
 from .constants import NamedConstantRegistry

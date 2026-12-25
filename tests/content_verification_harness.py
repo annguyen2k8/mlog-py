@@ -14,8 +14,9 @@ Provides:
 from __future__ import annotations
 
 import random
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 from mlog import (
     AnalysisCache,

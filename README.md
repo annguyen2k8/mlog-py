@@ -30,7 +30,7 @@ In the strategy game **Mindustry**, logic processors execute low-level assembly-
 
 ### Installation
 
-**Requirements**: Python >=3.9 (runtime-tested across Python 3.9–3.14 in GitHub Actions CI run [`51562694627`](https://github.com/annguyen2k8/mlog-py/actions/runs/51562694627) via [`.github/workflows/ci.yml`](.github/workflows/ci.yml); local Termux runtime verification uses Python 3.14.10).
+**Requirements**: Python >=3.11 (runtime-tested across Python 3.11–3.15 via [`.github/workflows/ci.yml`](.github/workflows/ci.yml); Python 3.9 and 3.10 support was dropped after Milestone B9; local Termux runtime verification uses Python 3.14.10).
 
 From PyPI:
 
@@ -425,7 +425,7 @@ Agents working in this repository should read [`AGENTS.md`](AGENTS.md) and [`.ag
 
 - **Irreducible Control Flow**: Non-natural loops, computed jumps, and indirect counter manipulation (`set @counter ...`) cannot be restructured into natural Python `while` loops. The decompiler preserves these via explicit `jump(...)` fallback nodes to guarantee execution equivalence.
 - **Multi-Use Temporaries**: Compiler temporaries that are read multiple times or cross side-effecting operations (such as memory `read` feeding `write`) are not inlined into compound expressions. They are retained as explicit assignments (`tmp_val_N = ...`) to prevent reordering or duplicate side effects.
-- **Minor Python 3.9 & Typing Stub Edge Cases**: On Python 3.9 (which lacks `sys.stdlib_module_names`), static import classification uses filesystem metadata discovery and omits frozen/zip-packaged stdlib modules or non-standard multiarch extension directories, may include distro packages placed directly in `stdlib` (e.g., `debpython`), skips `stdlib/lib-dynload` when `stdlib == purelib`, and degrades to `sys.builtin_module_names` if `stdlib`/`platstdlib` are unavailable (Python 3.10+ is unaffected). In `mlog/beta/__init__.pyi`, `Array` is modeled as a factory (`_ArrayFactory`) rather than a generic type annotation; annotate variables with `LocalArray[T]` or `BlockArray[T]` instead (pre-existing minor overload edge cases also accept `Array[float](size=2, block="cell1", default=1.0)` statically and widen contextual `BlockArray[str] = Array("cell1", 10, int)` to `BlockArray[Any]`).
+- **Typing Stub Edge Cases**: In `mlog/beta/__init__.pyi`, `Array` is modeled as a factory (`_ArrayFactory`) rather than a generic type annotation; annotate variables with `LocalArray[T]` or `BlockArray[T]` instead (pre-existing minor overload edge cases also accept `Array[float](size=2, block="cell1", default=1.0)` statically and widen contextual `BlockArray[str] = Array("cell1", 10, int)` to `BlockArray[Any]`).
 
 ---
 

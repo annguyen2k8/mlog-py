@@ -4,16 +4,13 @@ IR instructions are independent of Python AST and maintain source location metad
 Labels are symbolic; jump destinations in IR refer to label names.
 """
 
-import sys
 from dataclasses import dataclass, field
 from typing import Optional
 
 from .errors import SourceLocation
 
-_SLOTS_KWARGS: dict[str, bool] = {"slots": True} if sys.version_info >= (3, 10) else {}
 
-
-@dataclass(**_SLOTS_KWARGS)
+@dataclass(slots=True)
 class IRNode:
     """Base class for all IR instructions."""
     loc: Optional[SourceLocation] = None
@@ -23,7 +20,7 @@ class IRNode:
         raise NotImplementedError
 
 
-@dataclass(**_SLOTS_KWARGS)
+@dataclass(slots=True)
 class IRLabel(IRNode):
     """Symbolic label for jump targets. Not emitted as a mlog instruction."""
     name: str = ""
@@ -32,7 +29,7 @@ class IRLabel(IRNode):
         return f"{self.name}:"
 
 
-@dataclass(**_SLOTS_KWARGS)
+@dataclass(slots=True)
 class IRSet(IRNode):
     """Assignment instruction: set <to> <from_>"""
     to: str = ""
@@ -45,7 +42,7 @@ class IRSet(IRNode):
         return self.emit_vanilla()
 
 
-@dataclass(**_SLOTS_KWARGS)
+@dataclass(slots=True)
 class IROp(IRNode):
     """Arithmetic/logical operation: op <op> <dest> <a> <b>"""
     op: str = ""
@@ -60,7 +57,7 @@ class IROp(IRNode):
         return self.emit_vanilla()
 
 
-@dataclass(**_SLOTS_KWARGS)
+@dataclass(slots=True)
 class IRJump(IRNode):
     """Conditional/unconditional jump instruction: jump <target> <cond> <a> <b>"""
     target: str = ""
@@ -75,7 +72,7 @@ class IRJump(IRNode):
         return f"jump {self.target} {self.cond} {self.a} {self.b}"
 
 
-@dataclass(**_SLOTS_KWARGS)
+@dataclass(slots=True)
 class IRRaw(IRNode):
     """Generic raw instruction: <opcode> <arg1> <arg2> ..."""
     opcode: str = ""

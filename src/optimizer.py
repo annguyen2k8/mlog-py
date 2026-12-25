@@ -9,11 +9,8 @@ Provides modular, conservative IR peephole and CFG optimization passes:
 """
 
 import math
-import sys
 from dataclasses import dataclass, field
 from typing import Optional, Union
-
-_SLOTS_KWARGS: dict[str, bool] = {"slots": True} if sys.version_info >= (3, 10) else {}
 
 from .compiler import ConstantFolder, fold_constants
 from .ir import IRJump, IRLabel, IRNode, IROp, IRRaw, IRSet
@@ -1105,7 +1102,7 @@ class SingleUseTempPropagationPass(IROptimizer):
         return out
 
 
-@dataclass(**_SLOTS_KWARGS)
+@dataclass(slots=True)
 class IRBasicBlock:
     """Basic block over symbolic IR instructions for CFG and liveness analysis."""
 
@@ -1121,7 +1118,7 @@ class IRBasicBlock:
     live_out: set[str] = field(default_factory=set)
 
 
-@dataclass(**_SLOTS_KWARGS)
+@dataclass(slots=True)
 class IRCFG:
     """Control Flow Graph constructed over symbolic IR."""
 
@@ -1130,7 +1127,7 @@ class IRCFG:
     label_to_block: dict[str, int]
 
 
-@dataclass(**_SLOTS_KWARGS)
+@dataclass(slots=True)
 class LivenessResult:
     """Liveness and interference analysis result for compiler temporaries (__tmpN)."""
 

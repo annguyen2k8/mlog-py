@@ -95,8 +95,8 @@ class TestMilestoneUSignaturesAndExports(unittest.TestCase):
             )
 
 
-class TestMilestoneUStubAndPython39Compatibility(unittest.TestCase):
-    """Verify generated stub freshness, parity, and Python 3.9 syntax/API safety."""
+class TestMilestoneUStubAndPython311Compatibility(unittest.TestCase):
+    """Verify generated stub freshness, parity, and Python 3.11+ support policy."""
 
     def test_generated_stubs_match_metadata_and_mirrors(self) -> None:
         pyi_main = mlog.metadata.generate_pyi()
@@ -153,47 +153,6 @@ class TestMilestoneUStubAndPython39Compatibility(unittest.TestCase):
                 self.assertEqual(exported, runtime_all)
                 self.assertEqual(runtime_all - defs, set())
 
-    def test_no_pep604_runtime_annotations_without_future_annotations(self) -> None:
-        mlog_dir = REPO_ROOT / "mlog"
-        violations: list[tuple[str, int, str]] = []
-        for py_file in sorted(mlog_dir.rglob("*.py")):
-            tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
-            has_future = any(
-                isinstance(n, ast.ImportFrom)
-                and n.module == "__future__"
-                and any(a.name == "annotations" for a in n.names)
-                for n in tree.body
-            )
-            if has_future:
-                continue
-            for node in ast.walk(tree):
-                ann = None
-                if isinstance(node, (ast.AnnAssign, ast.arg)):
-                    ann = node.annotation
-                elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    ann = node.returns
-                if ann is not None:
-                    for sub in ast.walk(ann):
-                        if isinstance(sub, ast.BinOp) and isinstance(sub.op, ast.BitOr):
-                            violations.append((py_file.name, sub.lineno, ast.unparse(ann)))
-                            break
-        self.assertEqual(violations, [], f"PEP 604 runtime annotations break Python 3.9: {violations}")
-
-    def test_no_unconditional_dataclass_slots_kwarg(self) -> None:
-        mlog_dir = REPO_ROOT / "mlog"
-        violations: list[tuple[str, int]] = []
-        for py_file in sorted(mlog_dir.rglob("*.py")):
-            tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
-            for node in ast.walk(tree):
-                if (
-                    isinstance(node, ast.Call)
-                    and isinstance(node.func, ast.Name)
-                    and node.func.id == "dataclass"
-                    and any(kw.arg == "slots" for kw in node.keywords)
-                ):
-                    violations.append((py_file.name, node.lineno))
-        self.assertEqual(violations, [], f"Unconditional slots= breaks Python 3.9: {violations}")
-
 
 class TestMilestoneUIRIntrospectionAndSubclassing(unittest.TestCase):
     """Verify dataclass contracts and custom IR subclass compatibility."""
@@ -219,8 +178,7 @@ class TestMilestoneUIRIntrospectionAndSubclassing(unittest.TestCase):
             mlog.optimizer.LivenessResult,
         ):
             self.assertTrue(dataclasses.is_dataclass(cls))
-            if sys.version_info >= (3, 10):
-                self.assertTrue(hasattr(cls, "__slots__"), f"{cls.__name__} missing __slots__")
+            self.assertTrue(hasattr(cls, "__slots__"), f"{cls.__name__} missing __slots__")
 
         # Value equality & repr for IR nodes
         s1 = mlog.ir.IRSet(to="x", from_="1")
@@ -349,7 +307,13 @@ class TestMilestoneUSourceMapAndCLI(unittest.TestCase):
 
     def test_pyproject_metadata_and_src_mlog_mirror_sync(self) -> None:
         pyproject_text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        self.assertIn('requires-python = ">=3.9"', pyproject_text)
+        self.assertIn('requires-python = ">=3.11"', pyproject_text)
+        self.assertIn('target-version = "py311"', pyproject_text)
+        self.assertIn("py_version = 311", pyproject_text)
+        self.assertNotIn("Programming Language :: Python :: 3.9", pyproject_text)
+        self.assertNotIn("Programming Language :: Python :: 3.10", pyproject_text)
+        self.assertIn("Programming Language :: Python :: 3.11", pyproject_text)
+        self.assertIn("Programming Language :: Python :: 3.15", pyproject_text)
         self.assertIn('mlog = "mlog:main"', pyproject_text)
         self.assertIn('mlog-py = "mlog:main"', pyproject_text)
         self.assertIn('"py.typed"', pyproject_text)
