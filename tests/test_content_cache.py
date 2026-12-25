@@ -855,6 +855,194 @@ class TestIncrementalAnalysisCache(unittest.TestCase):
             assert loaded_legacy is not None
             self.assertEqual(loaded_legacy.to_json(include_explanations=True), dep_sb.to_json(include_explanations=True))
 
+    def test_json_index_rebuild_handles_corrupt_entries_and_unlink_oserror(self) -> None:
+        """Corrupt entries and unlink OSErrors during index rebuild degrade gracefully."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "proj"
+            cache_dir = Path(tmp) / "cache"
+            root.mkdir()
+            _create_sample_project(root)
+
+            cache = AnalysisCache(CacheOptions(persist=True, cache_dir=cache_dir, backend="json"))
+            analyze_project(root, cache=cache)
+
+            entries_dir = cache_dir / "entries"
+            valid_files = list(entries_dir.glob("*.json"))
+            self.assertGreaterEqual(len(valid_files), 1)
+            valid_digest = valid_files[0].stem
+
+            # Write a syntactically corrupt entry and a schema-invalid entry
+            bad_json_digest = "a" * 64
+            bad_schema_digest = "b" * 64
+            bad_json_path = entries_dir / f"{bad_json_digest}.json"
+            bad_schema_path = entries_dir / f"{bad_schema_digest}.json"
+            bad_json_path.write_text("{truncated json", encoding="utf-8")
+            bad_schema_path.write_text(json.dumps({"schema_version": 999}), encoding="utf-8")
+            # Force index rebuild by writing a corrupt index.json
+            (cache_dir / "index.json").write_text("{corrupt index", encoding="utf-8")
+
+            orig_unlink = Path.unlink
+
+            def _failing_unlink(self_path: Path, missing_ok: bool = False) -> None:
+                if self_path in (bad_json_path, bad_schema_path):
+                    raise PermissionError("simulated read-only unlink failure")
+                orig_unlink(self_path, missing_ok=missing_ok)
+
+            with mock.patch.object(Path, "unlink", autospec=True, side_effect=_failing_unlink):
+                rebuilt = cache._json_backend._load_or_rebuild_index_locked(cache_dir)
+
+            self.assertIn(valid_digest, rebuilt)
+            self.assertNotIn(bad_json_digest, rebuilt)
+            self.assertNotIn(bad_schema_digest, rebuilt)
+
+    def test_json_index_rebuild_propagates_unexpected_programming_error(self) -> None:
+        """Programming errors inside index rebuild must not be silently swallowed."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "proj"
+            cache_dir = Path(tmp) / "cache"
+            root.mkdir()
+            _create_sample_project(root)
+
+            cache = AnalysisCache(CacheOptions(persist=True, cache_dir=cache_dir, backend="json"))
+            analyze_project(root, cache=cache)
+            (cache_dir / "index.json").unlink()
+
+            with (
+                mock.patch.object(
+                    _cc,
+                    "_verify_and_extract_entry_envelope",
+                    side_effect=RuntimeError("simulated verifier bug"),
+                ),
+                self.assertRaisesRegex(RuntimeError, "simulated verifier bug"),
+            ):
+                cache._json_backend._load_or_rebuild_index_locked(cache_dir)
+
+            # Valid entry files must not have been deleted by the unexpected failure
+            self.assertGreaterEqual(len(list((cache_dir / "entries").glob("*.json"))), 1)
+
+    def test_cache_deserialization_narrows_corrupt_vs_unexpected_errors(self) -> None:
+        """ValueError during payload decode counts as corrupt; RuntimeError propagates."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "proj"
+            cache_dir = Path(tmp) / "cache"
+            root.mkdir()
+            _create_sample_project(root)
+
+            cache = AnalysisCache(CacheOptions(persist=True, cache_dir=cache_dir, backend="json"))
+            val_rep = validate_project(root, cache=cache)
+            self.assertGreaterEqual(len(val_rep.file_reports), 1)
+
+            a_text = (root / "a.py").read_text(encoding="utf-8")
+            a_hash = _cc.hash_source_content(a_text)
+            reg_fp = cache.current_registry_fingerprint()
+            akey = cache.build_key(
+                kind="analysis",
+                file_key="a.py",
+                content_hash=a_hash,
+                extension=".py",
+                mode="python",
+                dataflow=False,
+                explain=False,
+                registry_fingerprint=reg_fp,
+            )
+            vkey = cache.build_key(
+                kind="validation",
+                file_key="a.py",
+                content_hash=a_hash,
+                extension=".py",
+                mode="python",
+                dataflow=False,
+                explain=False,
+                registry_fingerprint=reg_fp,
+            )
+
+            # Fresh cache instance forces disk reads instead of memory hits
+            fresh = AnalysisCache(CacheOptions(persist=True, cache_dir=cache_dir, backend="json"))
+            with mock.patch.object(
+                _cc,
+                "_decode_split_analysis_payload",
+                side_effect=ValueError("simulated corrupt payload"),
+            ):
+                self.assertIsNone(fresh.get_analysis(akey))
+                self.assertEqual(fresh._corrupt_ignored, 1)
+
+            with (
+                mock.patch.object(
+                    _cc,
+                    "_decode_split_analysis_payload",
+                    side_effect=RuntimeError("simulated decoder bug"),
+                ),
+                self.assertRaisesRegex(RuntimeError, "simulated decoder bug"),
+            ):
+                fresh.get_analysis(akey)
+
+            with mock.patch.object(
+                _cc,
+                "_deserialize_validation_compact",
+                side_effect=ValueError("simulated corrupt validation"),
+            ):
+                self.assertIsNone(fresh.get_validation(vkey))
+                self.assertEqual(fresh._corrupt_ignored, 2)
+
+            with (
+                mock.patch.object(
+                    _cc,
+                    "_deserialize_validation_compact",
+                    side_effect=RuntimeError("simulated validation decoder bug"),
+                ),
+                self.assertRaisesRegex(RuntimeError, "simulated validation decoder bug"),
+            ):
+                fresh.get_validation(vkey)
+
+    def test_sqlite_read_propagates_unexpected_error_and_handles_corrupt_json(self) -> None:
+        """SQLite backend treats corrupt JSON as cache miss but propagates RuntimeError."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "proj"
+            cache_dir = Path(tmp) / "cache_sql"
+            root.mkdir()
+            _create_sample_project(root)
+
+            cache = AnalysisCache(CacheOptions(persist=True, cache_dir=cache_dir, backend="sqlite"))
+            analyze_project(root, cache=cache)
+
+            a_text = (root / "a.py").read_text(encoding="utf-8")
+            akey = cache.build_key(
+                kind="analysis",
+                file_key="a.py",
+                content_hash=_cc.hash_source_content(a_text),
+                extension=".py",
+                mode="python",
+                dataflow=False,
+                explain=False,
+                registry_fingerprint=cache.current_registry_fingerprint(),
+            )
+
+            with (
+                mock.patch.object(
+                    _cc,
+                    "_split_entry_checksum",
+                    side_effect=RuntimeError("simulated checksum bug"),
+                ),
+                self.assertRaisesRegex(RuntimeError, "simulated checksum bug"),
+            ):
+                cache._sqlite_backend.read_entry_raw(cache_dir, "analysis", akey)
+
+            # Corrupt snapshot JSON directly in SQLite -> returns (None, True)
+            db_path = cache._sqlite_backend._db_path(cache_dir)
+            conn = sqlite3.connect(str(db_path))
+            try:
+                conn.execute("UPDATE snapshots SET data = '{bad json'")
+                conn.commit()
+            finally:
+                conn.close()
+
+            scope_key = next(iter(cache._snapshots.keys()))
+            snap, corrupt = cache._sqlite_backend.read_snapshot(
+                cache_dir, scope_key, cache.current_registry_fingerprint()
+            )
+            self.assertIsNone(snap)
+            self.assertTrue(corrupt)
+
     def test_mypy_and_pyright_cache_typing(self) -> None:
         targets = [
             REPO_ROOT / "mlog" / "content_cache.py",
