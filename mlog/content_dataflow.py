@@ -4766,7 +4766,8 @@ class _PythonDataflowWalker:
                     self._visit_expr_for_side_effects(if_clause, comp_env)
             if isinstance(node, ast.DictComp):
                 self._visit_expr_for_side_effects(node.key, comp_env)
-                self._visit_expr_for_side_effects(node.value, comp_env)
+                if node.value is not None:
+                    self._visit_expr_for_side_effects(node.value, comp_env)
             else:
                 self._visit_expr_for_side_effects(node.elt, comp_env)
             # Propagate any walrus (:=) bindings out of the comprehension conservatively
