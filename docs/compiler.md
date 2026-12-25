@@ -909,11 +909,15 @@ Lowers AST statements and expressions into symbolic IR nodes (`IRLabel`, `IRSet`
 
 - **Default (`optimize=False`)**: Runs `PassThroughOptimizer`, preserving exact unoptimized IR instruction sequencing and register assignments.
 - **Opt-In (`optimize=True` / `-O` / `--optimize`)**: Runs `IROptimizerPipeline` (`max_iterations=8`), applying five conservative, Mindustry `v160.7` equivalence-verified passes:
-  1. `SelfCopyEliminationPass` (removes `set x x`)
-  2. `SingleUseTempPropagationPass` (folds single-use `__tmpN` copies within safe observable checkpoints)
+  1. `SelfCopyEliminationPass` (removes `set x x` while guarding volatile/special registers)
+  2. `SingleUseTempPropagationPass` (folds single-use `__tmpN` copies and pure dead temps within safe observable checkpoints using shared `_IRDefUseInfo` tables)
   3. `JumpThreadingPass` (retargets jumps through unconditional trampolines)
   4. `FallthroughJumpEliminationPass` (removes jumps targeting the immediately following instruction)
-  5. `TempRegisterReusePass` (CFG-liveness register reuse for `__tmpN` temporaries)
+  5. `TempRegisterReusePass` (CFG-liveness register reuse for `__tmpN` temporaries via bitset liveness and palette bitmask graph coloring)
+- **Internal Analysis & Safety Invariants (`P2-3A`)**:
+  - **Shared Def-Use & Cache Validation**: `_IRDefUseInfo` and single-source-of-truth `_extract_ir_raw_tokens` avoid redundant IR scans across `SingleUseTempPropagationPass` and `TempRegisterReusePass`. Direct callers validate cached def-use info via exact structural snapshots covering all five built-in IR node types (`IROp`, `IRSet`, `IRJump`, `IRLabel`, `IRRaw`), while `IROptimizerPipeline` uses trusted invalidation across pass mutations. *(Documented limitation `R2`: custom `IRNode` subclasses using `__slots__` or mutable container attributes in `__dict__` are not covered for in-place mutation detection.)*
+  - **Bitset Liveness & Hybrid Coloring**: `_BitsetLiveness` stores per-block live sets and interference masks as Python `int` bitsets (with a single-acyclic-block fast path and lazy `LivenessResult` materialization via `analyze_liveness` / `build_ir_cfg`). `TempRegisterReusePass` colors interference graphs without symmetrization using color-class bitmasks and hybrid dense (`< 4096`) / sparse `set[int]` reserved colors to prevent large-bitmask blowups on high-index pinned temps.
+  - **Temporary Naming & Label-Collision Guards**: `_is_compiler_temp` strictly requires ASCII decimal digits (`__tmp<0-9+>`), rejecting non-ASCII Unicode digits. Any `IRLabel` whose name matches `_is_compiler_temp` reserves that color index so `TempRegisterReusePass` never renames a live temporary onto an existing label name.
 
 ### Pass 4: Two-Pass Address Resolution (`mlog/emitter.py`)
 

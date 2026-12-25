@@ -2,31 +2,38 @@
 
 - **Updated**: 2026-12-25
 - **Agent**: Antigravity / Gemini 4 Neon (High)
-- **Status**: ready-for-review
-- **Goal**: Milestone 7 — `R1` Unicode Temporary Name Remediation on `optimizer/liveness-and-defuse` (on top of `d0f3a853c70dc106ab5539fde31c07dc9af1b7c9`, base `cbbe6ca65e9938c17721fbff85ace142e099a7bc`). Resolve `R1` from `docs/P2_3A_REMEDIATION_INDEPENDENT_REVIEW.md`, document `R2` limitation and `R3` coverage backlog, preserve `F1`–`F5`, and push for targeted independent review.
+- **Status**: in-progress
+- **Goal**: Milestone 10 (`IC-1` Wave 1 Integration) — Integrate all five approved Wave 1 PRs (`#1`, `#2`, `#4`, `#5`, `#3`) into `main` in canonical order, reconcile docs/handoffs after `P2-3A`, verify combined `main` CI + non-publishing packaging workflow + local `--all`, and complete independent Gemini 4 Helium (High) final review.
 
 ## Done
 
-- **R1 (ASCII decimal suffix guard)**: Updated `_is_compiler_temp` in `mlog/optimizer.py` (lines 151–158, mirrored byte-for-byte to `src/optimizer.py`) to require `suffix.isascii() and suffix.isdigit()`, eliminating the `ValueError` on `IRLabel("__tmp²")` and other non-ASCII digit tokens while keeping all `int(...[5:])` call sites consistent and preserving valid ASCII temps (`__tmp0`, `__tmp12`, `__tmp00`, `__tmp10000000`, `__tmp1000000000`) and the `IRLabel("__tmp0")` collision fix.
-- **R1 regression tests**: Added `TestBitsetLivenessAndSharedDefUse.test_unicode_and_malformed_temp_names_r1` in `tests/test_ir_optimizer.py` covering valid ASCII, leading zeros, large ASCII indices, empty/malformed ASCII suffixes, Unicode superscript/non-ASCII digits (`²`, `³`, `₂`, `٠`, `०`, `０`, `①`) as labels and operands across `analyze_liveness`/`TempRegisterReusePass`/`IROptimizerPipeline`, and `IRLabel("__tmp0")`/`__tmp00` `Emitter` safety.
-- **R2 limitation & R3 backlog**: Documented in `docs/MILESTONE_6_P2_3A_REMEDIATION.md` §7.2–7.3 (`_ir_structural_snapshot` guarantees mutation detection for built-in IR nodes only; custom `__slots__`/mutable-container `IRNode` subclasses deferred; R3 coverage suggestions recorded).
-- **Handoffs & package updated**: Updated `docs/MILESTONE_6_P2_3A_REMEDIATION.md`, `docs/P2_3A_INDEPENDENT_REVIEW_PACKAGE.md`, `docs/HANDOFF.md`, and `.agents/memory/handoff.md`.
+- Merged all five approved Wave 1 PRs sequentially into `main` with preserved branch history (`--merge`, no squash/rebase/rewrite) from base `cbbe6ca65e9938c17721fbff85ace142e099a7bc`, running targeted regression tests after every merge in clean worktree `mlog-py-ic1-main`:
+  1. PR `#1` (`P1-2` `infra/ci-test-hygiene` @ `69a0431`) -> merge commit `76c818c09f610b908d5b0987e131bfeff8aa99ef`
+  2. PR `#2` (`P0-2` `fix/content-exception-narrowing` @ `513ab3a`) -> merge commit `a67bcb1a4e9f0ee5e47ea461701f4252ab289f32`
+  3. PR `#4` (`P1-3` `infra/sdist-packaging-hygiene` @ `c028f0c`) -> merge commit `172b44a2bcc2eec7ef6f8905fc6c4115da8eab8a`
+  4. PR `#5` (`P2-3A` `optimizer/liveness-and-defuse` @ `e7eb08d`) -> merge commit `07393e32c8e0f300d9543b1f3603e27f500da213`
+  5. PR `#3` (`P2-5` `infra/jvm-harness-cleanup` @ `f82d28e`) -> merge commit `e8412dec7043f8e36acb4180b014b9dfe9a7aa84`
+- Verified combined 5-PR `main` (`e8412de`):
+  - Local `python3 run_tests.py --fast -v` + `tools/verify_ci_fast_hygiene.py`: `1,546/1,546` passed (`0` skips, `5/5` `TestMirrorParity`).
+  - Local `python3 run_tests.py --jvm`: `746/746` passed (`0` skips, `0` `javac` warnings).
+  - Local `python3 run_tests.py --all`: `2,292/2,292` passed (`0` skips, `0` failures, `0` errors).
+  - Local wheel (`59` files, `0` `src/` paths, `mlog/py.typed`) and sdist (`217` files, `0` `src/` paths, `CHANGELOG.md`, `mlog/py.typed`) clean-venv `--no-deps` installs verified (`0.11.0`, `150` exports).
+  - GitHub Actions `CI` run `51844633257` on `e8412de`: `6/6` `success`, `0` annotations, `0` artifacts, `0` `javac` warnings, `--fast` `1,545/1,546` (`5/5` mirror parity, `1` Pyright skip), `--jvm` `746/746` (`0` skips).
+- Reconciled `docs/HANDOFF.md`, `.agents/memory/handoff.md`, `.agents/memory/context.md`, `docs/architecture.md`, `docs/compiler.md`, and `docs/DEVELOPMENT_STRATEGY.md` in a single post-merge commit on `main` (replacing `P2-3A`'s Milestone 7 handoff text, restoring Gate 0 `66f38c9` & `D1`–`D6` context, preserving historical reports, and keeping stale branch `docs/wave1-ic1-handoff` `6851bcf` unmerged).
+- Verified `AGENTS.md`, all `7` protected `.pyi` stubs, and `../Mindustry` (`17012d61d`) remain untouched.
 
 ## Next
 
-1. **Next gate**: Gemini 4 Helium (High) performs a targeted independent review of `R1` and confirms `F1`–`F5` remain resolved on `optimizer/liveness-and-defuse`.
-2. After approval, integrate Wave 1 branches into `main` in canonical order (`P1-2` -> `P0-2` -> `P1-3` -> `P2-3A` -> `P2-5`) and verify `IC-1` before starting Wave 2.
+1. Verify GitHub Actions `CI` and non-publishing `Publish to PyPI` (`workflow_dispatch`, publishing disabled) on the exact final reconciled `main` SHA, plus final local `python3 run_tests.py --all`, `ruff`, `isort`, and `tests.test_agent_memory`.
+2. Spawn independent reviewer Gemini 4 Helium (High) against a clean detached worktree of the exact final `main` SHA and verify runtime routing (`gemini-helium-high`).
+3. Do not start Wave 2 (`P1-6`, `P1-1`, `P2-3B`) or cut a release until IC-1 independent review passes and user authorizes Wave 2.
+4. Preserve Wave 2 unresolved decisions from `docs/DEVELOPMENT_STRATEGY.md` (`D1`–`D6`, notably `D2` stub-regeneration approval before `P1-1`).
 
 ## Blocked
 
-- Awaiting targeted independent review of the `R1` remediation commit before merging `optimizer/liveness-and-defuse` into `main`.
+- none (awaiting final post-reconciliation `main` CI, `workflow_dispatch` packaging dry-run, and independent Helium High final review).
 
 ## Verification
 
-- Focused optimizer + API + JVM + agent memory (`PYTHONDEVMODE=1`): `97/97` OK (`22.671s`, `0` skips, `0` warnings).
-- Full suite (`python3 run_tests.py --all`): `Ran: 2264 | Passed: 2264 | Skipped: 0 | Failures: 0 | Errors: 0` (`157.09s`).
-- Full suite under `PYTHONDEVMODE=1`: `Ran: 2264 | Passed: 2264 | Skipped: 0 | Failures: 0 | Errors: 0` (`174.04s`).
-- `ruff check .`: exit `0` (`All checks passed!`); `isort --check-only .`: exit `0` (`Skipped 12 files`).
-- Mirror parity: `cmp -s mlog/optimizer.py src/optimizer.py` exit `0`; `common=50 same=48 diffs=['__init__.py', 'mlog.py'] init_eq_src_mlog=True`.
-- Protected `7` `.pyi` stubs + `AGENTS.md`: `0` diff bytes vs `cbbe6ca`; `../Mindustry` clean at `17012d61d9e4c3cbd9820d87e81c24495486ac53`.
-- JVM differential checks: `165/165` (`r_cmp=121`, `s_cmp=43`, `+1 op rand`); `benchmark_compiler.py --jvm`: `20/20` `eq=True`.
+- **Combined 5-PR `main` (`e8412de`)**: `ruff check .` (`All checks passed!`), `isort --check-only .` exit `0` (`Skipped 9 files`), `--fast -v` + `verify_ci_fast_hygiene.py` `1,546/1,546` (`5/5` mirror parity, `0` skips), `--jvm` `746/746` (`0` skips, `0` `javac` warnings), `--all` `2,292/2,292` (`0` skips/failures/errors), wheel/sdist clean-venv installs `OK`, GH Actions `CI` `51844633257` `6/6` `success` (`0` annotations, `0` artifacts).
+- **Protected files & integrity**: `0` diffs on `AGENTS.md` and `7` protected `.pyi` stubs; `../Mindustry` clean at `17012d61d9e4c3cbd9820d87e81c24495486ac53`; root checkout preserved untouched.
