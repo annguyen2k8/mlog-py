@@ -142,6 +142,10 @@ _KNOWN_TMP_NAMES: frozenset[str] = frozenset(_TMP_NAMES)
 _CONST_KEYWORDS: frozenset[str] = frozenset(("true", "false", "null"))
 _EMPTY_TUPLE: tuple[str, ...] = ()
 _EMPTY_SET: frozenset[int] = frozenset()
+_BYTE_BIT_OFFSETS: tuple[tuple[int, ...], ...] = tuple(
+    tuple(bit for bit in range(8) if (b >> bit) & 1) for b in range(256)
+)
+_RESERVED_COLOR_DENSE_LIMIT = 4096
 
 
 def _is_compiler_temp(name: str) -> bool:
@@ -323,6 +327,41 @@ def _classify_ir_raw(instr: IRRaw) -> tuple[list[int], set[int], bool]:
     return list(def_tuple), set(non_sub_fset), True
 
 
+def _extract_ir_raw_tokens(
+    instr: IRRaw,
+) -> tuple[Union[tuple[str, ...], list[str]], Union[tuple[str, ...], list[str]], bool]:
+    """Extract unfiltered (def_tokens, use_tokens, is_barrier) for an IRRaw node.
+
+    Single source of truth for IRRaw operand roles shared across _get_ir_defs_uses,
+    _build_ir_def_use, and _analyze_liveness_bitsets.
+    """
+    def_tuple, def_set, _, is_known = _classify_ir_raw_fast(instr)
+    args = instr.args
+    if not is_known:
+        return args, args, True
+    n_args = len(args)
+    if def_tuple:
+        if len(def_tuple) == 1:
+            d0 = def_tuple[0]
+            raw_defs: Union[tuple[str, ...], list[str]] = (
+                (args[d0],) if d0 < n_args else _EMPTY_TUPLE
+            )
+        else:
+            raw_defs = [args[idx] for idx in def_tuple if idx < n_args]
+    else:
+        raw_defs = _EMPTY_TUPLE
+    kw_set = _RAW_KW_FSETS.get(instr.opcode, _EMPTY_FSET)
+    if not def_set and not kw_set:
+        raw_uses: Union[tuple[str, ...], list[str]] = args
+    else:
+        raw_uses = [
+            arg
+            for idx, arg in enumerate(args)
+            if idx not in def_set and idx not in kw_set
+        ]
+    return raw_defs, raw_uses, False
+
+
 def _get_ir_defs_uses(
     instr: IRNode, label_names: set[str]
 ) -> tuple[list[str], list[str], bool]:
@@ -359,27 +398,17 @@ def _get_ir_defs_uses(
         return [], uses, False
 
     if it is IRRaw:
-        def_tuple, def_set, _, is_known = _classify_ir_raw_fast(instr)
-        args = instr.args
-        if not is_known:
-            # Unknown raw instruction: treat all variable tokens as potential defs/uses + barrier
+        raw_defs, raw_uses, is_barrier = _extract_ir_raw_tokens(instr)
+        if is_barrier:
             tokens = [
-                a for a in args if not _is_literal_or_constant_token(a, label_names)
+                a for a in raw_defs if not _is_literal_or_constant_token(a, label_names)
             ]
             return tokens, tokens, True
-        kw_set = _RAW_KW_FSETS.get(instr.opcode, _EMPTY_FSET)
         defs = [
-            args[idx]
-            for idx in def_tuple
-            if idx < len(args)
-            and not _is_literal_or_constant_token(args[idx], label_names)
+            tok for tok in raw_defs if not _is_literal_or_constant_token(tok, label_names)
         ]
         uses = [
-            arg
-            for idx, arg in enumerate(args)
-            if idx not in def_set
-            and idx not in kw_set
-            and not _is_literal_or_constant_token(arg, label_names)
+            tok for tok in raw_uses if not _is_literal_or_constant_token(tok, label_names)
         ]
         return defs, uses, False
 
@@ -649,9 +678,63 @@ class _IRDefUseInfo:
     use_sites: dict[str, list[int]]
     untouchable_temps: set[str]
     const_cache: dict[str, bool]
+    source_ir: list[IRNode]
+    source_len: int
+    source_labels: Optional[frozenset[str]] = None
+    source_snapshot: Optional[tuple[object, ...]] = None
+    valid: bool = True
 
 
-def _build_ir_def_use(ir_in: list[IRNode], label_names: set[str]) -> _IRDefUseInfo:
+def _ir_structural_snapshot(ir: list[IRNode]) -> tuple[object, ...]:
+    """Return an exact immutable structural snapshot of IR nodes for cache validation."""
+    out: list[object] = []
+    append = out.append
+    for instr in ir:
+        it = type(instr)
+        if it is IROp:
+            append((1, instr.op, instr.dest, instr.a, instr.b))
+        elif it is IRSet:
+            append((2, instr.to, instr.from_))
+        elif it is IRJump:
+            append((3, instr.target, instr.cond, instr.a, instr.b))
+        elif it is IRLabel:
+            append((4, instr.name))
+        elif it is IRRaw:
+            append((5, instr.opcode, tuple(instr.args)))
+        else:
+            state = getattr(instr, "__dict__", None)
+            if state is not None:
+                append((6, it, id(instr), tuple(sorted(state.items()))))
+            else:
+                append((6, it, id(instr)))
+    return tuple(out)
+
+
+def _is_def_use_valid(
+    def_use: Optional[_IRDefUseInfo],
+    ir: list[IRNode],
+    label_names: set[str],
+    *,
+    trusted: bool = False,
+) -> bool:
+    """Return True iff def_use is provably valid for (ir, label_names)."""
+    if def_use is None or not def_use.valid or def_use.source_len != len(ir):
+        return False
+    if trusted:
+        return def_use.source_ir is ir
+    if def_use.source_snapshot is None or def_use.source_labels is None:
+        return False
+    if def_use.source_labels != label_names:
+        return False
+    return def_use.source_snapshot == _ir_structural_snapshot(ir)
+
+
+def _build_ir_def_use(
+    ir_in: list[IRNode],
+    label_names: set[str],
+    *,
+    _include_snapshot: bool = True,
+) -> _IRDefUseInfo:
     """Build per-instruction def/use/barrier tables and temp site maps in one pass."""
     n = len(ir_in)
     def_sites: dict[str, list[int]] = {}
@@ -664,6 +747,7 @@ def _build_ir_def_use(ir_in: list[IRNode], label_names: set[str]) -> _IRDefUseIn
     known_tmps = _KNOWN_TMP_NAMES
     unary_ops = UNARY_LOGIC_OPS
     is_lit_tok = _is_literal_or_constant_token
+    is_temp = _is_compiler_temp
     def_setdefault = def_sites.setdefault
     use_setdefault = use_sites.setdefault
 
@@ -680,9 +764,7 @@ def _build_ir_def_use(ir_in: list[IRNode], label_names: set[str]) -> _IRDefUseIn
                 const_cache[to_tok] = c_to
             if not c_to:
                 instr_defs[idx] = (to_tok,)
-                if to_tok in known_tmps or (
-                    len(to_tok) > 5 and to_tok.startswith("__tmp") and to_tok[5:].isdigit()
-                ):
+                if to_tok in known_tmps or (to_tok.startswith("__tmp") and is_temp(to_tok)):
                     def_setdefault(to_tok, []).append(idx)
             c_from = const_cache.get(from_tok)
             if c_from is None:
@@ -691,7 +773,7 @@ def _build_ir_def_use(ir_in: list[IRNode], label_names: set[str]) -> _IRDefUseIn
             if not c_from:
                 instr_uses[idx] = (from_tok,)
                 if from_tok in known_tmps or (
-                    len(from_tok) > 5 and from_tok.startswith("__tmp") and from_tok[5:].isdigit()
+                    from_tok.startswith("__tmp") and is_temp(from_tok)
                 ):
                     use_setdefault(from_tok, []).append(idx)
         elif it is IROp:
@@ -704,7 +786,7 @@ def _build_ir_def_use(ir_in: list[IRNode], label_names: set[str]) -> _IRDefUseIn
             if not c_d:
                 instr_defs[idx] = (dest_tok,)
                 if dest_tok in known_tmps or (
-                    len(dest_tok) > 5 and dest_tok.startswith("__tmp") and dest_tok[5:].isdigit()
+                    dest_tok.startswith("__tmp") and is_temp(dest_tok)
                 ):
                     def_setdefault(dest_tok, []).append(idx)
             c_a = const_cache.get(a_tok)
@@ -723,25 +805,17 @@ def _build_ir_def_use(ir_in: list[IRNode], label_names: set[str]) -> _IRDefUseIn
                 u_b = not c_b
             if u_a and u_b:
                 instr_uses[idx] = (a_tok, b_tok)
-                if a_tok in known_tmps or (
-                    len(a_tok) > 5 and a_tok.startswith("__tmp") and a_tok[5:].isdigit()
-                ):
+                if a_tok in known_tmps or (a_tok.startswith("__tmp") and is_temp(a_tok)):
                     use_setdefault(a_tok, []).append(idx)
-                if b_tok in known_tmps or (
-                    len(b_tok) > 5 and b_tok.startswith("__tmp") and b_tok[5:].isdigit()
-                ):
+                if b_tok in known_tmps or (b_tok.startswith("__tmp") and is_temp(b_tok)):
                     use_setdefault(b_tok, []).append(idx)
             elif u_a:
                 instr_uses[idx] = (a_tok,)
-                if a_tok in known_tmps or (
-                    len(a_tok) > 5 and a_tok.startswith("__tmp") and a_tok[5:].isdigit()
-                ):
+                if a_tok in known_tmps or (a_tok.startswith("__tmp") and is_temp(a_tok)):
                     use_setdefault(a_tok, []).append(idx)
             elif u_b:
                 instr_uses[idx] = (b_tok,)
-                if b_tok in known_tmps or (
-                    len(b_tok) > 5 and b_tok.startswith("__tmp") and b_tok[5:].isdigit()
-                ):
+                if b_tok in known_tmps or (b_tok.startswith("__tmp") and is_temp(b_tok)):
                     use_setdefault(b_tok, []).append(idx)
         elif it is IRJump:
             if instr.cond != "always":
@@ -759,42 +833,31 @@ def _build_ir_def_use(ir_in: list[IRNode], label_names: set[str]) -> _IRDefUseIn
                 u_b = not c_b
                 if u_a and u_b:
                     instr_uses[idx] = (a_tok, b_tok)
-                    if a_tok in known_tmps or (
-                        len(a_tok) > 5 and a_tok.startswith("__tmp") and a_tok[5:].isdigit()
-                    ):
+                    if a_tok in known_tmps or (a_tok.startswith("__tmp") and is_temp(a_tok)):
                         use_setdefault(a_tok, []).append(idx)
-                    if b_tok in known_tmps or (
-                        len(b_tok) > 5 and b_tok.startswith("__tmp") and b_tok[5:].isdigit()
-                    ):
+                    if b_tok in known_tmps or (b_tok.startswith("__tmp") and is_temp(b_tok)):
                         use_setdefault(b_tok, []).append(idx)
                 elif u_a:
                     instr_uses[idx] = (a_tok,)
-                    if a_tok in known_tmps or (
-                        len(a_tok) > 5 and a_tok.startswith("__tmp") and a_tok[5:].isdigit()
-                    ):
+                    if a_tok in known_tmps or (a_tok.startswith("__tmp") and is_temp(a_tok)):
                         use_setdefault(a_tok, []).append(idx)
                 elif u_b:
                     instr_uses[idx] = (b_tok,)
-                    if b_tok in known_tmps or (
-                        len(b_tok) > 5 and b_tok.startswith("__tmp") and b_tok[5:].isdigit()
-                    ):
+                    if b_tok in known_tmps or (b_tok.startswith("__tmp") and is_temp(b_tok)):
                         use_setdefault(b_tok, []).append(idx)
         elif it is IRRaw:
-            def_tuple, def_set, _, is_known = _classify_ir_raw_fast(instr)
-            args = instr.args
-            if not is_known:
+            raw_defs, raw_uses, is_barrier = _extract_ir_raw_tokens(instr)
+            if is_barrier:
                 instr_barriers[idx] = True
                 tokens: list[str] = []
-                for a in args:
+                for a in raw_defs:
                     c_x = const_cache.get(a)
                     if c_x is None:
                         c_x = is_lit_tok(a, label_names)
                         const_cache[a] = c_x
                     if not c_x:
                         tokens.append(a)
-                        if a in known_tmps or (
-                            len(a) > 5 and a.startswith("__tmp") and a[5:].isdigit()
-                        ):
+                        if a in known_tmps or (a.startswith("__tmp") and is_temp(a)):
                             untouchable_temps.add(a)
                             def_setdefault(a, []).append(idx)
                             use_setdefault(a, []).append(idx)
@@ -803,37 +866,29 @@ def _build_ir_def_use(ir_in: list[IRNode], label_names: set[str]) -> _IRDefUseIn
                     instr_uses[idx] = tokens
             else:
                 defs: list[str] = []
-                for d_idx in def_tuple:
-                    if d_idx < len(args):
-                        d_tok = args[d_idx]
-                        c_x = const_cache.get(d_tok)
-                        if c_x is None:
-                            c_x = is_lit_tok(d_tok, label_names)
-                            const_cache[d_tok] = c_x
-                        if not c_x:
-                            defs.append(d_tok)
-                            if d_tok in known_tmps or (
-                                len(d_tok) > 5
-                                and d_tok.startswith("__tmp")
-                                and d_tok[5:].isdigit()
-                            ):
-                                def_setdefault(d_tok, []).append(idx)
-                kw_set = _RAW_KW_FSETS.get(instr.opcode, _EMPTY_FSET)
+                for d_tok in raw_defs:
+                    c_x = const_cache.get(d_tok)
+                    if c_x is None:
+                        c_x = is_lit_tok(d_tok, label_names)
+                        const_cache[d_tok] = c_x
+                    if not c_x:
+                        defs.append(d_tok)
+                        if d_tok in known_tmps or (
+                            d_tok.startswith("__tmp") and is_temp(d_tok)
+                        ):
+                            def_setdefault(d_tok, []).append(idx)
                 uses: list[str] = []
-                for a_idx, u_tok in enumerate(args):
-                    if a_idx not in def_set and a_idx not in kw_set:
-                        c_x = const_cache.get(u_tok)
-                        if c_x is None:
-                            c_x = is_lit_tok(u_tok, label_names)
-                            const_cache[u_tok] = c_x
-                        if not c_x:
-                            uses.append(u_tok)
-                            if u_tok in known_tmps or (
-                                len(u_tok) > 5
-                                and u_tok.startswith("__tmp")
-                                and u_tok[5:].isdigit()
-                            ):
-                                use_setdefault(u_tok, []).append(idx)
+                for u_tok in raw_uses:
+                    c_x = const_cache.get(u_tok)
+                    if c_x is None:
+                        c_x = is_lit_tok(u_tok, label_names)
+                        const_cache[u_tok] = c_x
+                    if not c_x:
+                        uses.append(u_tok)
+                        if u_tok in known_tmps or (
+                            u_tok.startswith("__tmp") and is_temp(u_tok)
+                        ):
+                            use_setdefault(u_tok, []).append(idx)
                 if defs:
                     instr_defs[idx] = defs
                 if uses:
@@ -847,16 +902,16 @@ def _build_ir_def_use(ir_in: list[IRNode], label_names: set[str]) -> _IRDefUseIn
             instr_barriers[idx] = is_barrier
             if is_barrier:
                 for tok in defs:
-                    if _is_compiler_temp(tok):
+                    if is_temp(tok):
                         untouchable_temps.add(tok)
                 for tok in uses:
-                    if _is_compiler_temp(tok):
+                    if is_temp(tok):
                         untouchable_temps.add(tok)
             for d in defs:
-                if _is_compiler_temp(d):
+                if is_temp(d):
                     def_setdefault(d, []).append(idx)
             for u in uses:
-                if _is_compiler_temp(u):
+                if is_temp(u):
                     use_setdefault(u, []).append(idx)
 
     return _IRDefUseInfo(
@@ -867,6 +922,10 @@ def _build_ir_def_use(ir_in: list[IRNode], label_names: set[str]) -> _IRDefUseIn
         use_sites=use_sites,
         untouchable_temps=untouchable_temps,
         const_cache=const_cache,
+        source_ir=ir_in,
+        source_len=n,
+        source_labels=frozenset(label_names) if _include_snapshot else None,
+        source_snapshot=_ir_structural_snapshot(ir_in) if _include_snapshot else None,
     )
 
 
@@ -884,15 +943,26 @@ class SingleUseTempPropagationPass(IROptimizer):
     """
 
     def _optimize_with_def_use(
-        self, ir_in: list[IRNode], label_names: set[str]
+        self,
+        ir_in: list[IRNode],
+        label_names: set[str],
+        *,
+        _include_snapshot: bool = True,
     ) -> tuple[list[IRNode], bool, Optional[_IRDefUseInfo]]:
         n = len(ir_in)
         if n == 0:
             return ir_in, False, None
 
-        du = _build_ir_def_use(ir_in, label_names)
+        du = _build_ir_def_use(ir_in, label_names, _include_snapshot=_include_snapshot)
         def_sites = du.def_sites
         if not def_sites:
+            if not du.use_sites:
+                # Release per-instruction tables when no compiler temps exist so
+                # subsequent Phase-1 passes do not retain unnecessary peak memory.
+                du.instr_defs = []
+                du.instr_uses = []
+                du.instr_barriers = []
+                du.const_cache = {}
             return ir_in, False, du
 
         use_sites = du.use_sites
@@ -1158,6 +1228,7 @@ class SingleUseTempPropagationPass(IROptimizer):
 
         if not any_changed or ir is None:
             return ir_in, False, du
+        du.valid = False
         return [node for node in ir if node is not None], True, None
 
     def _optimize_impl(
@@ -1333,12 +1404,43 @@ def _decode_bitmask(mask: int, all_temps: list[str]) -> set[str]:
     """Decode an integer bitmask of temporary indices into a set of temp names."""
     out: set[str] = set()
     add = out.add
+    if mask.bit_length() > 64 and mask.bit_count() > 8:
+        bb = _BYTE_BIT_OFFSETS
+        base = 0
+        for b in mask.to_bytes((mask.bit_length() + 7) >> 3, "little"):
+            if b:
+                for off in bb[b]:
+                    add(all_temps[base + off])
+            base += 8
+        return out
     m = mask
     while m:
         lsb = m & -m
         add(all_temps[lsb.bit_length() - 1])
         m ^= lsb
     return out
+
+
+def _symmetrize_interference_masks(interference_masks: list[int]) -> None:
+    """Symmetrize interference bitmasks in-place so edge (i, j) is recorded in both rows."""
+    bb = _BYTE_BIT_OFFSETS
+    for d_idx, adj in enumerate(interference_masks):
+        if not adj:
+            continue
+        bit_d = 1 << d_idx
+        if adj.bit_length() > 64 and adj.bit_count() > 8:
+            base = 0
+            for b in adj.to_bytes((adj.bit_length() + 7) >> 3, "little"):
+                if b:
+                    for off in bb[b]:
+                        interference_masks[base + off] |= bit_d
+                base += 8
+        else:
+            m = adj
+            while m:
+                lsb = m & -m
+                interference_masks[lsb.bit_length() - 1] |= bit_d
+                m ^= lsb
 
 
 def _build_compact_cfg(
@@ -1431,6 +1533,8 @@ def _analyze_liveness_bitsets(
     def_use: Optional[_IRDefUseInfo] = None,
     *,
     build_full_cfg: bool = False,
+    symmetrize: bool = True,
+    _trusted_def_use: bool = False,
 ) -> _BitsetLiveness:
     """Compute backward liveness and interference using integer bitmasks."""
     n = len(instructions)
@@ -1456,6 +1560,22 @@ def _analyze_liveness_bitsets(
         cfg = None
         starts, ends, succs_list = _build_compact_cfg(instructions)
 
+    num_blocks = len(starts)
+    du_valid = _is_def_use_valid(
+        def_use, instructions, label_names, trusted=_trusted_def_use
+    )
+    if du_valid and def_use is not None and not def_use.def_sites and not def_use.use_sites:
+        return _BitsetLiveness(
+            cfg=cfg,
+            all_temps=[],
+            use_masks=[0] * num_blocks,
+            def_masks=[0] * num_blocks,
+            live_in_masks=[0] * num_blocks,
+            live_out_masks=[0] * num_blocks,
+            interference_masks=[],
+            pinned_mask=0,
+        )
+
     all_temps: list[str] = []
     temp_to_idx: dict[str, int] = {}
     temp_to_bit: dict[str, int] = {}
@@ -1463,6 +1583,15 @@ def _analyze_liveness_bitsets(
     idx_get = temp_to_idx.get
     bit_get = temp_to_bit.get
     known_tmps = _KNOWN_TMP_NAMES
+    is_temp = _is_compiler_temp
+
+    def _register_temp(tok: str) -> tuple[int, int]:
+        t_i = len(all_temps)
+        bit = 1 << t_i
+        temp_to_idx[tok] = t_i
+        temp_to_bit[tok] = bit
+        all_append(tok)
+        return t_i, bit
 
     instr_def_masks: list[int] = [0] * n
     instr_single_def_idx: list[int] = [-1] * n
@@ -1470,42 +1599,38 @@ def _analyze_liveness_bitsets(
     instr_multi_def: list[bool] = [False] * n
     instr_barriers: list[bool]
 
-    if def_use is not None and len(def_use.instr_defs) == n:
+    if du_valid and def_use is not None:
         instr_barriers = def_use.instr_barriers
         du_defs = def_use.instr_defs
         du_uses = def_use.instr_uses
         for idx in range(n):
             uses_i = du_uses[idx]
             if uses_i:
-                u_mask = 0
-                for tok in uses_i:
-                    if tok in known_tmps or (
-                        len(tok) > 5 and tok.startswith("__tmp") and tok[5:].isdigit()
-                    ):
+                if len(uses_i) == 1:
+                    tok = uses_i[0]
+                    if tok in known_tmps or (tok.startswith("__tmp") and is_temp(tok)):
                         bit = bit_get(tok)
                         if bit is None:
-                            t_i = len(all_temps)
-                            bit = 1 << t_i
-                            temp_to_idx[tok] = t_i
-                            temp_to_bit[tok] = bit
-                            all_append(tok)
-                        u_mask |= bit
-                if u_mask:
-                    instr_use_masks[idx] = u_mask
+                            _, bit = _register_temp(tok)
+                        instr_use_masks[idx] = bit
+                else:
+                    u_mask = 0
+                    for tok in uses_i:
+                        if tok in known_tmps or (tok.startswith("__tmp") and is_temp(tok)):
+                            bit = bit_get(tok)
+                            if bit is None:
+                                _, bit = _register_temp(tok)
+                            u_mask |= bit
+                    if u_mask:
+                        instr_use_masks[idx] = u_mask
             defs_i = du_defs[idx]
             if defs_i:
                 if len(defs_i) == 1:
                     tok = defs_i[0]
-                    if tok in known_tmps or (
-                        len(tok) > 5 and tok.startswith("__tmp") and tok[5:].isdigit()
-                    ):
+                    if tok in known_tmps or (tok.startswith("__tmp") and is_temp(tok)):
                         t_i = idx_get(tok)
                         if t_i is None:
-                            t_i = len(all_temps)
-                            bit = 1 << t_i
-                            temp_to_idx[tok] = t_i
-                            temp_to_bit[tok] = bit
-                            all_append(tok)
+                            t_i, bit = _register_temp(tok)
                         else:
                             bit = temp_to_bit[tok]
                         instr_def_masks[idx] = bit
@@ -1515,16 +1640,10 @@ def _analyze_liveness_bitsets(
                     d_count = 0
                     last_ti = -1
                     for tok in defs_i:
-                        if tok in known_tmps or (
-                            len(tok) > 5 and tok.startswith("__tmp") and tok[5:].isdigit()
-                        ):
+                        if tok in known_tmps or (tok.startswith("__tmp") and is_temp(tok)):
                             t_i = idx_get(tok)
                             if t_i is None:
-                                t_i = len(all_temps)
-                                bit = 1 << t_i
-                                temp_to_idx[tok] = t_i
-                                temp_to_bit[tok] = bit
-                                all_append(tok)
+                                t_i, bit = _register_temp(tok)
                             else:
                                 bit = temp_to_bit[tok]
                             d_mask |= bit
@@ -1539,8 +1658,6 @@ def _analyze_liveness_bitsets(
     else:
         instr_barriers = [False] * n
         unary_ops = UNARY_LOGIC_OPS
-        raw_kw_fsets = _RAW_KW_FSETS
-        empty_fs = _EMPTY_FSET
         for idx, instr in enumerate(instructions):
             it = type(instr)
             if it is IRLabel:
@@ -1548,91 +1665,51 @@ def _analyze_liveness_bitsets(
             if it is IROp:
                 a = instr.a
                 u_mask = 0
-                if (
-                    a not in label_names
-                    and (
-                        a in known_tmps
-                        or (len(a) > 5 and a.startswith("__tmp") and a[5:].isdigit())
-                    )
+                if a not in label_names and (
+                    a in known_tmps or (a.startswith("__tmp") and is_temp(a))
                 ):
                     bit = bit_get(a)
                     if bit is None:
-                        t_i = len(all_temps)
-                        bit = 1 << t_i
-                        temp_to_idx[a] = t_i
-                        temp_to_bit[a] = bit
-                        all_append(a)
+                        _, bit = _register_temp(a)
                     u_mask |= bit
                 if instr.op not in unary_ops:
                     b = instr.b
-                    if (
-                        b not in label_names
-                        and (
-                            b in known_tmps
-                            or (len(b) > 5 and b.startswith("__tmp") and b[5:].isdigit())
-                        )
+                    if b not in label_names and (
+                        b in known_tmps or (b.startswith("__tmp") and is_temp(b))
                     ):
                         bit = bit_get(b)
                         if bit is None:
-                            t_i = len(all_temps)
-                            bit = 1 << t_i
-                            temp_to_idx[b] = t_i
-                            temp_to_bit[b] = bit
-                            all_append(b)
+                            _, bit = _register_temp(b)
                         u_mask |= bit
                 if u_mask:
                     instr_use_masks[idx] = u_mask
                 d = instr.dest
-                if (
-                    d not in label_names
-                    and (
-                        d in known_tmps
-                        or (len(d) > 5 and d.startswith("__tmp") and d[5:].isdigit())
-                    )
+                if d not in label_names and (
+                    d in known_tmps or (d.startswith("__tmp") and is_temp(d))
                 ):
                     t_i = idx_get(d)
                     if t_i is None:
-                        t_i = len(all_temps)
-                        bit = 1 << t_i
-                        temp_to_idx[d] = t_i
-                        temp_to_bit[d] = bit
-                        all_append(d)
+                        t_i, bit = _register_temp(d)
                     else:
                         bit = temp_to_bit[d]
                     instr_def_masks[idx] = bit
                     instr_single_def_idx[idx] = t_i
             elif it is IRSet:
                 u = instr.from_
-                if (
-                    u not in label_names
-                    and (
-                        u in known_tmps
-                        or (len(u) > 5 and u.startswith("__tmp") and u[5:].isdigit())
-                    )
+                if u not in label_names and (
+                    u in known_tmps or (u.startswith("__tmp") and is_temp(u))
                 ):
                     bit = bit_get(u)
                     if bit is None:
-                        t_i = len(all_temps)
-                        bit = 1 << t_i
-                        temp_to_idx[u] = t_i
-                        temp_to_bit[u] = bit
-                        all_append(u)
+                        _, bit = _register_temp(u)
                     instr_use_masks[idx] = bit
                 d = instr.to
-                if (
-                    d not in label_names
-                    and (
-                        d in known_tmps
-                        or (len(d) > 5 and d.startswith("__tmp") and d[5:].isdigit())
-                    )
+                if d not in label_names and (
+                    d in known_tmps or (d.startswith("__tmp") and is_temp(d))
                 ):
                     t_i = idx_get(d)
                     if t_i is None:
-                        t_i = len(all_temps)
-                        bit = 1 << t_i
-                        temp_to_idx[d] = t_i
-                        temp_to_bit[d] = bit
-                        all_append(d)
+                        t_i, bit = _register_temp(d)
                     else:
                         bit = temp_to_bit[d]
                     instr_def_masks[idx] = bit
@@ -1642,61 +1719,36 @@ def _analyze_liveness_bitsets(
                     a = instr.a
                     b = instr.b
                     u_mask = 0
-                    if (
-                        a not in label_names
-                        and (
-                            a in known_tmps
-                            or (len(a) > 5 and a.startswith("__tmp") and a[5:].isdigit())
-                        )
+                    if a not in label_names and (
+                        a in known_tmps or (a.startswith("__tmp") and is_temp(a))
                     ):
                         bit = bit_get(a)
                         if bit is None:
-                            t_i = len(all_temps)
-                            bit = 1 << t_i
-                            temp_to_idx[a] = t_i
-                            temp_to_bit[a] = bit
-                            all_append(a)
+                            _, bit = _register_temp(a)
                         u_mask |= bit
-                    if (
-                        b not in label_names
-                        and (
-                            b in known_tmps
-                            or (len(b) > 5 and b.startswith("__tmp") and b[5:].isdigit())
-                        )
+                    if b not in label_names and (
+                        b in known_tmps or (b.startswith("__tmp") and is_temp(b))
                     ):
                         bit = bit_get(b)
                         if bit is None:
-                            t_i = len(all_temps)
-                            bit = 1 << t_i
-                            temp_to_idx[b] = t_i
-                            temp_to_bit[b] = bit
-                            all_append(b)
+                            _, bit = _register_temp(b)
                         u_mask |= bit
                     if u_mask:
                         instr_use_masks[idx] = u_mask
             elif it is IRRaw:
-                def_tuple, def_set, _, is_known = _classify_ir_raw_fast(instr)
-                args = instr.args
-                if not is_known:
+                raw_defs, raw_uses, is_barrier = _extract_ir_raw_tokens(instr)
+                if is_barrier:
                     instr_barriers[idx] = True
                     t_mask = 0
                     t_count = 0
                     last_ti = -1
-                    for tok in args:
-                        if (
-                            tok not in label_names
-                            and (
-                                tok in known_tmps
-                                or (len(tok) > 5 and tok.startswith("__tmp") and tok[5:].isdigit())
-                            )
+                    for tok in raw_defs:
+                        if tok not in label_names and (
+                            tok in known_tmps or (tok.startswith("__tmp") and is_temp(tok))
                         ):
                             t_i = idx_get(tok)
                             if t_i is None:
-                                t_i = len(all_temps)
-                                bit = 1 << t_i
-                                temp_to_idx[tok] = t_i
-                                temp_to_bit[tok] = bit
-                                all_append(tok)
+                                t_i, bit = _register_temp(tok)
                             else:
                                 bit = temp_to_bit[tok]
                             t_mask |= bit
@@ -1710,58 +1762,32 @@ def _analyze_liveness_bitsets(
                         else:
                             instr_multi_def[idx] = True
                 else:
-                    kw_set = raw_kw_fsets.get(instr.opcode, empty_fs)
                     u_mask = 0
-                    for a_idx, arg in enumerate(args):
-                        if (
-                            a_idx not in def_set
-                            and a_idx not in kw_set
-                            and arg not in label_names
-                            and (
-                                arg in known_tmps
-                                or (len(arg) > 5 and arg.startswith("__tmp") and arg[5:].isdigit())
-                            )
+                    for tok in raw_uses:
+                        if tok not in label_names and (
+                            tok in known_tmps or (tok.startswith("__tmp") and is_temp(tok))
                         ):
-                            bit = bit_get(arg)
+                            bit = bit_get(tok)
                             if bit is None:
-                                t_i = len(all_temps)
-                                bit = 1 << t_i
-                                temp_to_idx[arg] = t_i
-                                temp_to_bit[arg] = bit
-                                all_append(arg)
+                                _, bit = _register_temp(tok)
                             u_mask |= bit
                     if u_mask:
                         instr_use_masks[idx] = u_mask
-                    n_args = len(args)
                     d_mask = 0
                     d_count = 0
                     last_ti = -1
-                    for d_idx in def_tuple:
-                        if d_idx < n_args:
-                            tok = args[d_idx]
-                            if (
-                                tok not in label_names
-                                and (
-                                    tok in known_tmps
-                                    or (
-                                        len(tok) > 5
-                                        and tok.startswith("__tmp")
-                                        and tok[5:].isdigit()
-                                    )
-                                )
-                            ):
-                                t_i = idx_get(tok)
-                                if t_i is None:
-                                    t_i = len(all_temps)
-                                    bit = 1 << t_i
-                                    temp_to_idx[tok] = t_i
-                                    temp_to_bit[tok] = bit
-                                    all_append(tok)
-                                else:
-                                    bit = temp_to_bit[tok]
-                                d_mask |= bit
-                                d_count += 1
-                                last_ti = t_i
+                    for tok in raw_defs:
+                        if tok not in label_names and (
+                            tok in known_tmps or (tok.startswith("__tmp") and is_temp(tok))
+                        ):
+                            t_i = idx_get(tok)
+                            if t_i is None:
+                                t_i, bit = _register_temp(tok)
+                            else:
+                                bit = temp_to_bit[tok]
+                            d_mask |= bit
+                            d_count += 1
+                            last_ti = t_i
                     if d_mask:
                         instr_def_masks[idx] = d_mask
                         if d_count == 1:
@@ -1773,14 +1799,10 @@ def _analyze_liveness_bitsets(
                 instr_barriers[idx] = is_barrier
                 u_mask = 0
                 for tok in uses:
-                    if _is_compiler_temp(tok):
+                    if is_temp(tok):
                         bit = bit_get(tok)
                         if bit is None:
-                            t_i = len(all_temps)
-                            bit = 1 << t_i
-                            temp_to_idx[tok] = t_i
-                            temp_to_bit[tok] = bit
-                            all_append(tok)
+                            _, bit = _register_temp(tok)
                         u_mask |= bit
                 if u_mask:
                     instr_use_masks[idx] = u_mask
@@ -1788,14 +1810,10 @@ def _analyze_liveness_bitsets(
                 d_count = 0
                 last_ti = -1
                 for tok in defs:
-                    if _is_compiler_temp(tok):
+                    if is_temp(tok):
                         t_i = idx_get(tok)
                         if t_i is None:
-                            t_i = len(all_temps)
-                            bit = 1 << t_i
-                            temp_to_idx[tok] = t_i
-                            temp_to_bit[tok] = bit
-                            all_append(tok)
+                            t_i, bit = _register_temp(tok)
                         else:
                             bit = temp_to_bit[tok]
                         d_mask |= bit
@@ -1808,7 +1826,6 @@ def _analyze_liveness_bitsets(
                     else:
                         instr_multi_def[idx] = True
 
-    num_blocks = len(starts)
     use_masks: list[int] = [0] * num_blocks
     def_masks: list[int] = [0] * num_blocks
     live_in_masks: list[int] = [0] * num_blocks
@@ -1827,48 +1844,50 @@ def _analyze_liveness_bitsets(
             pinned_mask=0,
         )
 
-    # Compute per-block upward-exposed use_mask and def_mask (restricted to __tmpN)
-    for b_id in range(num_blocks):
-        u_mask = 0
-        d_mask = 0
-        for idx in range(starts[b_id], ends[b_id] + 1):
-            im_use = instr_use_masks[idx]
-            if im_use:
-                u_mask |= im_use & ~d_mask
-            im_def = instr_def_masks[idx]
-            if im_def:
-                d_mask |= im_def
-        use_masks[b_id] = u_mask
-        def_masks[b_id] = d_mask
-        live_in_masks[b_id] = u_mask
+    is_single_acyclic = num_blocks == 1 and not succs_list[0]
+    if build_full_cfg or not is_single_acyclic:
+        # Compute per-block upward-exposed use_mask and def_mask (restricted to __tmpN)
+        for b_id in range(num_blocks):
+            u_mask = 0
+            d_mask = 0
+            for idx in range(starts[b_id], ends[b_id] + 1):
+                im_use = instr_use_masks[idx]
+                if im_use:
+                    u_mask |= im_use & ~d_mask
+                im_def = instr_def_masks[idx]
+                if im_def:
+                    d_mask |= im_def
+            use_masks[b_id] = u_mask
+            def_masks[b_id] = d_mask
+            live_in_masks[b_id] = u_mask
 
-    # Backward dataflow fixed-point over integer bitmasks
-    if num_blocks > 1 or (num_blocks == 1 and succs_list[0]):
-        changed = True
-        while changed:
-            changed = False
-            for b_id in range(num_blocks - 1, -1, -1):
-                succs = succs_list[b_id]
-                n_succs = len(succs)
-                if n_succs == 0:
-                    continue
-                if n_succs == 1:
-                    new_out = live_in_masks[succs[0]]
-                else:
-                    new_out = 0
-                    for s_id in succs:
-                        new_out |= live_in_masks[s_id]
-                if new_out == live_out_masks[b_id]:
-                    continue
-                live_out_masks[b_id] = new_out
-                new_in = use_masks[b_id] | (new_out & ~def_masks[b_id])
-                if new_in != live_in_masks[b_id]:
-                    live_in_masks[b_id] = new_in
-                    changed = True
+        # Backward dataflow fixed-point over integer bitmasks
+        if not is_single_acyclic:
+            changed = True
+            while changed:
+                changed = False
+                for b_id in range(num_blocks - 1, -1, -1):
+                    succs = succs_list[b_id]
+                    n_succs = len(succs)
+                    if n_succs == 0:
+                        continue
+                    if n_succs == 1:
+                        new_out = live_in_masks[succs[0]]
+                    else:
+                        new_out = 0
+                        for s_id in succs:
+                            new_out |= live_in_masks[s_id]
+                    if new_out == live_out_masks[b_id]:
+                        continue
+                    live_out_masks[b_id] = new_out
+                    new_in = use_masks[b_id] | (new_out & ~def_masks[b_id])
+                    if new_in != live_in_masks[b_id]:
+                        live_in_masks[b_id] = new_in
+                        changed = True
 
     interference_masks: list[int] = [0] * num_temps
     # Any temporary live-in at program entry may be read before definition -> pin it
-    pinned_mask = live_in_masks[0] if num_blocks > 0 else 0
+    pinned_mask = live_in_masks[0] if (num_blocks > 0 and (build_full_cfg or not is_single_acyclic)) else 0
 
     # Intra-block backward sweep to build exact bitmask interference edges
     for b_id in range(num_blocks):
@@ -1881,9 +1900,10 @@ def _analyze_liveness_bitsets(
             if d_mask:
                 s_idx = instr_single_def_idx[idx]
                 if s_idx >= 0:
-                    c_without_d = live & ~d_mask
-                    if c_without_d:
-                        interference_masks[s_idx] |= c_without_d
+                    if live:
+                        live &= ~d_mask
+                        if live:
+                            interference_masks[s_idx] |= live
                 else:
                     conflict = (live | d_mask | u_mask) if instr_multi_def[idx] else live
                     if conflict:
@@ -1894,21 +1914,16 @@ def _analyze_liveness_bitsets(
                             if c_without_d:
                                 interference_masks[lsb.bit_length() - 1] |= c_without_d
                             m ^= lsb
-                live &= ~d_mask
+                    live &= ~d_mask
             if u_mask:
                 live |= u_mask
+        if is_single_acyclic and not build_full_cfg:
+            # For a single acyclic block, `live` after sweeping to index 0 is live_in_masks[0].
+            pinned_mask |= live
+            live_in_masks[0] = live
 
-    # Symmetrize interference bitmasks so edge (i, j) is recorded in both rows
-    for d_idx in range(num_temps):
-        adj = interference_masks[d_idx]
-        if not adj:
-            continue
-        bit_d = 1 << d_idx
-        m = adj
-        while m:
-            lsb = m & -m
-            interference_masks[lsb.bit_length() - 1] |= bit_d
-            m ^= lsb
+    if symmetrize:
+        _symmetrize_interference_masks(interference_masks)
 
     return _BitsetLiveness(
         cfg=cfg,
@@ -2049,11 +2064,20 @@ class TempRegisterReusePass(IROptimizer):
         ir: list[IRNode],
         label_names: set[str],
         def_use: Optional[_IRDefUseInfo] = None,
+        *,
+        _trusted_def_use: bool = False,
     ) -> tuple[list[IRNode], bool]:
-        if def_use is not None and len(def_use.instr_defs) == len(ir):
+        du_valid = _is_def_use_valid(
+            def_use, ir, label_names, trusted=_trusted_def_use
+        )
+        if du_valid and def_use is not None:
             if not def_use.def_sites and not def_use.use_sites:
                 return ir, False
+            active_def_use: Optional[_IRDefUseInfo] = def_use
+            active_trusted = True
         else:
+            active_def_use = None
+            active_trusted = False
             has_any_temp = False
             for instr in ir:
                 it = type(instr)
@@ -2079,47 +2103,141 @@ class TempRegisterReusePass(IROptimizer):
             if not has_any_temp:
                 return ir, False
 
-        bs = _analyze_liveness_bitsets(ir, label_names=label_names, def_use=def_use)
+        bs = _analyze_liveness_bitsets(
+            ir,
+            label_names=label_names,
+            def_use=active_def_use,
+            build_full_cfg=False,
+            symmetrize=False,
+            _trusted_def_use=active_trusted,
+        )
         all_temps = bs.all_temps
         num_temps = len(all_temps)
         if num_temps == 0:
             return ir, False
 
         pinned_mask = bs.pinned_mask
+        dense_limit = min(num_temps, _RESERVED_COLOR_DENSE_LIMIT)
         reserved_color_mask = 0
+        reserved_high: Optional[set[int]] = None
         if pinned_mask:
-            m = pinned_mask
-            while m:
-                lsb = m & -m
-                t = all_temps[lsb.bit_length() - 1]
-                if _is_compiler_temp(t):
-                    reserved_color_mask |= 1 << int(t[5:])
-                m ^= lsb
-
-        assigned_color: list[int] = [-1] * num_temps
-        interference_masks = bs.interference_masks
-        mapping: dict[str, str] = {}
-
-        for i in range(num_temps):
-            if (pinned_mask >> i) & 1:
-                continue
-            adj = interference_masks[i]
-            if adj == 0 and reserved_color_mask == 0:
-                color = 0
+            if pinned_mask.bit_length() > 64 and pinned_mask.bit_count() > 8:
+                bb = _BYTE_BIT_OFFSETS
+                base = 0
+                for b in pinned_mask.to_bytes(
+                    (pinned_mask.bit_length() + 7) >> 3, "little"
+                ):
+                    if b:
+                        for off in bb[b]:
+                            t = all_temps[base + off]
+                            if _is_compiler_temp(t):
+                                c_idx = int(t[5:])
+                                if c_idx < dense_limit:
+                                    reserved_color_mask |= 1 << c_idx
+                                elif reserved_high is None:
+                                    reserved_high = {c_idx}
+                                else:
+                                    reserved_high.add(c_idx)
+                    base += 8
             else:
-                forbidden = reserved_color_mask
-                # Only temps with index < i have already been assigned colors
-                m = adj & ((1 << i) - 1)
+                m = pinned_mask
                 while m:
                     lsb = m & -m
-                    c = assigned_color[lsb.bit_length() - 1]
-                    if c >= 0:
-                        forbidden |= 1 << c
+                    t = all_temps[lsb.bit_length() - 1]
+                    if _is_compiler_temp(t):
+                        c_idx = int(t[5:])
+                        if c_idx < dense_limit:
+                            reserved_color_mask |= 1 << c_idx
+                        elif reserved_high is None:
+                            reserved_high = {c_idx}
+                        else:
+                            reserved_high.add(c_idx)
                     m ^= lsb
-                color = ((~forbidden) & (forbidden + 1)).bit_length() - 1
-            assigned_color[i] = color
+
+        if label_names:
+            known_tmps = _KNOWN_TMP_NAMES
+            is_temp = _is_compiler_temp
+            for lbl in label_names:
+                if lbl in known_tmps or (lbl.startswith("__tmp") and is_temp(lbl)):
+                    c_idx = int(lbl[5:])
+                    if c_idx < dense_limit:
+                        reserved_color_mask |= 1 << c_idx
+                    elif reserved_high is None:
+                        reserved_high = {c_idx}
+                    else:
+                        reserved_high.add(c_idx)
+
+        interference_masks = bs.interference_masks
+        mapping: dict[str, str] = {}
+        tmp_names = _TMP_NAMES
+
+        # Palette-based greedy graph coloring over unsymmetrized interference bitmasks:
+        # palette_colors[k] holds strictly increasing non-reserved colors;
+        # palette_members[k] is the bitmask of vertices < i assigned palette_colors[k];
+        # palette_forbids[k] accumulates upper-triangle edges (adj >= bit_v) from palette_members[k].
+        palette_colors: list[int] = []
+        palette_members: list[int] = []
+        palette_forbids: list[int] = []
+        all_forbids = 0
+        used_or_reserved_mask = reserved_color_mask
+        next_high_color = dense_limit
+        has_reserved = reserved_color_mask != 0 or reserved_high is not None
+
+        for i in range(num_temps):
+            bit_i = 1 << i
+            if pinned_mask and (pinned_mask & bit_i):
+                continue
+            adj = interference_masks[i]
+            n_pal = len(palette_members)
+            chosen_slot = -1
+            if not (all_forbids and (all_forbids & bit_i)):
+                if not adj:
+                    if n_pal:
+                        chosen_slot = 0
+                else:
+                    for k in range(n_pal):
+                        if not (adj & palette_members[k]):
+                            chosen_slot = k
+                            break
+            else:
+                for k in range(n_pal):
+                    if not ((adj & palette_members[k]) or (palette_forbids[k] & bit_i)):
+                        chosen_slot = k
+                        break
+
+            if chosen_slot >= 0:
+                color = palette_colors[chosen_slot]
+                palette_members[chosen_slot] |= bit_i
+                if adj >= bit_i:
+                    palette_forbids[chosen_slot] |= adj
+                    all_forbids |= adj
+            else:
+                if not has_reserved:
+                    color = n_pal
+                else:
+                    c = (
+                        (~used_or_reserved_mask) & (used_or_reserved_mask + 1)
+                    ).bit_length() - 1
+                    if c < dense_limit:
+                        used_or_reserved_mask |= 1 << c
+                        color = c
+                    else:
+                        c = next_high_color
+                        if reserved_high is not None:
+                            while c in reserved_high:
+                                c += 1
+                        next_high_color = c + 1
+                        color = c
+                palette_colors.append(color)
+                palette_members.append(bit_i)
+                if adj >= bit_i:
+                    palette_forbids.append(adj)
+                    all_forbids |= adj
+                else:
+                    palette_forbids.append(0)
+
             tmp = all_temps[i]
-            new_name = _TMP_NAMES[color] if color < 512 else f"__tmp{color}"
+            new_name = tmp_names[color] if color < 512 else f"__tmp{color}"
             if new_name != tmp:
                 mapping[tmp] = new_name
 
@@ -2199,7 +2317,9 @@ class IROptimizerPipeline(IROptimizer):
                 ir, c1 = self_copy1._optimize_impl(ir, label_names)
                 if c1:
                     shared_def_use = None
-                ir, c2, du = single_use._optimize_with_def_use(ir, label_names)
+                ir, c2, du = single_use._optimize_with_def_use(
+                    ir, label_names, _include_snapshot=False
+                )
                 shared_def_use = None if c2 else du
                 if c2:
                     ir, c2b = self_copy2._optimize_impl(ir, label_names)
@@ -2215,6 +2335,6 @@ class IROptimizerPipeline(IROptimizer):
             need_temp_pass = bool(c2b or c4)
 
         ir, _ = self.register_reuse_pass._optimize_impl(
-            ir, label_names, def_use=shared_def_use
+            ir, label_names, def_use=shared_def_use, _trusted_def_use=True
         )
         return ir
