@@ -152,7 +152,10 @@ def _is_compiler_temp(name: str) -> bool:
     """Return True if token is a compiler-generated temporary (__tmpN)."""
     if name in _KNOWN_TMP_NAMES:
         return True
-    return len(name) > 5 and name.startswith("__tmp") and name[5:].isdigit()
+    if len(name) > 5 and name.startswith("__tmp"):
+        suffix = name[5:]
+        return suffix.isascii() and suffix.isdigit()
+    return False
 
 
 def _is_literal_or_constant_token(token: str, label_names: set[str]) -> bool:

@@ -154,7 +154,7 @@ All timings below were measured with an **interleaved** in-process benchmark har
 
 1. **`unstruct_small` micro-overhead (`+7 µs` / `+4.5%`)**: `unstruct_small` (`0.160 -> 0.167ms`) is dominated by `IRRaw` instructions (~14 nodes total) and reflects the tiny Python call overhead of the shared `_extract_ir_raw_tokens` helper introduced in F5. Medium (`-3.1%`) and large (`-2.9%`) unstructured workloads remain faster than `cbbe6ca`, and peak memory drops `-32.3%` on `unstruct_small`.
 2. **`tracemalloc`-instrumented wall-clock on `clique_300`**: While uninstrumented `clique_300` is now **-74.9% faster than `cbbe6ca`** (`34.02 -> 8.53ms`) and `tracemalloc` wall-clock improved **21.5×** over `d33bd6a` (`9,003.5 -> 418.9ms`), `tracemalloc` wall-clock on `clique_300` remains higher than pure `set[str]` (`88.2ms`) because each `adj & palette_members[k]` bitwise AND allocates a transient Python integer whose traceback `tracemalloc` records. Peak memory remains `-96.7%` lower (`2,615.5 -> 86.7 KiB`).
-3. **Pre-existing F6 (`INFO`)**: Unicode digits (`__tmp²`) and leading-zero temps (`__tmp00`) in `_is_compiler_temp` are pre-existing on `cbbe6ca` and unchanged in this remediation.
+3. **Pre-existing F6 (`INFO`)**: Unicode digits (`__tmp²`) were resolved in Milestone 7 (`R1`, §7 below); leading-zero ASCII temps (`__tmp00`) remain accepted consistently with `int(suffix)`.
 
 ---
 
@@ -172,3 +172,50 @@ All timings below were measured with an **interleaved** in-process benchmark har
   - `.agents/memory/handoff.md`
   - `docs/HANDOFF.md`
 - **Untouched Protected Paths**: `AGENTS.md`, `../Mindustry`, and all `7` generated `.pyi` stubs (`mlog.pyi`, `mlog/__init__.pyi`, `src/mlog.pyi`, `mlog/mlog_registry.pyi`, `src/mlog_registry.pyi`, `mlog/content/__init__.pyi`, `src/content/__init__.pyi`).
+
+---
+
+## 7. Milestone 7 Addendum — `R1` Unicode Temporary Name Remediation
+
+- **Prior Remediation Commit (preserved)**: `d0f3a853c70dc106ab5539fde31c07dc9af1b7c9`
+- **Source Targeted Review**: `docs/P2_3A_REMEDIATION_INDEPENDENT_REVIEW.md` (Gemini 4 Helium — High, Verdict: `PASS WITH CONDITIONS`)
+- **Implementer**: Gemini 4 Neon (High)
+- **Date**: 2026-12-25
+- **Next Gate**: Targeted independent review of `R1` and confirmation that `F1`–`F5` remain resolved by Gemini 4 Helium (High).
+
+### 7.1 `R1` Fix — ASCII Decimal Suffix Guard (`mlog/optimizer.py`, mirrored to `src/optimizer.py`)
+
+- **Root Cause**: `_is_compiler_temp` used `name[5:].isdigit()`, which matches non-ASCII Unicode digits (e.g., superscript `²`, Arabic-Indic `٠`, Devanagari `०`, fullwidth `０`, subscript `₂`). The `F4` label-collision reservation loop in `TempRegisterReusePass._optimize_impl` calls `int(lbl[5:])` on any label matching `_is_compiler_temp`, causing `IRLabel("__tmp²")` to raise `ValueError: invalid literal for int() with base 10: '²'`.
+- **Change**: Updated `_is_compiler_temp` (`mlog/optimizer.py:151-158`, single source of truth guarding all `int(...[5:])` call sites in `mlog/optimizer.py`) to require `suffix.isascii() and suffix.isdigit()`, guaranteeing that every recognized temporary suffix consists exclusively of ASCII decimal digits `'0'..'9'` and parses cleanly via `int(suffix)`.
+- **Regression Test**: Added `TestBitsetLivenessAndSharedDefUse.test_unicode_and_malformed_temp_names_r1` (`tests/test_ir_optimizer.py:1446-1544`), covering:
+  - Valid ASCII names (`__tmp0`, `__tmp12`), leading zeros (`__tmp00`, `__tmp012`), and large ASCII indices (`__tmp10000000`, `__tmp1000000000`).
+  - Empty and malformed ASCII suffixes (`__tmp`, `__tmpa`, `__tmp-1`, `__tmp+1`, `__tmp1_0`, `__tmp 0`).
+  - Unicode superscript and non-ASCII digits (`__tmp²`, `__tmp³`, `__tmp₂`, `__tmp٠`, `__tmp०`, `__tmp０`, `__tmp①`) as both `IRLabel` and operand tokens through `analyze_liveness`, `TempRegisterReusePass`, and `IROptimizerPipeline`.
+  - Preservation of the `IRLabel("__tmp0")` (and `IRLabel("__tmp00")`) collision fix and `Emitter` output.
+
+### 7.2 `R2` — Documented Limitation (Out of Scope)
+
+- `_ir_structural_snapshot` guarantees exact mutation detection for all five built-in IR node types (`IROp`, `IRSet`, `IRJump`, `IRLabel`, `IRRaw`).
+- Custom `IRNode` subclasses using `__slots__` (without `__dict__`) or mutable container attributes (`list`/`dict`/`set`) in `__dict__` are not fully covered for in-place mutation detection. Support for custom subclass snapshots is intentionally deferred.
+
+### 7.3 `R3` — Follow-Up Coverage Backlog (Non-Blocking)
+
+1. `c2` + `c2b` (`SelfCopy2`) interaction and mid-pipeline exception propagation in `test_shared_def_use_invalidation_on_pipeline_mutations`.
+2. Duplicate `IRLabel` names and singleton `IRJump` / `IRSet("@counter", ...)` in `test_compact_cfg_and_adversarial_cfg_topologies_f4`.
+3. Asymmetric / upper-triangle `interference_masks` test directly exercising the `all_forbids & bit_i` (`palette_forbids[k] & bit_i`) palette coloring branch.
+4. `IRLabel("__tmp4096")` colliding directly with the dense/sparse reserved-color spillover boundary.
+5. Explicit unit test asserting `du.valid is False` rejection under `_trusted_def_use=True`.
+
+### 7.4 Milestone 7 Validation Results
+
+| # | Check | Exit | Exact Result |
+| :-: | :--- | :-: | :--- |
+| 1 | `ruff check .` | `0` | `All checks passed!` |
+| 2 | `isort --check-only .` | `0` | `Skipped 12 files` |
+| 3 | Mirror parity (`cmp -s mlog/optimizer.py src/optimizer.py` + tree scan) | `0` | `OPT_MIRROR_OK`; `common=50 same=48 diffs=['__init__.py', 'mlog.py'] init_eq_src_mlog=True` |
+| 4 | Protected `7` `.pyi` stubs + `AGENTS.md` + `../Mindustry` | `0` | `0` diff bytes vs `cbbe6ca`; `../Mindustry` clean at `17012d61d9e4c3cbd9820d87e81c24495486ac53` |
+| 5 | Focused optimizer + API + JVM + agent memory (`PYTHONDEVMODE=1 python3 -m unittest tests.test_ir_optimizer tests.test_milestone_r_optimizer tests.test_milestone_s_optimizer tests.test_milestone_r_jvm tests.test_milestone_s_jvm tests.test_public_api_contracts tests.test_agent_memory -v`) | `0` | `Ran 97 tests in 22.671s — OK` (`0` skips, `0` warnings) |
+| 6 | Instrumented JVM differential (`test_milestone_r_jvm` + `test_milestone_s_jvm`) | `0` | `JVM r: run=5 ok=True cmp=121`; `JVM s: run=4 ok=True cmp=43` (`+1 op rand` = `165/165`) |
+| 7 | Benchmark equivalence (`python3 tools/benchmark_compiler.py --jvm --warmups 1 --repeats 3 --jvm-warmups 0 --jvm-repeats 1`) | `0` | `20/20` workloads `eq=True` |
+| 8 | Full suite (`python3 run_tests.py --all`) | `0` | `Ran: 2264 \| Passed: 2264 \| Skipped: 0 \| Failures: 0 \| Errors: 0` (`157.09s`) |
+| 9 | Full suite under `PYTHONDEVMODE=1` (`PYTHONDEVMODE=1 python3 run_tests.py --all`) | `0` | `Ran: 2264 \| Passed: 2264 \| Skipped: 0 \| Failures: 0 \| Errors: 0` (`174.04s`) |

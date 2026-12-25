@@ -1,10 +1,11 @@
 # Independent Review Package — `P2-3A` (`optimizer/liveness-and-defuse`)
 
-- **Workstream**: `P2-3A` — Optimizer Liveness Bitsets & Shared Def-Use Analysis (with Milestone 6 F1–F5 Remediation)
+- **Workstream**: `P2-3A` — Optimizer Liveness Bitsets & Shared Def-Use Analysis (with Milestone 6 F1–F5 & Milestone 7 R1 Remediation)
 - **Branch**: `optimizer/liveness-and-defuse`
 - **Base Commit**: `cbbe6ca65e9938c17721fbff85ace142e099a7bc` (`main`)
 - **Initial Implementation Commit**: `d33bd6a2e7e9c930beb748cee46b3e4ff4d39861`
-- **Remediation Report**: [`docs/MILESTONE_6_P2_3A_REMEDIATION.md`](MILESTONE_6_P2_3A_REMEDIATION.md)
+- **Prior Remediation Commit**: `d0f3a853c70dc106ab5539fde31c07dc9af1b7c9`
+- **Remediation Report**: [`docs/MILESTONE_6_P2_3A_REMEDIATION.md`](MILESTONE_6_P2_3A_REMEDIATION.md) (§7 for Milestone 7 `R1`/`R2`/`R3`)
 - **Implementer**: Gemini 4 Neon (High)
 - **Review Requirement**: **Mandatory Independent Review** prior to IC-1 integration into `main`
 - **Default Optimization Policy**: `compile_py(..., optimize=False)` (`PassThroughOptimizer`) **unchanged**
@@ -17,7 +18,7 @@
 | :--- | :--- |
 | `mlog/optimizer.py` | Integer bitset liveness & interference analysis (`_BitsetLiveness`, `_build_compact_cfg`, `_analyze_liveness_bitsets`, `_decode_bitmask`, `_symmetrize_interference_masks`), shared single-pass def-use table (`_IRDefUseInfo`, `_build_ir_def_use`, `_is_def_use_valid`, `_ir_structural_snapshot`), shared `_extract_ir_raw_tokens`, hybrid sparse/dense reserved-color palette graph coloring in `TempRegisterReusePass` (with label-collision reservation), and strict invalidation in `IROptimizerPipeline` |
 | `src/optimizer.py` | Byte-for-byte mirror of `mlog/optimizer.py` |
-| `tests/test_ir_optimizer.py` | `TestBitsetLivenessAndSharedDefUse` (9 proof-oriented & adversarial test methods covering F1 sparse high-index pinned temps + >4096 spillover, F2 forward/reversed/pinned cliques, F3 stale same-length def-use cache rejection, F4 instrumented `c1`/`c2`/`c3`/`c4` invalidation, `_build_compact_cfg` parity, irreducible/unreachable/empty/singleton/dup-dest CFGs, label collisions, and `optimize=False` default) |
+| `tests/test_ir_optimizer.py` | `TestBitsetLivenessAndSharedDefUse` (10 proof-oriented & adversarial test methods covering F1 sparse high-index pinned temps + >4096 spillover, F2 forward/reversed/pinned cliques, F3 stale same-length def-use cache rejection, F4 instrumented `c1`/`c2`/`c3`/`c4` invalidation, `_build_compact_cfg` parity, irreducible/unreachable/empty/singleton/dup-dest CFGs, label collisions, R1 ASCII-only temporary suffix validation, and `optimize=False` default) |
 | `docs/P2_3A_INDEPENDENT_REVIEW_PACKAGE.md` | Updated independent review dossier |
 | `docs/MILESTONE_6_P2_3A_REMEDIATION.md` | Full Milestone 6 F1–F5 remediation report and benchmark tables |
 | `.agents/memory/handoff.md`, `docs/HANDOFF.md` | Updated handoff records pointing to remediation review gate |
@@ -57,7 +58,7 @@ Let $T = [t_0, t_1, \dots, t_{m-1}]$ be `all_temps` ordered by first appearance 
 - **F1 High-Index Pinned Temps (11 interleaved trials)**: `__tmp10000000` **`0.262ms / 6.8 KiB`** (down from `50.061ms / 31,254.1 KiB` on `d33bd6a`; faster and `-67%` lower memory than `cbbe6ca`).
 - **600-program Differential CFG Fuzzer vs `cbbe6ca`**: `600/600` passed (`0` mismatches across CFG, liveness, register reuse, shared def-use, and full pipeline).
 - **JVM Differential Equivalence**: `165/165` checks (`test_milestone_r_jvm` + `test_milestone_s_jvm`, `9/9` methods OK); `20/20` `benchmark_compiler.py --jvm` (`eq=True`).
-- **Full Test Suite**: `python3 run_tests.py --all` `2,263/2,263` OK (`0` skips, `188.87s`); `PYTHONDEVMODE=1 python3 run_tests.py --all` `2,263/2,263` OK (`0` skips, `189.96s`).
+- **Full Test Suite**: `python3 run_tests.py --all` `2,264/2,264` OK (`0` skips, `157.09s`); `PYTHONDEVMODE=1 python3 run_tests.py --all` `2,264/2,264` OK (`0` skips, `174.04s`).
 - **Static Quality & Integrity**: `ruff check .` (0), `isort --check-only .` (0), mirror parity exact (`48/50` + `mlog/__init__.py == src/mlog.py`), `7` protected `.pyi` stubs & `AGENTS.md` & `../Mindustry` untouched.
 
 ---

@@ -1444,6 +1444,104 @@ r2 = (r1 + 5) * helper(r1, 6)
         self.assertEqual(out_ret[3].dest, "__tmp1")
         self.assertEqual(out_ret[0].from_, "__tmp0")
 
+    def test_unicode_and_malformed_temp_names_r1(self):
+        """R1: _is_compiler_temp requires ASCII decimal suffixes; Unicode digits never crash reuse."""
+        from mlog.emitter import Emitter
+        from mlog.optimizer import _is_compiler_temp
+
+        valid_cases = [
+            ("__tmp0", 0),
+            ("__tmp12", 12),
+            ("__tmp00", 0),
+            ("__tmp012", 12),
+            ("__tmp10000000", 10_000_000),
+            ("__tmp1000000000", 1_000_000_000),
+        ]
+        for tok, expected_idx in valid_cases:
+            with self.subTest(valid_tok=tok):
+                self.assertTrue(_is_compiler_temp(tok))
+                suffix = tok[5:]
+                self.assertTrue(suffix.isascii() and suffix.isdigit())
+                self.assertEqual(int(suffix), expected_idx)
+
+        invalid_cases = [
+            "__tmp",
+            "__tmpa",
+            "__tmp-1",
+            "__tmp+1",
+            "__tmp1_0",
+            "__tmp 0",
+            "__tmp\u00b2",  # superscript 2 (²)
+            "__tmp\u00b3",  # superscript 3 (³)
+            "__tmp\u2082",  # subscript 2 (₂)
+            "__tmp\u0660",  # Arabic-Indic digit zero (٠)
+            "__tmp\u0966",  # Devanagari digit zero (०)
+            "__tmp\uff10",  # fullwidth digit zero (０)
+            "__tmp\u2460",  # circled digit one (①)
+        ]
+        for tok in invalid_cases:
+            with self.subTest(invalid_tok=tok):
+                self.assertFalse(_is_compiler_temp(tok))
+
+        # IRLabel("__tmp²") and other Unicode-digit labels/operands must not raise ValueError
+        for uni_tok in ("__tmp\u00b2", "__tmp\u0660", "__tmp\u0966", "__tmp\uff10", "__tmp\u2082"):
+            with self.subTest(unicode_ir=uni_tok):
+                ir_lbl = [
+                    IRLabel(name=uni_tok),
+                    IROp(op="add", dest="__tmp2", a="x", b="1"),
+                    IRSet(to="y", from_="__tmp2"),
+                ]
+                self._assert_matches_reference(ir_lbl)
+                out_lbl = TempRegisterReusePass().optimize(ir_lbl)
+                self.assertEqual(out_lbl[1].dest, "__tmp0")
+                self.assertEqual(out_lbl[2].from_, "__tmp0")
+                self.assertEqual(
+                    IROptimizerPipeline().optimize(ir_lbl),
+                    [
+                        IRLabel(name=uni_tok),
+                        IROp(op="add", dest="y", a="x", b="1"),
+                    ],
+                )
+
+                ir_var = [
+                    IROp(op="add", dest=uni_tok, a="x", b="1"),
+                    IROp(op="add", dest="__tmp2", a=uni_tok, b="2"),
+                    IRSet(to="y", from_="__tmp2"),
+                ]
+                self._assert_matches_reference(ir_var)
+                liv_var = analyze_liveness(ir_var)
+                self.assertEqual(liv_var.all_temps, ["__tmp2"])
+                out_var = TempRegisterReusePass().optimize(ir_var)
+                self.assertEqual(out_var[0].dest, uni_tok)
+                self.assertEqual(out_var[1].dest, "__tmp0")
+
+        # Leading-zero label reserves parsed index 0; valid ASCII collision fix preserved
+        for lbl_zero in ("__tmp0", "__tmp00"):
+            with self.subTest(lbl_zero=lbl_zero):
+                ir_z = [
+                    IRLabel(name=lbl_zero),
+                    IROp(op="add", dest="__tmp2", a="x", b="1"),
+                    IRSet(to="y", from_="__tmp2"),
+                ]
+                self._assert_matches_reference(ir_z)
+                out_z = TempRegisterReusePass().optimize(ir_z)
+                self.assertEqual(out_z[1].dest, "__tmp1")
+                emitted, _ = Emitter(out_z).emit()
+                self.assertIn("op add __tmp1 x 1", emitted)
+                self.assertIn("set y __tmp1", emitted)
+
+        # Large ASCII pinned temp stays preserved verbatim alongside unpinned coalescing
+        ir_big = [
+            IROp(op="add", dest="a", a="__tmp10000000", b="__tmp1000000000"),
+            IROp(op="add", dest="__tmp12", a="a", b="1"),
+            IRSet(to="y", from_="__tmp12"),
+        ]
+        self._assert_matches_reference(ir_big)
+        out_big = TempRegisterReusePass().optimize(ir_big)
+        self.assertEqual(out_big[0].a, "__tmp10000000")
+        self.assertEqual(out_big[0].b, "__tmp1000000000")
+        self.assertEqual(out_big[1].dest, "__tmp0")
+
 
 if __name__ == "__main__":
     unittest.main()
