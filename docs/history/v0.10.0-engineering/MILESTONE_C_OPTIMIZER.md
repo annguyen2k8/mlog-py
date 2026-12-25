@@ -116,8 +116,8 @@ Partitions instructions into `IRBasicBlock` nodes using standard leader rules (e
 
 ### Regression Coverage
 
-- [`tests/test_ir_optimizer.py`](../tests/test_ir_optimizer.py): Unit tests covering C1, C2, C3, C4 (CFG, liveness, interference, barriers, reuse), pipeline idempotence, CLI `-O`, recursion rejection, and decompiler roundtrips.
-- [`tests/test_milestone_c_jvm.py`](../tests/test_milestone_c_jvm.py): Mindustry `v160.7` JVM differential tests across C1–C4, decompiler roundtrips, and all 23 compilable `examples/compiler/*.py` files.
+- [`tests/test_ir_optimizer.py`](../../../tests/test_ir_optimizer.py): Unit tests covering C1, C2, C3, C4 (CFG, liveness, interference, barriers, reuse), pipeline idempotence, CLI `-O`, recursion rejection, and decompiler roundtrips.
+- [`tests/test_milestone_c_jvm.py`](../../../tests/test_milestone_c_jvm.py): Mindustry `v160.7` JVM differential tests across C1–C4, decompiler roundtrips, and all 23 compilable `examples/compiler/*.py` files.
 
 ### Next Optimization Opportunities
 

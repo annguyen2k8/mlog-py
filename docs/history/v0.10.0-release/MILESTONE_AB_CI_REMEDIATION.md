@@ -39,10 +39,10 @@
 
 ### AB1 & AB2 — Runner Matrix, Dependency Declaration, and Workflow Hardening
 
-- **Added [`requirements-dev.txt`](../requirements-dev.txt)**:
+- **Added [`requirements-dev.txt`](../../../requirements-dev.txt)**:
   - Declares `build>=1.0` and `mypy>=1.0` as the single reproducible dev/CI dependency list without adding an editable install of `mlog-py` that could mask packaging/import bugs.
   - PyPI resolution verified for Python `3.9`: `pip 26.0.1`, `build 1.4.4`, `mypy 1.19.1`, `setuptools 82.0.1`; Python `3.10+`: latest releases.
-- **Updated [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)**:
+- **Updated [`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml)**:
   - Replaced cross-product `os` × `python-version` matrix with explicit `matrix.include`:
     - `python-version: "3.9"` → `os: ubuntu-22.04`
     - `python-version: "3.10"`–`"3.14"` → `os: ubuntu-latest`
@@ -59,14 +59,14 @@
 
 ### AB3 — Version-Aware Tests & `mypy` CLI Helper
 
-- **Updated [`tests/test_milestone_g_frontend.py`](../tests/test_milestone_g_frontend.py)**:
+- **Updated [`tests/test_milestone_g_frontend.py`](../../../tests/test_milestone_g_frontend.py)**:
   - Imported `sys` and checked `sys.version_info >= (3, 12)` in `test_unsupported_nested_function_constructs`:
     - Python `3.12+`: asserts `"TypeVar"` in `CompileError`.
     - Python `3.9`–`3.11`: asserts `"syntax error"` in `CompileError`.
   - Test is **not** skipped; all decorator, parameter annotation, and return annotation assertions remain intact.
-- **Updated [`tests/test_lattice_diagnostic_provenance.py`](../tests/test_lattice_diagnostic_provenance.py)**:
+- **Updated [`tests/test_lattice_diagnostic_provenance.py`](../../../tests/test_lattice_diagnostic_provenance.py)**:
   - Guarded only sub-case `#3` (`match`/`case`) with `if sys.version_info >= (3, 10):`; sub-cases `#1` (`try/except`), `#2` (`with-as`), and `#4` (`walrus`/`nonlocal`) continue to run on Python `3.9`.
-- **Added [`tests/_mypy_helper.py`](../tests/_mypy_helper.py)** (`mypy_cmd(*base_cmd)`):
+- **Added [`tests/_mypy_helper.py`](../../../tests/_mypy_helper.py)** (`mypy_cmd(*base_cmd)`):
   - Caches `<cmd> --help` check and appends `--no-native-parser` only when supported by the installed `mypy`.
   - Updated all 11 mypy test files to use `mypy_cmd`:
     - `tests/test_imports_and_stub.py`

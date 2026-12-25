@@ -14,16 +14,16 @@ Milestone N audited execution-level and tick/step-level semantic fidelity across
 Key deliverables:
 
 1. **N1 — Execution Trace Differential Harness**:
-   - Added `TRACE` command (`--trace` CLI flag and daemon `TRACE <maxSteps> <procType> <b64>`) to [`tools/harness/MindustryHarness.java`](../tools/harness/MindustryHarness.java) and `trace_with_mindustry()` / `_parse_trace_output()` to [`src/mindustry_validator.py`](../src/mindustry_validator.py) (byte-identical mirror [`mlog/mindustry_validator.py`](../mlog/mindustry_validator.py)).
-   - Added reusable [`tests/execution_trace_harness.py`](../tests/execution_trace_harness.py) (`ExecutionTraceHarness`, `ExecutionTrace`, `ObservableSnapshot`, `TraceComparisonResult`) with automatic fallback to step-prefix `run_with_mindustry(..., max_steps=k)` runs when an older harness binary lacks `TRACE`.
+   - Added `TRACE` command (`--trace` CLI flag and daemon `TRACE <maxSteps> <procType> <b64>`) to [`tools/harness/MindustryHarness.java`](../../../tools/harness/MindustryHarness.java) and `trace_with_mindustry()` / `_parse_trace_output()` to [`src/mindustry_validator.py`](../../../src/mindustry_validator.py) (byte-identical mirror [`mlog/mindustry_validator.py`](../../../mlog/mindustry_validator.py)).
+   - Added reusable [`tests/execution_trace_harness.py`](../../../tests/execution_trace_harness.py) (`ExecutionTraceHarness`, `ExecutionTrace`, `ObservableSnapshot`, `TraceComparisonResult`) with automatic fallback to step-prefix `run_with_mindustry(..., max_steps=k)` runs when an older harness binary lacks `TRACE`.
 2. **N2 — Loop Execution Fidelity Audit & Fixes**:
    - Audited `while` loops, rotated post-test transformations, nested loops, header side effects, conditional latch exits, `break`/`continue`, `while ... else`, `for ... else`, and multi-exit / multi-backedge loops.
-   - Discovered and fixed **3 concrete semantic defects** in [`src/decompiler/structurer.py`](../src/decompiler/structurer.py) (byte-identical mirror [`mlog/decompiler/structurer.py`](../mlog/decompiler/structurer.py)) without modifying production compiler semantics or `optimize=False` defaults.
+   - Discovered and fixed **3 concrete semantic defects** in [`src/decompiler/structurer.py`](../../../src/decompiler/structurer.py) (byte-identical mirror [`mlog/decompiler/structurer.py`](../../../mlog/decompiler/structurer.py)) without modifying production compiler semantics or `optimize=False` defaults.
 3. **N3 — Unknown Opcode Robustness Audit**:
    - Audited `MlogParser` (`src/decompiler/parser.py`) and `OPCODE_ARG_COUNTS` (`src/validator.py`).
    - Confirmed that unknown opcodes cannot be preserved safely without an argument/control-flow schema under MLOG's line-based DSL and validation contracts; retained explicit line-accurate `MlogParseError` behavior and added dedicated regression tests.
 4. **N4 — Regression & Differential Verification**:
-   - Added [`tests/test_milestone_n_execution_fidelity.py`](../tests/test_milestone_n_execution_fidelity.py) (11 pure-Python tests) and [`tests/test_milestone_n_jvm.py`](../tests/test_milestone_n_jvm.py) (5 JVM differential trace test methods covering all reproducers and all 30 non-recursive corpus files; registered in [`run_tests.py`](../run_tests.py)).
+   - Added [`tests/test_milestone_n_execution_fidelity.py`](../../../tests/test_milestone_n_execution_fidelity.py) (11 pure-Python tests) and [`tests/test_milestone_n_jvm.py`](../../../tests/test_milestone_n_jvm.py) (5 JVM differential trace test methods covering all reproducers and all 30 non-recursive corpus files; registered in [`run_tests.py`](../../../run_tests.py)).
 
 ---
 
@@ -111,7 +111,7 @@ Raw instruction step counts and scheduler ticks are **not** directly comparable 
 
 ## 4. N3: Unknown Opcode Robustness Audit
 
-Inspected `MlogParser` ([`src/decompiler/parser.py`](../src/decompiler/parser.py)) and `OPCODE_ARG_COUNTS` ([`src/validator.py`](../src/validator.py)):
+Inspected `MlogParser` ([`src/decompiler/parser.py`](../../../src/decompiler/parser.py)) and `OPCODE_ARG_COUNTS` ([`src/validator.py`](../../../src/validator.py)):
 
 - **Line isolation**: `MlogParser.parse()` splits normalized text line-by-line and tokenizes each line independently (`tokenize_mlog_line_with_loc`), so an unknown opcode or wrong argument count fails immediately at its exact `SourceLocation` and never consumes subsequent instructions as arguments.
 - **Why schema-less preservation is unsafe**:

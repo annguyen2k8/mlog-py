@@ -86,8 +86,8 @@ All 20 entries are strictly AK–AN implementation files, AO1–AO4 audit/readin
 
 Updated both handoffs without altering `AGENTS.md`, `docs/adr/0006-mindustry-baseline-policy.md`, or AO1–AO3 reports:
 
-1. [`.agents/memory/handoff.md`](../.agents/memory/handoff.md) — replaced stale AO2 `UNSAFE` snapshot with verified AO3 recovery state, `2,213/2,213` carried-forward full-suite result, AO4 non-mutating checks, exact tool versions & read-only Ruff/isort diagnostics, generated-stub test side effect, unresolved `tests/test_milestone_al_jvm.py` attribution, AO5/AO6 debt pointers, and exact `AGENTS.md`-mandated fields (`Updated`, `Agent`, `Status`, `Goal`, `Done`, `Next`, `Blocked`, `Verification`).
-2. [`docs/HANDOFF.md`](HANDOFF.md) — reconciled executive summary and next actions with AO3/AO4 state, linking `MILESTONE_AO4_INTEGRATION_READINESS.md` and AO1–AO3 reports, and explicitly noting the repository is **not** clean or integrated yet and no commit/push/tag/release/upload has occurred.
+1. [`.agents/memory/handoff.md`](../../../.agents/memory/handoff.md) — replaced stale AO2 `UNSAFE` snapshot with verified AO3 recovery state, `2,213/2,213` carried-forward full-suite result, AO4 non-mutating checks, exact tool versions & read-only Ruff/isort diagnostics, generated-stub test side effect, unresolved `tests/test_milestone_al_jvm.py` attribution, AO5/AO6 debt pointers, and exact `AGENTS.md`-mandated fields (`Updated`, `Agent`, `Status`, `Goal`, `Done`, `Next`, `Blocked`, `Verification`).
+2. [`docs/HANDOFF.md`](../../HANDOFF.md) — reconciled executive summary and next actions with AO3/AO4 state, linking `MILESTONE_AO4_INTEGRATION_READINESS.md` and AO1–AO3 reports, and explicitly noting the repository is **not** clean or integrated yet and no commit/push/tag/release/upload has occurred.
 
 ---
 

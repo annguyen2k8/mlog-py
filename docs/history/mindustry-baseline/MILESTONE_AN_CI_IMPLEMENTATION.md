@@ -4,7 +4,7 @@
 - **Repository**: `/data/data/com.termux/files/home/mlog-project/mlog-py` (`HEAD == origin/main == 139557110b96a002f765162768c19963ac8ad685`, tag `v0.10.0`)
 - **Default Baseline (Unchanged)**: Mindustry `v160.7` (`17012d61d9e4c3cbd9820d87e81c24495486ac53`, `archash=7445105cd2`, `lz4-java:1.10.2`)
 - **Experimental Target (Isolated)**: Mindustry `v160.9` (`160c049424cf6f5e78b7876b3be70c1ae336b544`, `archash=2f367c89060e89f743982012fba27c932736b050`, `lz4-java:1.12.0`)
-- **ADR**: [`docs/adr/0006-mindustry-baseline-policy.md`](adr/0006-mindustry-baseline-policy.md)
+- **ADR**: [`docs/adr/0006-mindustry-baseline-policy.md`](../../adr/0006-mindustry-baseline-policy.md)
 - **Prior Report**: [`docs/MILESTONE_AM_BASELINE_POLICY.md`](MILESTONE_AM_BASELINE_POLICY.md) (`DISCOVERY FIX VERIFIED — CI POLICY PENDING`)
 - **Final Verdict**: **`PARTIAL — REMOTE CI PENDING`**
 
@@ -14,10 +14,10 @@
 
 Milestone AN implements the approved **Option B** CI strategy from Milestone AM while keeping Mindustry `v160.7` as the default semantic baseline and preserving all existing Python matrix jobs and AK/AL/AM working tree changes.
 
-- **Preserved**: All 6 existing pure-Python `--fast` matrix jobs (`3.9` on `ubuntu-22.04`; `3.10`–`3.14` on `ubuntu-latest`) in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) remain byte-for-byte intact.
-- **Added (required baseline JVM coverage)**: One independent `jvm-v160-7` job in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) running Python `3.13`, Temurin JDK `21`, exact commit `17012d61d9e4c3cbd9820d87e81c24495486ac53`, and `python run_tests.py --jvm` with strict `Ran > 0` / `Skipped == 0` enforcement.
-- **Added (experimental, non-blocking)**: Separate workflow [`.github/workflows/mindustry-v160-9.yml`](../.github/workflows/mindustry-v160-9.yml) pinned to `160c049424cf6f5e78b7876b3be70c1ae336b544` (`archash=2f367c89060e89f743982012fba27c932736b050`, `lz4-java:1.12.0`), triggered only on `workflow_dispatch` and weekly Monday `schedule` (`0 6 * * 1`), with `MLOG_MINDUSTRY_VERSION=v160.9` and an assertion that `mlog.content.MINDUSTRY_VERSION` remains `'v160.7'`.
-- **Documented**: Created [`docs/adr/0006-mindustry-baseline-policy.md`](adr/0006-mindustry-baseline-policy.md) and indexed it in [`docs/adr/README.md`](adr/README.md).
+- **Preserved**: All 6 existing pure-Python `--fast` matrix jobs (`3.9` on `ubuntu-22.04`; `3.10`–`3.14` on `ubuntu-latest`) in [`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml) remain byte-for-byte intact.
+- **Added (required baseline JVM coverage)**: One independent `jvm-v160-7` job in [`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml) running Python `3.13`, Temurin JDK `21`, exact commit `17012d61d9e4c3cbd9820d87e81c24495486ac53`, and `python run_tests.py --jvm` with strict `Ran > 0` / `Skipped == 0` enforcement.
+- **Added (experimental, non-blocking)**: Separate workflow [`.github/workflows/mindustry-v160-9.yml`](../../../.github/workflows/mindustry-v160-9.yml) pinned to `160c049424cf6f5e78b7876b3be70c1ae336b544` (`archash=2f367c89060e89f743982012fba27c932736b050`, `lz4-java:1.12.0`), triggered only on `workflow_dispatch` and weekly Monday `schedule` (`0 6 * * 1`), with `MLOG_MINDUSTRY_VERSION=v160.9` and an assertion that `mlog.content.MINDUSTRY_VERSION` remains `'v160.7'`.
+- **Documented**: Created [`docs/adr/0006-mindustry-baseline-policy.md`](../../adr/0006-mindustry-baseline-policy.md) and indexed it in [`docs/adr/README.md`](../../adr/README.md).
 - **Remote CI status**: **Pending.** Because Milestone AN forbids staging, committing, or pushing, the updated workflows have not yet executed on GitHub Actions. (The latest remote `ci.yml` run on unmodified `main` / `1395571` succeeded in `1m28s`.)
 
 ---
@@ -108,12 +108,12 @@ Milestone AN implements the approved **Option B** CI strategy from Milestone AM 
 ## 5. Exact Changed Files
 
 - **Modified in AN**:
-  - [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) (`+177/-0`: appended independent `jvm-v160-7` job; 6-job `test-matrix` untouched)
-  - [`docs/adr/README.md`](adr/README.md) (added ADR-006 row)
-  - [`docs/HANDOFF.md`](HANDOFF.md), [`.agents/memory/handoff.md`](../.agents/memory/handoff.md)
+  - [`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml) (`+177/-0`: appended independent `jvm-v160-7` job; 6-job `test-matrix` untouched)
+  - [`docs/adr/README.md`](../../adr/README.md) (added ADR-006 row)
+  - [`docs/HANDOFF.md`](../../HANDOFF.md), [`.agents/memory/handoff.md`](../../../.agents/memory/handoff.md)
 - **Created in AN**:
-  - [`.github/workflows/mindustry-v160-9.yml`](../.github/workflows/mindustry-v160-9.yml)
-  - [`docs/adr/0006-mindustry-baseline-policy.md`](adr/0006-mindustry-baseline-policy.md)
+  - [`.github/workflows/mindustry-v160-9.yml`](../../../.github/workflows/mindustry-v160-9.yml)
+  - [`docs/adr/0006-mindustry-baseline-policy.md`](../../adr/0006-mindustry-baseline-policy.md)
   - [`docs/MILESTONE_AN_CI_IMPLEMENTATION.md`](MILESTONE_AN_CI_IMPLEMENTATION.md)
 - **Preserved pre-existing AK/AL/AM changes**:
   - Modified: `mlog/mindustry_discovery.py`, `src/mindustry_discovery.py`, `tests/test_harness_classpath.py`, `tools/harness/MindustryHarness.java`, `run_tests.py`

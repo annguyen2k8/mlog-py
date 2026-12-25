@@ -66,7 +66,10 @@ A future baseline promotion requires **all** of the following:
 
 ## Verification Evidence
 
-- Milestone AK audit: [`docs/MILESTONE_AK_MINDUSTRY_160_9_COMPATIBILITY.md`](../MILESTONE_AK_MINDUSTRY_160_9_COMPATIBILITY.md)
-- Milestone AL JVM verification: [`docs/MILESTONE_AL_MINDUSTRY_160_9_VERIFICATION.md`](../MILESTONE_AL_MINDUSTRY_160_9_VERIFICATION.md)
-- Milestone AM discovery fix & policy: [`docs/MILESTONE_AM_BASELINE_POLICY.md`](../MILESTONE_AM_BASELINE_POLICY.md)
-- Milestone AN CI implementation: [`docs/MILESTONE_AN_CI_IMPLEMENTATION.md`](../MILESTONE_AN_CI_IMPLEMENTATION.md)
+- Milestone AK audit: [`docs/history/mindustry-baseline/MILESTONE_AK_MINDUSTRY_160_9_COMPATIBILITY.md`](../history/mindustry-baseline/MILESTONE_AK_MINDUSTRY_160_9_COMPATIBILITY.md)
+- Milestone AL JVM verification: [`docs/history/mindustry-baseline/MILESTONE_AL_MINDUSTRY_160_9_VERIFICATION.md`](../history/mindustry-baseline/MILESTONE_AL_MINDUSTRY_160_9_VERIFICATION.md)
+- Milestone AM discovery fix & policy: [`docs/history/mindustry-baseline/MILESTONE_AM_BASELINE_POLICY.md`](../history/mindustry-baseline/MILESTONE_AM_BASELINE_POLICY.md)
+- Milestone AN CI implementation: [`docs/history/mindustry-baseline/MILESTONE_AN_CI_IMPLEMENTATION.md`](../history/mindustry-baseline/MILESTONE_AN_CI_IMPLEMENTATION.md)
+
+> [!NOTE]
+> **Post-v0.11.0 Addendum (2026-12-25)**: The Mindustry `v160.7` default baseline, required `jvm-v160-7` CI job, and isolated non-blocking `mindustry-v160-9.yml` policy above remain unchanged. Separately, in `v0.11.0` (Milestones B9–B10), the Python `test-matrix` in `.github/workflows/ci.yml` was updated from `3.9`–`3.14` to `3.11`–`3.14` (`requires-python = ">=3.11"`) and a required `lint` job (`ruff` + `isort`) was added.

@@ -24,11 +24,11 @@
 - **Evidence (from Milestone W)**: `v0.9.0` (`0596c23`, `2026-11-08`) is already tagged locally and on `origin`, published on GitHub Releases (`2026-11-08T05:19:11Z`, 2 assets), and live on PyPI (`mlog-py 0.9.0`, `yanked: False`, GitHub Actions Run `#2` `success`).
 - **Decision**: Prepare the next minor release as **`0.10.0`** (annotated tag **`v0.10.0`**) following the established `0.y.z` cadence and covering the `32` committed commits (`c4e05c3`–`85ef624`) plus uncommitted Milestones R–X.
 - **Files updated from `0.9.0` → `0.10.0`**:
-  - [`pyproject.toml`](../pyproject.toml) line 7 (`version = "0.10.0"`)
-  - [`mlog/__init__.py`](../mlog/__init__.py) line 205 (fallback `return "0.10.0"`)
-  - [`src/mlog.py`](../src/mlog.py) line 205 (mirror fallback `return "0.10.0"`)
-  - [`tests/test_packaging_and_wheel.py`](../tests/test_packaging_and_wheel.py) line 180 (`self.assertIn("0.10.0", ...)`)
-  - [`README.md`](../README.md) line 445 (updated release notes link to `docs/RELEASE_NOTES_0.10.0.md` covering changes since `v0.9.0`)
+  - [`pyproject.toml`](../../../pyproject.toml) line 7 (`version = "0.10.0"`)
+  - [`mlog/__init__.py`](../../../mlog/__init__.py) line 205 (fallback `return "0.10.0"`)
+  - [`src/mlog.py`](../../../src/mlog.py) line 205 (mirror fallback `return "0.10.0"`)
+  - [`tests/test_packaging_and_wheel.py`](../../../tests/test_packaging_and_wheel.py) line 180 (`self.assertIn("0.10.0", ...)`)
+  - [`README.md`](../../../README.md) line 445 (updated release notes link to `docs/RELEASE_NOTES_0.10.0.md` covering changes since `v0.9.0`)
 - **Non-doc `0.9.0` audit** (excluding `.git`, caches, `dist/`, `build/`, `.eggs/`, `mlog_py.egg-info/`, `docs/`, `CHANGELOG.md`, `handoff.md`): only `README.md:445` (`since v0.9.0`, historical).
 - **Historical `docs/` `0.9.0` files retained**: `docs/release-readiness-0.9.0.md`, `docs/MILESTONE_U_API_COMPATIBILITY.md`, `docs/MILESTONE_V_RELEASE_CANDIDATE.md`, `docs/MILESTONE_W_FINAL_FREEZE.md`, `docs/HANDOFF.md`, `docs/RELEASE_NOTES_0.10.0.md` (reference to prior published release).
 - **Runtime checks**:
@@ -55,7 +55,7 @@
 ## X3 — Release Notes (`docs/RELEASE_NOTES_0.10.0.md`)
 
 - Deleted misnumbered untracked draft `docs/RELEASE_NOTES_0.9.0.md`.
-- Created [`docs/RELEASE_NOTES_0.10.0.md`](RELEASE_NOTES_0.10.0.md) covering:
+- Created [`docs/RELEASE_NOTES_0.10.0.md`](../../RELEASE_NOTES_0.10.0.md) covering:
   - New public APIs verified against live `inspect.signature` and `mlog.__all__` (`150` symbols): `mlog.content` (`54` symbols in `mlog.content.__all__`), `content_aware`, `analyze_content` / `analyze_project` / `validate_content` / `validate_project`, provenance/explainability (`explain_inference`, `explain_diagnostic`, `build_analysis_trace`), `AnalysisCache` / `CacheOptions` / `CacheStats`, and `build_call_graph` / `build_project_call_graph`.
   - Incremental caching (`CACHE_SCHEMA_VERSION = 2`, `ANALYZER_CACHE_VERSION = "mlog-content-v1"`, `json` default vs opt-in `sqlite` WAL, no `pickle`, SHA-256 envelope, OS file locking).
   - Interprocedural & cross-module analysis boundaries (static AST-only, `_MAX_SCC_ITERATIONS = 8`, widening past `16` distinct branch values, dynamic constructs left `UNRESOLVED`).
@@ -63,7 +63,7 @@
   - Decompiler/compiler semantic improvements and intentional validation/scoping tightening.
   - Python compatibility matrix (`3.14.10` runtime-verified locally; `3.9` static-checked only; `3.9`–`3.13` remote CI not yet run).
   - Known limitations and migration notes.
-- Updated [`README.md`](../README.md) Documentation link to `docs/RELEASE_NOTES_0.10.0.md`.
+- Updated [`README.md`](../../../README.md) Documentation link to `docs/RELEASE_NOTES_0.10.0.md`.
 
 ---
 

@@ -3,23 +3,23 @@
 - **Date**: 2026-12-22
 - **Baseline**: `main` at `beacb58c97506ac2d7508261e9238beef5452010` (`Complete compiler correctness and optimizer milestones G-K`)
 - **Modules Modified (`mlog/` ↔ `src/` byte-for-byte synchronized)**:
-  - [`mlog/decompiler/content_resolver.py`](../mlog/decompiler/content_resolver.py) / [`src/decompiler/content_resolver.py`](../src/decompiler/content_resolver.py)
-  - [`mlog/decompiler/function_ir.py`](../mlog/decompiler/function_ir.py) / [`src/decompiler/function_ir.py`](../src/decompiler/function_ir.py)
-  - [`mlog/decompiler/sourcemap.py`](../mlog/decompiler/sourcemap.py) / [`src/decompiler/sourcemap.py`](../src/decompiler/sourcemap.py)
-  - [`mlog/decompiler/dsl_symbols.py`](../mlog/decompiler/dsl_symbols.py) / [`src/decompiler/dsl_symbols.py`](../src/decompiler/dsl_symbols.py)
-  - [`run_tests.py`](../run_tests.py) (registered `test_milestone_l_jvm` in `JVM_TEST_MODULES`)
+  - [`mlog/decompiler/content_resolver.py`](../../../mlog/decompiler/content_resolver.py) / [`src/decompiler/content_resolver.py`](../../../src/decompiler/content_resolver.py)
+  - [`mlog/decompiler/function_ir.py`](../../../mlog/decompiler/function_ir.py) / [`src/decompiler/function_ir.py`](../../../src/decompiler/function_ir.py)
+  - [`mlog/decompiler/sourcemap.py`](../../../mlog/decompiler/sourcemap.py) / [`src/decompiler/sourcemap.py`](../../../src/decompiler/sourcemap.py)
+  - [`mlog/decompiler/dsl_symbols.py`](../../../mlog/decompiler/dsl_symbols.py) / [`src/decompiler/dsl_symbols.py`](../../../src/decompiler/dsl_symbols.py)
+  - [`run_tests.py`](../../../run_tests.py) (registered `test_milestone_l_jvm` in `JVM_TEST_MODULES`)
 - **Tests Added**:
-  - [`tests/test_milestone_l_scope.py`](../tests/test_milestone_l_scope.py) (14 pure-Python regression tests)
-  - [`tests/test_milestone_l_jvm.py`](../tests/test_milestone_l_jvm.py) (2 Mindustry `v160.7` JVM differential tests)
+  - [`tests/test_milestone_l_scope.py`](../../../tests/test_milestone_l_scope.py) (14 pure-Python regression tests)
+  - [`tests/test_milestone_l_jvm.py`](../../../tests/test_milestone_l_jvm.py) (2 Mindustry `v160.7` JVM differential tests)
 
 ---
 
 ## 1. L1 — Audit of `is_content_shadowed()` & Current Behavior
 
 ### 1.1 Callers Traced
-1. [`FunctionProgram.to_python()`](../mlog/decompiler/function_ir.py#L110-L122): computes `effective_content_aware = content_aware and not is_content_shadowed(self)` for both `debug=False` and `debug=True`.
-2. [`StructuredProgram.to_python()`](../mlog/decompiler/structured_ir.py#L794-L806): computes `effective_content_aware = content_aware and not is_content_shadowed(self)`.
-3. [`SourceMapEmitter.emit_program()`](../mlog/decompiler/sourcemap.py#L499-L513): computes `effective_content_aware = self.content_aware and not is_content_shadowed(program)`.
+1. [`FunctionProgram.to_python()`](../../../mlog/decompiler/function_ir.py#L110-L122): computes `effective_content_aware = content_aware and not is_content_shadowed(self)` for both `debug=False` and `debug=True`.
+2. [`StructuredProgram.to_python()`](../../../mlog/decompiler/structured_ir.py#L794-L806): computes `effective_content_aware = content_aware and not is_content_shadowed(self)`.
+3. [`SourceMapEmitter.emit_program()`](../../../mlog/decompiler/sourcemap.py#L499-L513): computes `effective_content_aware = self.content_aware and not is_content_shadowed(program)`.
 
 ### 1.2 Baseline Issues Identified
 1. **Program-wide shadowing leak in `is_content_shadowed()`**:
@@ -45,7 +45,7 @@
   - **Conservative MLOG global-variable guard**: if any `FunctionDef` writes `"content"` in its body AND module `global_statements` or an unshadowed `FunctionDef` reads `"content"` as a variable (`VariableExpr` / `CallExpr` / `InstructionNode` / `UnstructuredNode` reads), module scope conservatively treats `content` as shadowed so an MLOG global variable `content` is never mixed with `from mlog import content`.
 - **Function scope (`FunctionDef`)**:
   - `is_content_shadowed(func)` returns `True` if `func.name == "content"`, `"content" in func.param_names`, or `_nodes_define_content(func.body)` (current scope only).
-  - [`FunctionDef.to_python()`](../mlog/decompiler/function_ir.py#L78-L98) and [`SourceMapEmitter.emit_node()`](../mlog/decompiler/sourcemap.py#L473-L505) enter `content_aware_render_context(False)` for a function's body whenever `is_content_aware_render()` is `True` and `is_content_shadowed(func)` is `True`. Enclosing shadowing (module or outer `FunctionDef`) propagates naturally via `ContextVar` nesting.
+  - [`FunctionDef.to_python()`](../../../mlog/decompiler/function_ir.py#L78-L98) and [`SourceMapEmitter.emit_node()`](../../../mlog/decompiler/sourcemap.py#L473-L505) enter `content_aware_render_context(False)` for a function's body whenever `is_content_aware_render()` is `True` and `is_content_shadowed(func)` is `True`. Enclosing shadowing (module or outer `FunctionDef`) propagates naturally via `ContextVar` nesting.
 
 ### 2.2 `_DSLSymbolASTVisitor` Scope Refinements (`mlog/decompiler/dsl_symbols.py`)
 - Added `is_comprehension: bool = False` to `_LexicalScope`; `visit_NamedExpr` binds `ast.Name` targets in the nearest enclosing non-comprehension scope on `scope_stack`.

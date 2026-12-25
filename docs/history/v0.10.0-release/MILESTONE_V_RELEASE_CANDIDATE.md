@@ -4,7 +4,7 @@
 - **Target Version**: `0.9.0` (Release Candidate — **not published, not tagged, not committed, not staged**)
 - **Target Engine**: Mindustry v8 (`v160.7`)
 - **Environment**: Linux `aarch64` (Android/Termux), `Python 3.14.10`, `OpenJDK 21.0.13.1`, `build 1.6.1`, `setuptools 84.0.0`, `wheel 0.48.0`
-- **Release Notes**: [`docs/RELEASE_NOTES_0.9.0.md`](RELEASE_NOTES_0.9.0.md)
+- **Release Notes**: `docs/RELEASE_NOTES_0.9.0.md` *(superseded by [`docs/RELEASE_NOTES_0.10.0.md`](../../RELEASE_NOTES_0.10.0.md) in Milestone X)*
 
 ---
 
@@ -18,7 +18,7 @@
 | `docs/RELEASE_NOTES_0.9.0.md` prepared | **PASS** | Covers Milestones G–U; distinguishes intentional behavior changes from bug fixes. |
 | Package exports & generated `.pyi` stubs | **PASS** | `mlog/py.typed` + all 5 `.pyi` stubs packaged in wheel; zero `src/` or `tests/` leakage in wheel. |
 | CLI entry points (`mlog`, `mlog-py`, `python -m mlog`) | **PASS** | Verified in both clean wheel and clean sdist virtualenvs outside repo cwd. |
-| Python 3.9–3.14 CI matrix prepared | **PASS** | Added [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) covering `3.9`–`3.14`. |
+| Python 3.9–3.14 CI matrix prepared | **PASS** | Added [`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml) covering `3.9`–`3.14`. |
 | Python 3.9 runtime execution | **BLOCKER / NOT RUN** | No Python 3.9 interpreter installed in this Termux environment; verified statically only. Run `.github/workflows/ci.yml` before publishing. |
 | Reproducible wheel build (`SOURCE_DATE_EPOCH`) | **PASS** | Identical SHA-256 across two independent isolated builds. |
 | Reproducible sdist build (`SOURCE_DATE_EPOCH`) | **PARTIAL** | `0` file-content diffs across 211 members; tar/gzip mtimes on 15 generated/directory entries and gzip header differ (setuptools behavior). |
@@ -34,7 +34,7 @@
 ## V1 — Release Readiness Audit Findings
 
 ### Issues Found and Addressed
-1. **Missing CI workflow**: `.github/workflows/` contained only `publish.yml` (Python `3.12` on release publish). Added [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) for Python `3.9`–`3.14` matrix testing and clean-venv wheel/sdist checks.
+1. **Missing CI workflow**: `.github/workflows/` contained only `publish.yml` (Python `3.12` on release publish). Added [`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml) for Python `3.9`–`3.14` matrix testing and clean-venv wheel/sdist checks.
 2. **Overclaimed Python 3.9 runtime testing in `README.md`**: Line 33 previously stated `"supported and tested on Python 3.9, 3.10, 3.11, 3.12, 3.13, and 3.14"`. Updated to honestly reflect Python `3.14` runtime verification, static Python `3.9` checks, and the CI matrix.
 3. **Missing opt-in optimizer documentation in `README.md`**: Compiler flags omitted `-O, --optimize`, `--no-fold-constants`, `--no-validate`, and `--mindustry`, and the Python API snippet did not state that `optimize=False` is the default and `optimize=True` is opt-in. Added all of these.
 4. **Stale test count in `README.md`**: Updated `"1,300+ Automated Tests"` to `"2,200+ Automated Tests"`.
@@ -114,7 +114,7 @@ Built twice in isolated environments via `python -m build` with `SOURCE_DATE_EPO
 
 ### Release Blockers (Must Clear Before Publishing `0.9.0`)
 1. **Uncommitted working tree**: Milestones R, S, T, U, and V changes are uncommitted/unstaged. Review and commit them locally before tagging `v0.9.0`.
-2. **No Python 3.9–3.13 runtime run yet**: Only Python `3.14.10` was runtime-tested locally. Push to a branch/PR (when ready) so [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on Python `3.9`–`3.14`, and run `twine check --strict` and `check-wheel-contents` (already configured in `publish.yml`).
+2. **No Python 3.9–3.13 runtime run yet**: Only Python `3.14.10` was runtime-tested locally. Push to a branch/PR (when ready) so [`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml) runs on Python `3.9`–`3.14`, and run `twine check --strict` and `check-wheel-contents` (already configured in `publish.yml`).
 3. **Clean `dist/` before any local build/upload**: Remove or bypass the stale gitignored `dist/mlog_py-0.8.0-py3-none-any.whl` before running local publishing checks.
 
 ### Non-Blocking Known Limitations
@@ -131,8 +131,8 @@ Built twice in isolated environments via `python -m build` with `SOURCE_DATE_EPO
 
 1. Review the uncommitted diff (`Milestones R–V`) and verify `docs/RELEASE_NOTES_0.9.0.md` and `CHANGELOG.md`.
 2. Commit Milestones R–V in logical commits (or a release commit) on `main`.
-3. Push `main` (when authorized) and confirm [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) passes on **all** Python versions `3.9`–`3.14`.
+3. Push `main` (when authorized) and confirm [`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml) passes on **all** Python versions `3.9`–`3.14`.
 4. Confirm a clean checkout has no stale `dist/` artifacts.
 5. Create and push annotated tag `v0.9.0` and publish the GitHub Release using `docs/RELEASE_NOTES_0.9.0.md`.
-6. Let [`.github/workflows/publish.yml`](../.github/workflows/publish.yml) build, run `twine check --strict`, `check-wheel-contents`, clean-venv smoke test, and publish via PyPI Trusted Publishing (OIDC).
+6. Let [`.github/workflows/publish.yml`](../../../.github/workflows/publish.yml) build, run `twine check --strict`, `check-wheel-contents`, clean-venv smoke test, and publish via PyPI Trusted Publishing (OIDC).
 7. After PyPI publication, verify `pip install mlog-py==0.9.0` in a fresh virtualenv.

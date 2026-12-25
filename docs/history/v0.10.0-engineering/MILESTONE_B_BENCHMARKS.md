@@ -86,22 +86,22 @@ All workloads were compiled against baseline `3fa950c` and Milestone B under ide
 ## 4. Regression Coverage & Verification Results
 
 ### New Test Suites Added
-- [`tests/test_milestone_b_codegen.py`](../tests/test_milestone_b_codegen.py) (19 unit tests):
+- [`tests/test_milestone_b_codegen.py`](../../../tests/test_milestone_b_codegen.py) (19 unit tests):
   - B1: negative ints/floats/`-0`/`-0.0`, arithmetic/precedence, negative `range()` steps, nested unary (`-(-5)`, `-(-(-5))`, `~(-5)`), `-2**63` (`op shl` & `op pow`), `-9223372036854775807`, `-9223372036854775809` rejection, dynamic `-x`, decompiler roundtrip.
   - B2: numeric/bool/`None`/`IntEnum` constant branches, `""` / `not ""` string truthiness preservation in `if` and `while`, `while False`/`0`/`None` with `else`, nested `if/elif` inside loops, short-circuit `0 and f()` vs side-effecting `f() and 0`, non-finite float preservation.
   - B3: dead jump elimination after `return`, `break`, `continue`, `stop()`, `end()`, nested CFG (both branches terminate vs single branch terminates), user-function call return-label preservation, `while True` with `continue` + `break`, decompiler roundtrip.
-- [`tests/test_milestone_b_jvm.py`](../tests/test_milestone_b_jvm.py) (9 Mindustry `v160.7` JVM differential tests, registered in `run_tests.py`):
+- [`tests/test_milestone_b_jvm.py`](../../../tests/test_milestone_b_jvm.py) (9 Mindustry `v160.7` JVM differential tests, registered in `run_tests.py`):
   - B1: negative literals & arithmetic parity (`fold_constants=True` vs `False`), negative `range()` steps, signed 64-bit boundary differential tests (`-9223372036854775808`, `-2**63`, `-9223372036854775807`, `-9007199254740991`).
   - B2: Mindustry `""` string truthiness (`if ""`, `if not ""`, `while ""`, `while not ""`), numeric/`bool`/`None`/`IntEnum` branches, side-effecting conditions.
   - B3: nested `if/elif/break/continue` loops + `BlockArray` memory & decompiler roundtrip on JVM, nested `return` + function calls + decompiler roundtrip on JVM, `stop()`/`end()`/`while True` + halt state & decompiler roundtrip on JVM.
 
 ### Existing Test Updates (Intentional Codegen Improvements)
-- [`tests/test_constant_folding.py`](../tests/test_constant_folding.py): updated `test_standalone_unary_minus_and_invert_preserved` (`set x -5`, keeping `-z` dynamic) and `TestConstantBranchFolding` (verified folded when `fold_constants=True` and preserved when `fold_constants=False`).
-- [`tests/test_array.py`](../tests/test_array.py): updated `test_float_array_declaration` (`write -0.001 cell1 10`).
-- [`tests/test_bitwise_support.py`](../tests/test_bitwise_support.py): updated `test_negative_numbers` (`op not res -5 0`, keeping `~(-x)` dynamic check).
-- [`tests/test_p8_remediation.py`](../tests/test_p8_remediation.py): updated `while False` / `while 0` tests (verified folded when `fold_constants=True`, guard preserved when `fold_constants=False`) and `test_nested_while_loops` / `test_while_true_with_else_block` (pruned dead `jump 0 always 0 0` after `break`).
-- [`tests/test_decompiler_phase2.py`](../tests/test_decompiler_phase2.py): updated `test_multiple_breaks_and_continues_in_elif_chain` to verify structured `if ... continue / break` recovery and byte-identical recompile roundtrip.
-- [`tests/test_loop_jvm_differential.py`](../tests/test_loop_jvm_differential.py): updated `while_false` subtest to assert `set s 5` with zero jumps.
+- [`tests/test_constant_folding.py`](../../../tests/test_constant_folding.py): updated `test_standalone_unary_minus_and_invert_preserved` (`set x -5`, keeping `-z` dynamic) and `TestConstantBranchFolding` (verified folded when `fold_constants=True` and preserved when `fold_constants=False`).
+- [`tests/test_array.py`](../../../tests/test_array.py): updated `test_float_array_declaration` (`write -0.001 cell1 10`).
+- [`tests/test_bitwise_support.py`](../../../tests/test_bitwise_support.py): updated `test_negative_numbers` (`op not res -5 0`, keeping `~(-x)` dynamic check).
+- [`tests/test_p8_remediation.py`](../../../tests/test_p8_remediation.py): updated `while False` / `while 0` tests (verified folded when `fold_constants=True`, guard preserved when `fold_constants=False`) and `test_nested_while_loops` / `test_while_true_with_else_block` (pruned dead `jump 0 always 0 0` after `break`).
+- [`tests/test_decompiler_phase2.py`](../../../tests/test_decompiler_phase2.py): updated `test_multiple_breaks_and_continues_in_elif_chain` to verify structured `if ... continue / break` recovery and byte-identical recompile roundtrip.
+- [`tests/test_loop_jvm_differential.py`](../../../tests/test_loop_jvm_differential.py): updated `while_false` subtest to assert `set s 5` with zero jumps.
 
 ### Verification Summary
 - `diff -q mlog/compiler.py src/compiler.py`: **Pass (`SYNC_OK`)**

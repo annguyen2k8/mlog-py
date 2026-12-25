@@ -91,7 +91,7 @@ Existing optimizer-related test files:
 
 ## R2 — Differential Execution Harness
 
-Added [`tests/optimizer_diff_harness.py`](../tests/optimizer_diff_harness.py), reusing `ExecutionTraceHarness` (`TRACE` mode on Mindustry v160.7 `LExecutor` via `MindustryHarness`).
+Added [`tests/optimizer_diff_harness.py`](../../../tests/optimizer_diff_harness.py), reusing `ExecutionTraceHarness` (`TRACE` mode on Mindustry v160.7 `LExecutor` via `MindustryHarness`).
 
 - Compiles identical Python source with `compile_py(..., optimize=False)` and `compile_py(..., optimize=True)`.
 - Compares:
@@ -108,7 +108,7 @@ Added [`tests/optimizer_diff_harness.py`](../tests/optimizer_diff_harness.py), r
 
 ## R3 — Differential Corpus
 
-Added [`tests/optimizer_corpus.py`](../tests/optimizer_corpus.py), [`tests/test_milestone_r_optimizer.py`](../tests/test_milestone_r_optimizer.py), and [`tests/test_milestone_r_jvm.py`](../tests/test_milestone_r_jvm.py) (registered in `run_tests.py` under `JVM_TEST_MODULES`).
+Added [`tests/optimizer_corpus.py`](../../../tests/optimizer_corpus.py), [`tests/test_milestone_r_optimizer.py`](../../../tests/test_milestone_r_optimizer.py), and [`tests/test_milestone_r_jvm.py`](../../../tests/test_milestone_r_jvm.py) (registered in `run_tests.py` under `JVM_TEST_MODULES`).
 
 ### Corpus Composition & Results
 

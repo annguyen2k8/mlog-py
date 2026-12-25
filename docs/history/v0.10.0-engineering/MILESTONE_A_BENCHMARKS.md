@@ -99,10 +99,10 @@ All benchmarks were executed with identical workloads and harness settings (`ipt
 ## 4. Regression Coverage & Verification Results
 
 ### New Test Suites Added
-- [`tests/test_milestone_a_codegen.py`](../tests/test_milestone_a_codegen.py) (16 unit tests):
+- [`tests/test_milestone_a_codegen.py`](../../../tests/test_milestone_a_codegen.py) (16 unit tests):
   - A1: empty-array rejection, single-element (`1`), unrolled (`4`), post-test boundary (`5`), non-zero `base_offset`, dynamic `fill()` expression evaluated once, decompiler round-trip.
   - A2: direct-target `return` (literals, vars, expressions), non-aliasing `BoolOp`, CRIT-02 aliasing `BoolOp`, `LocalArray` element aliasing `BoolOp`, user-call-in-tail `BoolOp`, `Vars.counter` protection, call-arg self-set elimination, aliased call-arg temp protection, recursion rejection.
-- [`tests/test_milestone_a_jvm.py`](../tests/test_milestone_a_jvm.py) (10 Mindustry `v160.7` JVM differential tests, registered in `run_tests.py`):
+- [`tests/test_milestone_a_jvm.py`](../../../tests/test_milestone_a_jvm.py) (10 Mindustry `v160.7` JVM differential tests, registered in `run_tests.py`):
   - A1: sizes `1, 4, 5, 16, 64`, non-zero `base_offset` neighbor isolation, zero-iteration dynamic guard around `fill()`, nested loops + dynamic `fill()`, full 512-slot `bank1` fill.
   - A2: nested multi-function returns, swapped/aliased call arguments (`diff(b + 1, a + 2)`), nested `BoolOp` short-circuit side effects + CRIT-02 global-read protection + `LocalArray` element aliasing (`arr[0] = (arr[0] > 5) and (arr[0] + 1)`).
 

@@ -1,7 +1,7 @@
 # Release Readiness Assessment (`mlog-py` v0.9.0)
 
 **Assessment Date**: 2026-12-10
-**Target Version**: `0.9.0` (from [`pyproject.toml`](../pyproject.toml), unchanged)
+**Target Version**: `0.9.0` (from [`pyproject.toml`](../../../pyproject.toml), unchanged)
 **Verdict**: **Ready with limitations**
 
 `mlog-py` is ready for release as `0.9.0` with clearly documented limitations. All public APIs, generated `.pyi` stubs, PEP 561 `py.typed` metadata, clean-wheel installation outside the repository, CLI entrypoints (`mlog`, `mlog-py`, `python -m mlog`), examples, and static content analysis/verification suites pass without regressions. The limitations below are non-blocking and either stem from unverified interpreter/tool matrices in this local environment or pre-existing compiler/decompiler baseline items.

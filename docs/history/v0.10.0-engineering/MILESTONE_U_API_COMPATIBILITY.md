@@ -120,7 +120,7 @@ Automated snapshot comparison of `beacb58` (`origin/main`) against current HEAD 
 
 ## U5 — Compatibility Regression Suite
 
-Added [`tests/test_milestone_u_compat.py`](../tests/test_milestone_u_compat.py) (**12 tests**):
+Added [`tests/test_milestone_u_compat.py`](../../../tests/test_milestone_u_compat.py) (**12 tests**):
 
 - Public signatures, defaults, keyword-only markers, and canonical import paths (`compile_py`, `decompile`, `decompile_with_source_map`, `MlogValidator`, `IROptimizerPipeline`, `PassThroughOptimizer`, `SourceLocation`, `SourceMap`, `MlogParser`).
 - Generated stub freshness (`generate_pyi`, `generate_registry_pyi`, `generate_content_pyi`) and `__all__` parity.

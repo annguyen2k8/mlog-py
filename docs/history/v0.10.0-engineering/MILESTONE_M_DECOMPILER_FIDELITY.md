@@ -91,9 +91,9 @@ The audit uncovered and fixed **11 concrete semantic, syntax, and provenance def
 
 ### 6.1 Added Regression Tests
 
-- [`tests/test_milestone_m_decompiler_fidelity.py`](../tests/test_milestone_m_decompiler_fidelity.py): 11 pure-Python tests covering expression precedence, chained comparisons, string escapes, MLOG color literals, keyword/hyphenated identifiers, float `emod` folding, header-exit+conditional-latch loops, `stop_address + 1` guards, `for ... else` multi-exit loops, terminal `stop` preservation, preamble-gap preservation, and all 32 corpus files across `content_aware={False, True}` × `debug={False, True}` + `SourceMap` JSON round-trip.
-- [`tests/test_milestone_m_jvm.py`](../tests/test_milestone_m_jvm.py): 4 Mindustry `v160.7` JVM differential test methods covering all new regression cases and full differential parity across all 30 non-recursive corpus files under both `content_aware=False` and `content_aware=True` (60 corpus JVM round-trips + edge-case JVM round-trips).
-- [`run_tests.py`](../run_tests.py): Registered `test_milestone_m_jvm` in `JVM_TEST_MODULES`.
+- [`tests/test_milestone_m_decompiler_fidelity.py`](../../../tests/test_milestone_m_decompiler_fidelity.py): 11 pure-Python tests covering expression precedence, chained comparisons, string escapes, MLOG color literals, keyword/hyphenated identifiers, float `emod` folding, header-exit+conditional-latch loops, `stop_address + 1` guards, `for ... else` multi-exit loops, terminal `stop` preservation, preamble-gap preservation, and all 32 corpus files across `content_aware={False, True}` × `debug={False, True}` + `SourceMap` JSON round-trip.
+- [`tests/test_milestone_m_jvm.py`](../../../tests/test_milestone_m_jvm.py): 4 Mindustry `v160.7` JVM differential test methods covering all new regression cases and full differential parity across all 30 non-recursive corpus files under both `content_aware=False` and `content_aware=True` (60 corpus JVM round-trips + edge-case JVM round-trips).
+- [`run_tests.py`](../../../run_tests.py): Registered `test_milestone_m_jvm` in `JVM_TEST_MODULES`.
 
 ### 6.2 Corpus Coverage (32 `.mlog` files)
 

@@ -55,15 +55,15 @@ transform_comments_to_print -> parse_and_validate -> Compiler (AST -> IR, Consta
 
 Reused `tests/optimizer_diff_harness.py` and `ExecutionTraceHarness` (`TRACE` mode) with observable checkpoint, IO transition, halted-state, final-state, and idempotence checks preserved unchanged.
 
-- Added `build_cross_feature_cases()` (`6` curated cases) in [`tests/optimizer_corpus.py`](../tests/optimizer_corpus.py) without altering the original `build_corpus()` seed sequence:
+- Added `build_cross_feature_cases()` (`6` curated cases) in [`tests/optimizer_corpus.py`](../../../tests/optimizer_corpus.py) without altering the original `build_corpus()` seed sequence:
   1. `cross_loops_calls_early_return_temps`
   2. `cross_branch_empty_else_self_copy_chain`
   3. `cross_block_array_loop_funcs_raw`
   4. `cross_content_aware_branch_func_temps`
   5. `cross_raw_barrier_mixed_temps_jumps`
   6. `cross_counter_and_temp_bailout_with_funcs` (intentional bailout)
-- Added [`tests/test_milestone_s_optimizer.py`](../tests/test_milestone_s_optimizer.py) (`8` pure-Python tests): default `optimize=False`, full `src/` ↔ `mlog/` mirror check, Rule 3 chained folding + safety guards (`multi_def`, intervening user write, `op rand`), timeout-fails-loudly mock test, cross-feature multi-pass activation & idempotence, `SourceLocation` preservation, and dual-mode `SourceMap` coverage.
-- Added [`tests/test_milestone_s_jvm.py`](../tests/test_milestone_s_jvm.py) (`4` JVM tests, registered in `run_tests.py` under `JVM_TEST_MODULES`):
+- Added [`tests/test_milestone_s_optimizer.py`](../../../tests/test_milestone_s_optimizer.py) (`8` pure-Python tests): default `optimize=False`, full `src/` ↔ `mlog/` mirror check, Rule 3 chained folding + safety guards (`multi_def`, intervening user write, `op rand`), timeout-fails-loudly mock test, cross-feature multi-pass activation & idempotence, `SourceLocation` preservation, and dual-mode `SourceMap` coverage.
+- Added [`tests/test_milestone_s_jvm.py`](../../../tests/test_milestone_s_jvm.py) (`4` JVM tests, registered in `run_tests.py` under `JVM_TEST_MODULES`):
   - Live `radar` `sortOrder` runtime differentiation using existing `turret1` + `near_enemy_unit` + `mid_enemy_unit` fixtures (`order=1 -> tx=51.875`, `order=0 -> tx=53.75`).
   - `6` cross-feature curated cases + `30` new deterministic seeded cases (`20261283`–`20261312`).
   - `3` direct-IR chained Rule 3 folding JVM trace cases (`op_chain`, `read_chain`, `chain_with_intervening_user_write`).

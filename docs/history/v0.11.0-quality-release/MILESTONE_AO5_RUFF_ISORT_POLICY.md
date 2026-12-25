@@ -6,7 +6,7 @@
 - **Python Support**: `requires-python = ">=3.9"` (CI matrix 3.9–3.14; zero runtime dependencies)
 - **Tools**: Ruff `0.17.6`, `isort 9.0.2 (compiled no)`, Python `3.14.10`
 - **Scope**: Configuration-only linting policy milestone. No runtime behavior, public API, generated `.pyi` stub, or mass autofix changes were made.
-- **Outcome**: Reproducible `[tool.ruff]` and `[tool.isort]` contract added to [`pyproject.toml`](../pyproject.toml). Exact `141/141` parity verified between Ruff `I001` and `isort --check-only .`. Remaining violations are cataloged honestly without artificial suppression.
+- **Outcome**: Reproducible `[tool.ruff]` and `[tool.isort]` contract added to [`pyproject.toml`](../../../pyproject.toml). Exact `141/141` parity verified between Ruff `I001` and `isort --check-only .`. Remaining violations are cataloged honestly without artificial suppression.
 
 ---
 
@@ -120,7 +120,7 @@ Ruff `0.17.6` enables **407 rules** by default and infers `target-version = 3.9`
 
 ## 3. Final Ruff & isort Policy (`pyproject.toml`)
 
-Added to [`pyproject.toml`](../pyproject.toml):
+Added to [`pyproject.toml`](../../../pyproject.toml):
 
 - `[tool.ruff]`:
   - `target-version = "py39"`, `line-length = 88`
