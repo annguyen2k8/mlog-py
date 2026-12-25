@@ -58,7 +58,7 @@ Sources:
 - OpenCode V2 instructions documentation:
   <https://opencode.ai/v2/docs/instructions/>
 - Local Antigravity `agy-customizations` skill docs at
-  `C:\Users\Admin\.gemini\antigravity-cli\builtin\skills\agy-customizations\`
+  `~/.gemini/antigravity-cli/builtin/skills/agy-customizations/`
 - The live CLIs in this workspace; see [Verification](#verification).
 
 ## Workflow
@@ -158,15 +158,15 @@ Run the full project suite before finishing a code task:
 python run_tests.py --all
 ```
 
-### Verified results
+### Initial setup verification (2026-10-31)
 
-Latest verification on 2026-10-31 with `agy` 1.4.12 and `opencode` 2.2.0:
+Initial verification on 2026-10-31 with `agy` 1.4.12 and `opencode` 2.2.0 (see [`.agents/memory/handoff.md`](../.agents/memory/handoff.md) for the latest suite counts):
 
 | Check | Result |
 | --- | --- |
 | `python -m unittest tests.test_agent_memory -v` | 6/6 passed |
-| `python run_tests.py --all` | 1,309/1,309 passed |
-| `python -m src.metadata` | Stubs regenerated without a diff |
+| `python run_tests.py --all` | 1,309/1,309 passed (at setup time) |
+| `python -m mlog.metadata` | Stubs regenerated without a diff |
 | OpenCode fresh-session load | Auto-loaded `AGENTS.md`; read the handoff |
 | Antigravity print-mode load | Auto-loaded `AGENTS.md`; read the handoff |
 | Controlled memory write (both CLIs) | Passed; scratch file removed |

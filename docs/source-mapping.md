@@ -55,7 +55,7 @@ example, `jump(5, "greaterThan", a, 0)` recompiles byte-for-byte. Using Python
 
 ## 3. Bi-Directional Lookup API
 
-The `SourceMap` object (`src/decompiler/sourcemap.py`) provides constant-time $O(1)$ bi-directional querying:
+The `SourceMap` object (`mlog/decompiler/sourcemap.py`, mirrored in `src/decompiler/sourcemap.py`) provides constant-time $O(1)$ bi-directional querying:
 
 ```python
 from mlog import decompile_with_source_map

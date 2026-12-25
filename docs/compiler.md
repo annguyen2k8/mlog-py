@@ -14,7 +14,7 @@ The compiler targets a strict, strongly-typed subset of Python designed for Mind
 | **Arithmetic** | `+`, `-`, `*`, `/`, `//`, `%`, `**` | `op add`, `op sub`, `op mul`, `op div`, `op idiv`, `op emod`, `op pow` |
 | **Bitwise Operators** | `&`, `\|`, `^`, `~`, `<<`, `>>` | `op and`, `op or`, `op xor`, `op not`, `op shl`, `op shr` |
 | **Math Functions** | `min(a, b)`, `max(a, b)` | `op min dest a b`, `op max dest a b` |
-| **Comparisons** | `==`, `!=`, `<`, `<=`, `>`, `>=` | `op equal`, `op notEqual`, `op lessThan`, `op lessThanEq` |
+| **Comparisons** | `==`, `!=`, `<`, `<=`, `>`, `>=`, `is`, `is not`, chained `a < b < c` | `op equal`, `op notEqual`, `op lessThan`, `op strictEqual`, short-circuit chained jumps |
 | **Boolean Logic** | `and`, `or`, `not` | Short-circuit conditional jumps |
 | **Ternary Operator** | `a if cond else b`, `select(...)` | `select dest op comp0 comp1 a b` or short-circuit jumps |
 | **Color Operations** | `packcolor(r, g, b, a)`, `unpackcolor(r, g, b, a, col)`, `r, g, b, a = unpackcolor(col)` | `packcolor dest r g b a`, `unpackcolor r g b a col` |
@@ -72,7 +72,7 @@ arr_bool[0] = True
       - In runtime Python emulation, reading an element returns `bool` (`True` or `False`). If memory contains a value other than `0` or `1` (e.g. from foreign processor memory corruption or raw `write`), runtime emulation strictly raises `ValueError`.
       - In compiled MLog, reading emits zero-overhead `read dest cell addr` without redundant normalization. If foreign data like `42` exists in the cell, MLog truthiness (`if arr[i]:` testing `!= 0`) evaluates to true, while exact equality (`if arr[i] == True:` testing `== 1`) evaluates to false.
   - Array indices (`arr[i]`): must always be integer slots (`0 <= i < size`) regardless of `dtype`.
-- **Static Allocator (`src/allocator.py`)**:
+- **Static Allocator (`mlog/allocator.py`, mirrored in `src/allocator.py`)**:
   - Allocates non-overlapping contiguous slices in independent address spaces per block.
   - Slices are packed starting at offset `0`. Subsequent arrays on the same block advance the offset.
   - Enforces total allocated size $\le$ block capacity; raises compile-time errors if capacity is exceeded.
@@ -761,7 +761,7 @@ from mlog import printchar, format, print, printflush
 
 # 1. Character and emoji output (printchar)
 printchar(65)                                # Emits: printchar 65 (appends 'A')
-printchar(Items.copper)                      # Emits: printchar @copper (appends copper icon)
+printchar(Items.COPPER)                      # Emits: printchar @copper (appends copper icon)
 
 # 2. Print buffer placeholder replacement (format)
 print("Items: {0}, Energy: {1}")
@@ -820,6 +820,14 @@ if state == State.MINING:
   - Undefined member references (e.g. `State.UNKNOWN`) trigger compile-time `CompileError`.
   - Duplicate member names within the same enum raise compile-time validation errors.
 
+### Native Chained Comparisons (`a < b < c`)
+
+Arbitrary-length Python comparison chains (`len(ops) >= 2`) are supported natively in both condition contexts (`if 0 < x < 10:`, `while lo <= i < hi:`) and value contexts (`ok = a < b < c`, ternaries, negated chains, and aliased targets like `a = a < b < c`):
+
+- **Left-to-right, at-most-once, short-circuit evaluation**: Each operand is evaluated at most once in left-to-right order, exiting immediately on the first false comparison.
+- **Mutation & Volatile Operand Snapshotting**: Intermediate operands that may be mutated by a call (`ast.Call`) or start with `@` (volatile registers such as `Vars.time`, `Vars.counter`, or `raw("@...")`) are snapshotted once into a fresh `__tmpN` register before their first comparison use and reused across both adjacent links under both `optimize=False` and `optimize=True`.
+- **Identity Operators**: `is` and `is not` links preserve `strictEqual` semantics (avoiding Mindustry's `0 not null` quirk). Membership operators (`in`, `not in`) remain rejected with `CompileError`.
+
 ---
 
 ## 2. Compilation Pipeline Passes
@@ -837,13 +845,13 @@ Python Source (.py)
  [compiler.py]        AST Lowering to Symbolic IR & Temporary Variable Generation
        │
        ▼
- [optimizer.py]       PassThrough Optimization Interface
+ [optimizer.py]       PassThrough (default) or Opt-In IROptimizerPipeline (-O / optimize=True)
        │
        ▼
  [emitter.py]         Two-Pass Address Resolution (Labels -> Numeric Line Targets)
        │
        ▼
- [validator.py]       Static Grammar & Processor Limits Validation
+ [validator.py]       Direct IR & Processor Limits Validation (validate_ir)
        │
        ▼
  [Mindustry Harness]  Live Mindustry Engine Assembly (LParser & LAssembler)
@@ -852,11 +860,11 @@ Python Source (.py)
 Vanilla MLog (.mlog)
 ```
 
-### Pass 1: AST Parsing & Whitelisting (`src/parser.py`)
+### Pass 1: AST Parsing & Whitelisting (`mlog/parser.py`)
 
-Validates that every AST node belongs to the supported subset. Reports syntax errors with precise source coordinates (`filename:line:col`).
+Validates that every AST node belongs to the supported subset using direct type-dispatch tables. Reports syntax errors with precise source coordinates (`filename:line:col`).
 
-### Pass 2: Compile-Time Constant Folding & Symbolic IR Lowering (`src/compiler.py`)
+### Pass 2: Compile-Time Constant Folding & Symbolic IR Lowering (`mlog/compiler.py`)
 
 #### Compile-Time Constant Folding (`ConstantFolder`)
 
@@ -868,6 +876,7 @@ Before lowering to IR, pure compile-time constant expressions are recursively ev
   - Comparisons: `==`, `!=`, `<`, `<=`, `>`, `>=`
   - Boolean: `and`, `or`, `not`
   - String concatenation: `+` on string literals
+  - Negative numeric literals: `-5`, `-3.14` fold directly to negative literal tokens (except `-2**63`, which emits `op shl dest 1 63` because Mindustry `v160.7` parses `-9223372036854775808` as `null`).
 - **Semantic Preservation (Mindustry & Python Fidelity)**:
   - **Safe Integer Limits**: Restricted to IEEE-754 double precision bounds `[-9007199254740991, 9007199254740991]` (`2^53 - 1`). Larger operations defer to runtime to preserve exact Mindustry engine precision behaviors.
   - **Modulo (`%`)**:
@@ -878,11 +887,13 @@ Before lowering to IR, pure compile-time constant expressions are recursively ev
   - **Division by Zero**: Skipped at compile time and emitted as `op div`/`op idiv` so Mindustry handles IEEE-754 `Infinity`/`NaN` at runtime.
   - **Shift Bounds**: Shift counts `< 0` or `>= 64` are left unfolded to allow standard compiler error validation.
   - **Intrinsics**: `min()` and `max()` function calls are never folded, preserving native `op min` and `op max` instruction dispatch.
-  - **Standalone Literals**: Standalone negative numbers (`-5`) and bitwise inverts (`~5`) preserve native lowering (`op sub 0 5` and `op not 5 0`).
+  - **Bitwise Invert**: Standalone bitwise invert (`~5`) preserves native `op not` lowering.
 - **Array Static Resolution**:
   - `Array("cell1", size=2 * 8)`: Resolves array size statically to 16 before memory allocation.
   - `arr[1 + 2] = 42`: Folds index offset statically to slot 3, eliminating temporary variable creation and enabling static bounds checking.
-- **Strictly No Dead Code Elimination**: Control flow structures (`If`, `While`, `For`) and dead branches are never stripped or pruned; conditional jumps and dead branch bodies remain fully preserved.
+- **Constant Branch Folding & Dead-Jump Pruning**:
+  - When `fold_constants=True`, provably constant numeric/bool/`None` conditions on `if` and `while` compile only the taken branch (skipping dead `while False:` bodies), while string literals (`if "":`) are intentionally **not** folded because Mindustry treats `""` as truthy (`"" != 0`).
+  - Trailing unreachable `jump if_end always 0 0` instructions after branches that unconditionally terminate (`break`, `continue`, `return`, `stop()`, `end()`) are omitted.
 
 #### Symbolic IR Lowering
 
@@ -892,27 +903,35 @@ Lowers AST statements and expressions into symbolic IR nodes (`IRLabel`, `IRSet`
 - **Short-Circuit Evaluation**: Translates `and` / `or` chains into conditional branch ladders:
   - `a and b`: if `a` is false, jumps immediately to end without evaluating `b`.
   - `a or b`: if `a` is true, jumps immediately to then-branch without evaluating `b`.
-- **Loop Scoping**: Maintains loop context stacks so `break` and `continue` jump accurately to the loop's exit label and latch label respectively.
+- **Loop Rotation & Scoping**: Rotates eligible `for`/`while` loops into post-test layout (1 jump per iteration) and maintains loop context stacks so `break` and `continue` jump accurately to the loop's exit and latch labels respectively.
 
-### Pass 3: Optimization Pass (`src/optimizer.py`)
+### Pass 3: Optimization Pass (`mlog/optimizer.py`)
 
-The `PassThroughOptimizer` verifies IR integrity and preserves instruction sequencing and register assignments.
+- **Default (`optimize=False`)**: Runs `PassThroughOptimizer`, preserving exact unoptimized IR instruction sequencing and register assignments.
+- **Opt-In (`optimize=True` / `-O` / `--optimize`)**: Runs `IROptimizerPipeline` (`max_iterations=8`), applying five conservative, Mindustry `v160.7` equivalence-verified passes:
+  1. `SelfCopyEliminationPass` (removes `set x x`)
+  2. `SingleUseTempPropagationPass` (folds single-use `__tmpN` copies within safe observable checkpoints)
+  3. `JumpThreadingPass` (retargets jumps through unconditional trampolines)
+  4. `FallthroughJumpEliminationPass` (removes jumps targeting the immediately following instruction)
+  5. `TempRegisterReusePass` (CFG-liveness register reuse for `__tmpN` temporaries)
 
-### Pass 4: Two-Pass Address Resolution (`src/emitter.py`)
+### Pass 4: Two-Pass Address Resolution (`mlog/emitter.py`)
 
 MLog jump instructions require 0-indexed numeric line numbers, whereas labels occupy 0 slots in the final output:
 
 1. **Pass 1 (Label Table Construction)**: Scans all IR nodes. When encountering an `IRLabel`, records its symbolic name mapped to the current instruction index without incrementing the instruction pointer.
 2. **Pass 2 (Address Substitution)**: Iterates over non-label instructions. Replaces all symbolic jump targets with their resolved integer line targets.
 
-### Pass 5: Static Validation (`src/validator.py`)
+### Pass 5: Static Validation (`mlog/validator.py`)
 
-Validates the emitted MLog against vanilla Mindustry processor constraints:
+`compile_py()` validates emitted IR and label tables directly via `MlogValidator.validate_ir(ir, label_table)` against vanilla Mindustry processor constraints:
 
 - Maximum 1000 instructions per processor.
 - Maximum 500 jump instructions per processor.
 - Maximum 16 arguments/tokens per instruction.
-- Opcode and argument validity checks.
+- Opcode, `select` condition, semicolon, and argument validity checks.
+
+*(All core compiler modules in `mlog/` are mirrored byte-for-byte in `src/` for backward compatibility.)*
 
 ---
 
@@ -932,6 +951,9 @@ mlog-py compile input.py --no-clipboard
 
 # Inspect IR instructions and resolved label table
 mlog-py compile input.py --debug
+
+# Enable opt-in IR optimizer passes (disabled by default)
+mlog-py compile input.py -O -o output.mlog
 
 # Disable compile-time constant folding
 mlog-py compile input.py -o output.mlog --no-fold-constants
@@ -1003,6 +1025,9 @@ print(result.mlog)
 # set x 60
 # print x
 # printflush message1
+
+# Opt-in IR optimizer (optimize=False is the default)
+result_opt = compile_py(python_source, optimize=True)
 
 # Disable constant folding
 result_unfolded = compile_py(python_source, fold_constants=False)

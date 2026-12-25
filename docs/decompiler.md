@@ -41,8 +41,10 @@ Python DSL Source (.py) / SourceMap (.json)
 
 ## 2. Phase 1: Parsing & Control Flow Graph (CFG)
 
-- **Instruction Parsing (`src/decompiler/parser.py`)**: Tokenizes each MLog line into an `MlogInstruction(address, opcode, args, loc)`. Handles string literals with escaped characters, comments, and empty lines.
-- **Basic Block Leader Splitting (`src/decompiler/cfg.py`)**:
+*(Decompiler modules live canonically in `mlog/decompiler/` and are mirrored byte-for-byte in `src/decompiler/`.)*
+
+- **Instruction Parsing (`mlog/decompiler/parser.py`)**: Tokenizes each MLog line into an `MlogInstruction(address, opcode, args, loc)`. Handles string literals with escaped characters, comments, and empty lines; rejects unquoted `;` statement separators and unknown opcodes explicitly.
+- **Basic Block Leader Splitting (`mlog/decompiler/cfg.py`)**:
   Identifies basic block leaders:
   1. Address `0` (entry point).
   2. Any target address of a jump instruction.
@@ -56,8 +58,8 @@ Python DSL Source (.py) / SourceMap (.json)
 
 ## 3. Phase 2: Structured Control Flow
 
-- **Dominance Analysis (`src/decompiler/structurer.py`)**: Computes immediate dominators (`idom`) and dominance frontiers for every basic block.
-- **Natural Loop Detection**: Identifies back-edges $u \to v$ where $v$ dominates $u$.
+- **Dominance Analysis (`mlog/decompiler/structurer.py`)**: Computes immediate dominators (`idom`) and dominance frontiers for every basic block.
+- **Natural Loop Detection**: Identifies back-edges $u \to v$ where $v$ dominates $u$. Loops reconstruct to `WhileNode` (never speculative `ForNode`, because MLog loops may mutate loop variables/bounds or read post-loop values).
   - **Top-tested While Loops (`while cond:`)**: Pure temporary calculations feeding the condition jump are inlined directly into the comparison expression.
   - **Loop Header Side-Effects**: When a loop header contains I/O operations (`read`, `sensor`, `getlink`), the loop is safely structured as `while True:` where the pre-instructions execute first, followed by `if exit_cond: break`, ensuring exact execution order without undefined variable access.
   - **Bottom-tested Loops (`do-while`)**: When the condition check occurs at the latch back-edge, the body statements are scoped up to `latch_block.end_address`, and the latch is cleanly emitted as `if not (latch_cond): break`.
@@ -74,7 +76,7 @@ Python DSL Source (.py) / SourceMap (.json)
 
 ## 4. Phase 3: Expression & Dataflow Recovery
 
-- **Scoped Use-Def Analysis (`src/decompiler/dataflow.py`)**:
+- **Scoped Use-Def Analysis (`mlog/decompiler/dataflow.py`)**:
   Tracks definitions and usages of variables within structured basic block scopes.
 - **Loop Invariant Safety**:
   Guarantees that variables modified inside a `WhileNode` body are never inlined into `WhileNode.condition_expr` or folded out of the loop scope.
@@ -85,7 +87,7 @@ Python DSL Source (.py) / SourceMap (.json)
   3. The use occurs within the same structured scope without intervening redefinitions or side-effects.
 - **Alias Simplification & Constant Folding**:
   Eliminates redundant variable-to-variable aliases (`b = g`) and folds constant operations automatically while strictly respecting Mindustry arithmetic semantics and IEEE-754 limits.
-- **Expression IR (`src/decompiler/expression.py`)**:
+- **Expression IR (`mlog/decompiler/expression.py`)**:
   Builds nested `BinaryOpNode`, `UnaryOpNode`, and `CallNode` expression trees with proper operator precedence and minimal parenthesization.
 - **Safe Multi-Use Preservation**:
   Variables used multiple times or modified across basic blocks remain explicit assignments (`AssignNode`) to protect against side-effect corruption.
@@ -94,18 +96,18 @@ Python DSL Source (.py) / SourceMap (.json)
 
 ## 5. Phase 4: Function & Procedure Recovery
 
-- **Boundary Analysis (`src/decompiler/function_analyzer.py`)**:
+- **Boundary Analysis (`mlog/decompiler/function_analyzer.py`)**:
   Scans whole-program CFG for calling conventions:
   - Function entry points jumped to from multiple distinct call sites.
   - Return address conventions (`set @counter __ret_addr` or `jump __ret_addr`).
   - Parameter bindings preceding the call jump.
   - Return value recovery from return register assignments (`set __retval_fn ...`).
-- **Whole-Program Structuring (`src/decompiler/function_ir.py`)**:
+- **Whole-Program Structuring (`mlog/decompiler/function_ir.py`)**:
   Emits `FunctionDef` blocks with typed parameter lists and `ReturnNode` statements, isolating top-level script statements from procedure bodies.
 
 ---
 
-## 5.5. Phase 3.5: Reserved-Identifier Normalization (`src/decompiler/naming.py`)
+## 5.5. Phase 3.5: Reserved-Identifier Normalization (`mlog/decompiler/naming.py`)
 
 The compiler allocates scratch registers named `__tmp0`, `__tmp1`, ... and the parser
 rejects those names in user source (`Compiler.format_name`). When Phase 3 cannot prove a
@@ -127,7 +129,7 @@ operand of the structured tree:
 
 ## 6. Phase 5: Semantic Argument Recovery
 
-- Categorizes instruction arguments into 6 distinct semantic roles using the Single Source of Truth (`src/metadata.py`).
+- Categorizes instruction arguments into 6 distinct semantic roles using the Single Source of Truth (`mlog/metadata.py`, mirrored in `src/metadata.py`).
 - Emits physical hardware links as string literals (`"cell1"`, `"display1"`) to prevent Python `NameError` exceptions.
 - See [semantic-arguments.md](semantic-arguments.md) for full specification.
 - For instruction-to-source provenance tracking (Phase 4.5), see [source-mapping.md](source-mapping.md).

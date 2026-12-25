@@ -1,6 +1,6 @@
 # Upstream Mindustry Update & Synchronization Guide
 
-This guide describes the standard procedure for auditing, updating, and synchronizing `mlog-py` whenever **Mindustry** releases a new upstream version (e.g., updating from `v146` to `v147`, or from `v160.x` to `v161+`).
+This guide describes the standard procedure for auditing, updating, and synchronizing `mlog-py` whenever **Mindustry** releases a new upstream version (e.g., evaluating `v160.9` or `v161+` against the `v160.7` baseline codified in [ADR-006](adr/0006-mindustry-baseline-policy.md)).
 
 ---
 
@@ -11,7 +11,7 @@ This guide describes the standard procedure for auditing, updating, and synchron
 - **Test Harness**: `tools/harness/MindustryHarness.java` compiles independently into `build/` and runs via Java.
 - **Engine Classes**: Discovered from compiled Mindustry core classes (for example `../Mindustry-source/core/build/classes/java/main`).
 - **Arc Dependencies**: Discovered from a local Arc checkout, its `build/libs` jars, the Gradle cache (`~/.gradle/caches/.../com.github.Anuken.Arc`), or explicit paths.
-- **Validator & Runner**: `src/mindustry_validator.py` (`validate_with_mindustry` & `run_with_mindustry`) invokes the actual Mindustry engine to verify assembly syntax and execute runtime instructions in `LExecutor`.
+- **Validator & Runner**: `mlog/mindustry_validator.py` & `mlog/mindustry_discovery.py` (mirrored in `src/`) invoke the actual Mindustry engine to verify assembly syntax and execute runtime instructions in `LExecutor`.
 
 Discovery is shared by the validator and `tools/build_harness.py` and runs in this order:
 
@@ -81,22 +81,22 @@ git diff <old_tag> <new_tag> -- core/src/mindustry/logic/
 
 ### Step 4: Synchronize Changes in `mlog-py` (If Applicable)
 
-Depending on the nature of the upstream changes, update the relevant modules:
+Depending on the nature of the upstream changes, update the relevant modules in `mlog/` and synchronize them byte-for-byte to `src/`:
 
 1. **New Content & Enums (Units, Items, Liquids, Sensor/Control Properties, Teams)**:
-   - Update the corresponding enums in `src/mlog_registry.py`.
+   - Update `mlog/extract_registry.py` / `mlog/mlog_registry.py` (and `mlog/extract_content.py` for `mlog.content`).
 2. **New Opcodes or Instruction Syntax**:
-   - Add the definition to the Single Source of Truth: `src/metadata.py`.
-   - Regenerate IDE typing stubs (`mlog.pyi`):
+   - Add the definition to the Single Source of Truth: `mlog/metadata.py` (mirrored in `src/metadata.py`).
+   - Regenerate all 7 IDE typing stubs:
 
      ```bash
      python3 -m mlog.metadata
      ```
 
-   - Update the Compiler (AST $\to$ IR lowering): `src/compiler.py`.
-   - Update the Decompiler (IR $\to$ Python structured recovery): `src/decompiler/`.
+   - Update the Compiler (AST $\to$ IR lowering): `mlog/compiler.py` (and `src/compiler.py`).
+   - Update the Decompiler (IR $\to$ Python structured recovery): `mlog/decompiler/` (and `src/decompiler/`).
 3. **Add Validation & Regression Tests**:
-   - Add unit tests, round-trip tests, and engine execution assertions in `tests/`.
+   - Add unit tests, round-trip tests, and engine execution assertions in `tests/`. See [ADR-006](adr/0006-mindustry-baseline-policy.md) for the mandatory baseline-promotion checklist before changing `MINDUSTRY_VERSION`.
 
 ### Step 5: Run the Full Test Suite
 

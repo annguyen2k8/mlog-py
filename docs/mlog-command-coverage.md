@@ -3,7 +3,7 @@
 This document provides a comprehensive audit and cross-reference between:
 1. **Mindustry Logic Editor User Interface ("Add" menu)** (`LogicDialog.java` & `bundle.properties`).
 2. **Mindustry Core Engine Source** (`Mindustry/core/src/mindustry/logic/` including `LStatements.java`, `LExecutor.java`, `LogicIO.java`, `LAccess.java`, `LogicOp.java`, `ConditionOp.java`, `LUnitControl.java`, etc.).
-3. **mlog-py Compiler, Decompiler & DSL** (`src/compiler.py`, `src/metadata.py`, `src/mlog_registry.py`, `src/validator.py`, and the test suite in `tests/`).
+3. **mlog-py Compiler, Decompiler & DSL** (`mlog/compiler.py`, `mlog/metadata.py`, `mlog/mlog_registry.py`, `mlog/validator.py` — mirrored byte-for-byte in `src/` — and the test suite in `tests/`).
 
 ---
 
@@ -215,7 +215,7 @@ flowchart TD
 
 ### 3.1. 45 `LogicOp` Operations (`LogicOp.java`)
 
-All 45 `LogicOp` mathematical and bitwise operations are registered in `REG_LOGIC_OPS` (`src/mlog_registry.py`). They are accessed via:
+All 45 `LogicOp` mathematical and bitwise operations are registered in `REG_LOGIC_OPS` (`mlog/mlog_registry.py`, mirrored in `src/mlog_registry.py`). They are accessed via:
 - **Level 1 (Pythonic Operators)**: Standard Python syntax (`+`, `-`, `*`, `//`, `&`, `|`, `^`, `~`, `<<`, `>>`, `min()`, `max()`).
 - **Level 2 (Intrinsic `op()` & Namespace `op.<method>`)**: Direct intrinsic call `dest = op("name", a, b)` or `op.<method>(...)` for operations lacking direct Python equivalents (e.g. `angle`, `noise`, `len`).
 

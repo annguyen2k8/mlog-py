@@ -273,7 +273,7 @@ mlog-py/
 │   ├── metadata.py      # Single Source of Truth (SSOT)
 │   ├── content/         # Mindustry v160.7 static Content API
 │   └── decompiler/      # Decompiler pipeline (CFG, structurer, dataflow)
-├── src/                 # Backward-compatibility import shim
+├── src/                 # Backward-compatibility forwarding shim & synchronized mirror (excluded from wheel)
 ├── pyproject.toml       # Package metadata and build configuration
 ├── docs/                # Technical documentation and specifications
 ├── examples/            # Paired compiler and decompiler examples
@@ -432,21 +432,23 @@ Agents working in this repository should read [`AGENTS.md`](AGENTS.md) and [`.ag
 
 ## Technical Documentation
 
-Detailed architecture specifications are available in [`docs/`](docs/):
+Detailed architecture specifications, decisions, and governance are available in [`docs/`](docs/) (see [`docs/DOCUMENTATION_STRUCTURE.md`](docs/DOCUMENTATION_STRUCTURE.md)):
 
-- [Architecture Overview](docs/architecture.md): End-to-end compiler and decompiler architecture.
-- [Compiler Specification](docs/compiler.md): AST lowering, IR instructions, and label resolution.
-- [Decompiler Specification](docs/decompiler.md): CFG reconstruction, structuring, and function recovery.
+- [Documentation Structure & Governance](docs/DOCUMENTATION_STRUCTURE.md): Hierarchy, authoritative docs, and historical archive rules.
+- [Development Strategy & Branch Plan](docs/DEVELOPMENT_STRATEGY.md): Verified architecture, feature backlog, technical debt, and branch roadmap.
+- [Documentation Audit](docs/DOCUMENTATION_AUDIT.md): Complete repository documentation inventory and reconciliation record.
+- [Architecture Overview](docs/architecture.md): End-to-end compiler, optimizer, decompiler, and content architecture.
+- [Compiler Specification](docs/compiler.md): AST lowering, constant folding, chained comparisons, IR optimizer, and label resolution.
+- [Decompiler Specification](docs/decompiler.md): CFG reconstruction, structuring, dataflow, and function recovery.
 - [Semantic Argument Recovery](docs/semantic-arguments.md): Hardware link detection and quoting rules.
 - [Source Mapping](docs/source-mapping.md): Provenance tracking, debug comments, and JSON export.
 - [Mindustry Logic Command Coverage](docs/mlog-command-coverage.md): Comprehensive mapping of 53 in-game UI commands and 28 standard opcodes in Mindustry v160.7.
-- [ADR-001: Modulo Operator Semantics](docs/adr/0001-modulo-semantics.md): Architectural decision on lowering `%` to `emod`.
-- [ADR-002: Shared Agent Memory](docs/adr/0002-shared-agent-memory.md): Filesystem Markdown memory and handoff for Antigravity and OpenCode.
+- [Architecture Decision Records (ADR-001 – ADR-006)](docs/adr/README.md): Durable decisions covering modulo semantics (`emod`), shared agent memory, control-flow/decompiler fidelity contracts, hybrid arrays (`mlog.beta`), and Mindustry `v160.7`/`v160.9` baseline CI policy.
 - [Shared Agent Memory and Handoff](docs/agent-memory.md): Setup, workflow, and verified limits for the shared memory files.
 - [Upstream Mindustry Sync Guide](docs/mindustry-updates.md): Guide for updating and syncing mlog-py when new Mindustry versions release.
 - [0.11.0 Release Notes](docs/RELEASE_NOTES_0.11.0.md): Release notes covering all changes since `v0.10.0` (Python `>=3.11` policy, native chained comparisons with volatile operand snapshotting, AO5–B9 Ruff/`isort`/typing cleanup, isolated stub tests, and Mindustry `v160.7` / `v160.9` CI workflows).
 - [0.10.0 Release Notes](docs/RELEASE_NOTES_0.10.0.md): Release notes covering all changes since `v0.9.0` (`mlog.content`, analysis/validation/caching, interprocedural analysis, optimizer equivalence, performance engineering, and intentional behavior changes).
-- [Milestone V Release Candidate Report](docs/MILESTONE_V_RELEASE_CANDIDATE.md): Packaging, compatibility, artifact hashes, and release readiness verification.
+- [Historical Milestone Archive](docs/history/README.md): Chronological archive of point-in-time engineering, release, and verification reports.
 
 ---
 

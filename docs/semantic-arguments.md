@@ -30,7 +30,7 @@ Python fails at runtime, and static analysis tools (Pylance, mypy, flake8) repor
 
 ## 2. The 6 Semantic Argument Roles
 
-`mlog-py` classifies instruction arguments into 6 distinct semantic roles using the Single Source of Truth (`src/metadata.py` and `src/decompiler/semantics.py`):
+`mlog-py` classifies instruction arguments into 6 distinct semantic roles using the Single Source of Truth (`mlog/metadata.py` and `mlog/decompiler/semantics.py`, mirrored in `src/`):
 
 | Role | Description | MLog Input Example | Emitted Python DSL Representation |
 | :--- | :--- | :--- | :--- |
@@ -76,6 +76,6 @@ hp = sensor(b, "@health")
 
 `mlog-py` does not hardcode device names or rely on string prefixes like `"cell"` or `"display"`. Instead:
 
-1. **Opcode Signature Metadata (`src/metadata.py`)**: Defines parameter roles (e.g. `drawflush` parameter 0 is `target_display`, `read` parameter 1 is `cell_block`, `control` parameter 1 is `target_block`).
+1. **Opcode Signature Metadata (`mlog/metadata.py`)**: Defines parameter roles (e.g. `drawflush` parameter 0 is `target_display`, `read` parameter 1 is `cell_block`, `control` parameter 1 is `target_block`).
 2. **Dynamic Variable Tracking**: Identifies if a variable was defined via `getlink` or dynamic block lookup.
 3. **Registry Validation**: Matches against official registry entries to verify property types.

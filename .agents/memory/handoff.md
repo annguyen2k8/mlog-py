@@ -1,32 +1,33 @@
 # Task handoff
 
 - **Updated**: 2026-12-25
-- **Agent**: Antigravity / Gemini Helium (High)
+- **Agent**: Antigravity / Gemini 4 Neon
 - **Status**: done
-- **Goal**: Milestone B11 — Execute and independently verify the official `mlog-py` `v0.11.0` release (annotated tag, GitHub Release, automated PyPI Trusted Publishing, artifact metadata and clean-venv install verification, release report and handoffs).
+- **Goal**: Milestone 1 — Audit repository baseline and all documentation (`87/87` files), perform documentation cleanup and contradiction resolution, and produce a branch-based development strategy and roadmap after `v0.11.0` without assigning a future release version or implementing product features.
 
 ## Done
 
-- Verified pre-release state: `origin/main` and local `HEAD` at `e65aac6acc92d1d37fbff9674de1a1c8d7fd1b11`, CI run `51767843673` `6/6` green, `version = "0.11.0"`, `requires-python = ">=3.11"`, zero runtime dependencies, CI matrix `3.11`–`3.14`, clean working tree, and release notes matching `v0.10.0..e65aac6`.
-- Created and pushed annotated tag `v0.11.0` (tag object `79cf0e607aea6992b0da3956c7963c2ce7a95c71` -> commit `e65aac6acc92d1d37fbff9674de1a1c8d7fd1b11`).
-- Published GitHub Release `mlog-py v0.11.0` at `https://github.com/annguyen2k8/mlog-py/releases/tag/v0.11.0` using `docs/RELEASE_NOTES_0.11.0.md` verbatim.
-- Monitored `.github/workflows/publish.yml` run `51769465330` (`completed / success`, `1m3s`): build, `twine check --strict` (`PASSED` wheel & sdist), `check-wheel-contents` (`OK`), wheel smoke test, and OIDC Trusted Publishing (`200 OK` to `https://pypi.org/project/mlog-py/0.11.0/`). No manual upload performed.
-- Independently verified PyPI JSON API, downloaded wheel (`sha256: 87f3cf46...`, `448503` bytes, `0` `src/` entries) and sdist (`sha256: 73ecdd84...`, `843021` bytes, `1` non-installed `src/mlog.pyi` entry matching `v0.10.0`), `Requires-Python: >=3.11`, zero `Requires-Dist`, Python classifiers `3.11`–`3.14` only, and `v0.10.0` availability on GitHub and PyPI.
-- Wrote `docs/MILESTONE_B11_RELEASE_EXECUTION.md` and updated `docs/HANDOFF.md` & `.agents/memory/handoff.md`.
-- Verdict: `PASS — v0.11.0 RELEASED AND PYPI VERIFIED`. `v0.12.0` development not started.
+- Verified Git baseline (`main` synced with `origin/main` at `a754e99`, tag `v0.11.0` at `e65aac6`, 3 legacy local feature branches already merged into `main`, clean working tree) and codebase state (`mlog/` 53 files / 51,999 LOC, `src/` dual shim + `48/50` mirror, `7` protected `.pyi` stubs, `150` root exports, `784` internal `mypy` errors across `14` files, `0` Ruff/`isort` errors).
+- Audited all `87/87` pre-cleanup documentation files (`100%` full read) and recorded the complete inventory in `docs/DOCUMENTATION_AUDIT.md`.
+- Archived `62` point-in-time milestone and pre-release audit reports via `git mv` into `docs/history/{v0.10.0-engineering,v0.10.0-release,mindustry-baseline,v0.11.0-quality-release}/`, updated `88` relative links across `17` archived files, repaired `1` broken link in `MILESTONE_V_RELEASE_CANDIDATE.md`, and created `docs/history/README.md` (`0` files deleted).
+- Authored `docs/DOCUMENTATION_STRUCTURE.md`, `docs/DOCUMENTATION_AUDIT.md`, and `docs/DEVELOPMENT_STRATEGY.md`.
+- Reconciled contradictions across `README.md`, `SKILL.md`, `.agents/memory/context.md`, `docs/architecture.md`, `docs/compiler.md`, `docs/decompiler.md`, `docs/semantic-arguments.md`, `docs/source-mapping.md`, `docs/mlog-command-coverage.md`, `docs/mindustry-updates.md`, `docs/agent-memory.md`, `docs/adr/0006-mindustry-baseline-policy.md`, `docs/HANDOFF.md`, and `.agents/memory/handoff.md`.
+- Left all Python code, public APIs, `7` generated `.pyi` stubs, `AGENTS.md`, and `../Mindustry` untouched.
 
 ## Next
 
-1. No further release steps for `v0.11.0`.
-2. Optional future milestones (when requested): manually dispatch `mindustry-v160-9.yml`, evaluate PEP 604 (`UP007`/`UP045`), revisit Python `3.15` once toolchain/build backend are ready, and optionally exclude `src/mlog.pyi` from sdist builds.
+1. Create and work on the first implementation branch from stable `main`: `fix/messaging-cutscene-validation` (P0-1: validate literal `message()` types and `cutscene()` actions, replace masked `# noqa: B017` tests in `tests/test_tier4_messaging_and_cutscene.py`, keep `mlog/` and `src/` in parity).
+2. Optionally run disjoint Wave 1 branches in parallel (`fix/content-exception-narrowing`, `infra/ci-test-hygiene`, `infra/sdist-packaging-hygiene`, `decompiler/cleanup-and-mypy`, `optimizer/liveness-and-defuse`) per `docs/DEVELOPMENT_STRATEGY.md`.
+3. Follow `docs/DOCUMENTATION_STRUCTURE.md` on future branches: update authoritative specs in place, record durable choices in `docs/adr/`, and do not add new `docs/MILESTONE_*.md` files at `docs/` root.
 
 ## Blocked
 
 - none.
-- Notes / deferred: stale gitignored `dist/mlog_py-0.8.0-py3-none-any.whl` untouched; sdist includes `src/mlog.pyi` (`1` entry, matching `v0.10.0`); Python `3.15` deferred/unsupported; Ruff `UP007`/`UP045` deferred; `mindustry-v160-9.yml` not yet dispatched end-to-end; pre-existing B7/B8 minor items unchanged.
 
 ## Verification
 
-- GitHub Actions: pre-release CI run `51767843673` (`6/6` green); publish run `51769465330` (`completed / success`, `twine check --strict` PASSED, `check-wheel-contents` OK, OIDC Trusted Publishing `200 OK`).
-- PyPI / clean-venv smoke (Python `3.14.10`): wheel `SMOKE_OK bdist_wheel 0.11.0 3.14.10 150`; sdist `SMOKE_OK sdist 0.11.0 3.14.10 150`; direct `pip install --no-cache-dir mlog-py==0.11.0` `PIP_PYPI_OK 0.11.0 0.11.0 150` (all with `src` absent and `if 0 < Vars.time < 10:` compiling/decompiling cleanly on wheel & sdist).
-- Release docs check: `diff -u docs/RELEASE_NOTES_0.11.0.md` vs GitHub Release body matched (only trailing newline added by GitHub API); `tests.test_agent_memory` and `git diff --cached --check` run before committing B11 report and handoffs.
+- Internal Markdown link check (`91` Markdown files): `477` internal relative links verified, `0` broken.
+- `python3 -m unittest tests.test_agent_memory tests.test_compiler_examples -v`: `10/10` passed (`0.586s`).
+- `python3 run_tests.py --all`: `2,233/2,233` passed, `0` skipped, `0` failures, `0` errors (`275.45s`, Python `3.14.10` + live Mindustry `v160.7` JVM).
+- `ruff check .` / `isort --check-only .` (not applicable to Markdown-only diffs; run to confirm clean baseline): `All checks passed!` / exit `0`.
+- Protected files check: `0` non-Markdown diffs; `AGENTS.md`, `../Mindustry`, `mlog/`↔`src/` mirrors, and all `7` generated `.pyi` stubs unchanged.
