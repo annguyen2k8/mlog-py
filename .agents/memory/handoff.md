@@ -3,31 +3,30 @@
 - **Updated**: 2026-12-25
 - **Agent**: Antigravity / Gemini Helium (High)
 - **Status**: done
-- **Goal**: Milestone B10 — Finalize and push B9 handoffs, then prepare `mlog-py` `v0.11.0` for release (version bump, changelog, release notes, README CI badge/links, optional Ruff/`isort` CI integration, `v160.9` dispatch readiness, full validation) without tagging, releasing, or publishing yet.
+- **Goal**: Milestone B11 — Execute and independently verify the official `mlog-py` `v0.11.0` release (annotated tag, GitHub Release, automated PyPI Trusted Publishing, artifact metadata and clean-venv install verification, release report and handoffs).
 
 ## Done
 
-- Phase 1: Verified `docs/MILESTONE_B9_GIT_INTEGRATION.md`, `docs/HANDOFF.md`, and `.agents/memory/handoff.md` against `3e09e67` and CI run `51765670974` (`5/5` green), ran `git diff --cached --check` and `tests.test_agent_memory` (`6/6 OK`), committed as `4f78e1f`, and pushed to `origin/main`.
-- Phase 2: Bumped version `0.10.0` -> `0.11.0` in `pyproject.toml`, `mlog/__init__.py`, `src/mlog.py`, and `tests/test_packaging_and_wheel.py`.
-- Finalized `CHANGELOG.md` `[0.11.0] - 2026-12-25`, created `docs/RELEASE_NOTES_0.11.0.md`, updated `README.md` (`ci.yml` badge, chained-comparison summary, `0.11.0` release notes link).
-- Added `ruff>=0.17.6,<0.18` and `isort>=9.0.2,<10` to `requirements-dev.txt` and added a dedicated `lint` job to `.github/workflows/ci.yml`.
-- Verified `mindustry-v160-9.yml` (active, ID `467872101`) is ready for manual `workflow_dispatch`.
-- Wrote `docs/MILESTONE_B10_RELEASE_PREPARATION.md` and updated `docs/HANDOFF.md` & `.agents/memory/handoff.md`.
-- Release boundary respected: no `v0.11.0` tag, GitHub Release, PyPI publish, or artifact upload performed.
+- Verified pre-release state: `origin/main` and local `HEAD` at `e65aac6acc92d1d37fbff9674de1a1c8d7fd1b11`, CI run `51767843673` `6/6` green, `version = "0.11.0"`, `requires-python = ">=3.11"`, zero runtime dependencies, CI matrix `3.11`–`3.14`, clean working tree, and release notes matching `v0.10.0..e65aac6`.
+- Created and pushed annotated tag `v0.11.0` (tag object `79cf0e607aea6992b0da3956c7963c2ce7a95c71` -> commit `e65aac6acc92d1d37fbff9674de1a1c8d7fd1b11`).
+- Published GitHub Release `mlog-py v0.11.0` at `https://github.com/annguyen2k8/mlog-py/releases/tag/v0.11.0` using `docs/RELEASE_NOTES_0.11.0.md` verbatim.
+- Monitored `.github/workflows/publish.yml` run `51769465330` (`completed / success`, `1m3s`): build, `twine check --strict` (`PASSED` wheel & sdist), `check-wheel-contents` (`OK`), wheel smoke test, and OIDC Trusted Publishing (`200 OK` to `https://pypi.org/project/mlog-py/0.11.0/`). No manual upload performed.
+- Independently verified PyPI JSON API, downloaded wheel (`sha256: 87f3cf46...`, `448503` bytes, `0` `src/` entries) and sdist (`sha256: 73ecdd84...`, `843021` bytes, `1` non-installed `src/mlog.pyi` entry matching `v0.10.0`), `Requires-Python: >=3.11`, zero `Requires-Dist`, Python classifiers `3.11`–`3.14` only, and `v0.10.0` availability on GitHub and PyPI.
+- Wrote `docs/MILESTONE_B11_RELEASE_EXECUTION.md` and updated `docs/HANDOFF.md` & `.agents/memory/handoff.md`.
+- Verdict: `PASS — v0.11.0 RELEASED AND PYPI VERIFIED`. `v0.12.0` development not started.
 
 ## Next
 
-1. Confirm remote CI (`lint`, `Python 3.11`–`3.14`, `Mindustry v160.7 JVM`) passes on the pushed B10 release-preparation commit.
-2. Delete stale gitignored `dist/mlog_py-0.8.0-py3-none-any.whl` before any local build.
-3. In the release execution milestone, tag `v0.11.0`, push tag, and publish the GitHub Release with `docs/RELEASE_NOTES_0.11.0.md` (triggering `.github/workflows/publish.yml` with `twine`, `check-wheel-contents`, and PyPI OIDC).
-4. Optionally dispatch `mindustry-v160-9.yml` manually to verify experimental `v160.9` end-to-end.
+1. No further release steps for `v0.11.0`.
+2. Optional future milestones (when requested): manually dispatch `mindustry-v160-9.yml`, evaluate PEP 604 (`UP007`/`UP045`), revisit Python `3.15` once toolchain/build backend are ready, and optionally exclude `src/mlog.pyi` from sdist builds.
 
 ## Blocked
 
 - none.
-- Notes / deferred: Python `3.15` deferred/unsupported; Ruff `UP007`/`UP045` deferred; `twine` and `check-wheel-contents` run in `publish.yml` (not installed locally); stale gitignored `dist/mlog_py-0.8.0-py3-none-any.whl` untouched; `mindustry-v160-9.yml` not yet dispatched end-to-end; pre-existing B7/B8 minor items unchanged.
+- Notes / deferred: stale gitignored `dist/mlog_py-0.8.0-py3-none-any.whl` untouched; sdist includes `src/mlog.pyi` (`1` entry, matching `v0.10.0`); Python `3.15` deferred/unsupported; Ruff `UP007`/`UP045` deferred; `mindustry-v160-9.yml` not yet dispatched end-to-end; pre-existing B7/B8 minor items unchanged.
 
 ## Verification
 
-- Local (Phase 3): `ruff check .` exit `0`; `isort --check-only .` exit `0`; `git diff --check` exit `0`; `env -u PYTHONPATH python run_tests.py --all` **`2,233/2,233 PASSED`** (`0` skipped, `454.16s`, incl. Mindustry `v160.7` JVM); Python `3.11` AST `308/308 OK`; mirror parity `48/50` (`entry_eq=True`); public API `150` sorted (`0.11.0`); generated stubs `7/7` SSOT-identical; isolated `0.11.0` wheel (`sha256: 2e27912b...`) & sdist (`sha256: e3400298...`) metadata verified (`>=3.11`, `Requires-Dist: None`, classifiers `3.11`–`3.14` only, zero `src/`) and clean-venv smoke `SMOKE_OK 0.11.0` each.
-- Pre-B10 CI: Run `51765670974` on `3e09e67` passed `5/5` green; post-push CI for B10 commit checked after push.
+- GitHub Actions: pre-release CI run `51767843673` (`6/6` green); publish run `51769465330` (`completed / success`, `twine check --strict` PASSED, `check-wheel-contents` OK, OIDC Trusted Publishing `200 OK`).
+- PyPI / clean-venv smoke (Python `3.14.10`): wheel `SMOKE_OK bdist_wheel 0.11.0 3.14.10 150`; sdist `SMOKE_OK sdist 0.11.0 3.14.10 150`; direct `pip install --no-cache-dir mlog-py==0.11.0` `PIP_PYPI_OK 0.11.0 0.11.0 150` (all with `src` absent and `if 0 < Vars.time < 10:` compiling/decompiling cleanly on wheel & sdist).
+- Release docs check: `diff -u docs/RELEASE_NOTES_0.11.0.md` vs GitHub Release body matched (only trailing newline added by GitHub API); `tests.test_agent_memory` and `git diff --cached --check` run before committing B11 report and handoffs.
