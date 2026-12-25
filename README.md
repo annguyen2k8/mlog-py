@@ -30,7 +30,7 @@ In the strategy game **Mindustry**, logic processors execute low-level assembly-
 
 ### Installation
 
-**Requirements**: Python >=3.11 (runtime-tested across Python 3.11–3.15 via [`.github/workflows/ci.yml`](.github/workflows/ci.yml); Python 3.9 and 3.10 support was dropped after Milestone B9; local Termux runtime verification uses Python 3.14.10).
+**Requirements**: Python >=3.11 (supported and runtime-tested across Python 3.11–3.14 via [`.github/workflows/ci.yml`](.github/workflows/ci.yml); Python 3.9 and 3.10 support was dropped after Milestone B9; Python 3.15 is deferred/unsupported pending full toolchain and build-backend verification; local Termux runtime verification uses Python 3.14.10).
 
 From PyPI:
 
