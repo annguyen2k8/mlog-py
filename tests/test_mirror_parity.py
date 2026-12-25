@@ -1,17 +1,17 @@
 """Automated parity checks for the mlog/ <-> src/ mirror and 7 protected .pyi stubs."""
 
+import contextlib
 import importlib
 import io
-import re
 import subprocess
 import sys
 import tempfile
-import textwrap
 import unittest
 from pathlib import Path
 
 import mlog
 import src
+from tools import verify_ci_fast_hygiene
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MLOG_DIR = REPO_ROOT / "mlog"
@@ -133,46 +133,71 @@ class TestMirrorParity(unittest.TestCase):
             )
 
 
-def _extract_ci_fast_hygiene_script() -> str:
-    ci_yml = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(
-        encoding="utf-8"
-    )
-    match = re.search(
-        r"python - \"\$LOG_FILE\" <<'PY'\n(.*?)\n([ \t]*)PY\b",
-        ci_yml,
-        re.DOTALL,
-    )
-    if not match:
-        raise AssertionError(
-            "Could not find --fast hygiene verification script in .github/workflows/ci.yml"
-        )
-    return textwrap.dedent(match.group(1))
+VERIFIER_SCRIPT = REPO_ROOT / "tools" / "verify_ci_fast_hygiene.py"
 
 
 class TestCiFastHygieneGate(unittest.TestCase):
-    """Regression tests for the .github/workflows/ci.yml --fast hygiene gate."""
+    """Regression and adversarial tests for the CI --fast hygiene gate (F-1 through F-9)."""
 
     @staticmethod
-    def _run_gate(log_text: str) -> subprocess.CompletedProcess[str]:
-        script = _extract_ci_fast_hygiene_script()
+    def _expected_parity_methods() -> list[str]:
+        return list(unittest.defaultTestLoader.getTestCaseNames(TestMirrorParity))
+
+    @classmethod
+    def _parity_passing_lines(
+        cls, *, prefix: str = "", docstring: bool = False, legacy: bool = False
+    ) -> list[str]:
+        lines: list[str] = []
+        for method in cls._expected_parity_methods():
+            suffix = "" if legacy else f".{method}"
+            header = f"{method} ({prefix}test_mirror_parity.TestMirrorParity{suffix})"
+            if docstring:
+                lines.append(header)
+                lines.append(f"Verify {method}. ... ok")
+            else:
+                lines.append(f"{header} ... ok")
+        return lines
+
+    @staticmethod
+    def _summary_line(
+        ran: int,
+        passed: int,
+        skipped: int = 0,
+        failures: int = 0,
+        errors: int = 0,
+        elapsed: str = "1.00",
+    ) -> str:
+        return (
+            f"Completed in {elapsed}s | Ran: {ran} | Passed: {passed} "
+            f"| Skipped: {skipped} | Failures: {failures} | Errors: {errors}"
+        )
+
+    @staticmethod
+    def _run_verifier_subprocess(log_text: str) -> subprocess.CompletedProcess[str]:
         with tempfile.TemporaryDirectory() as tmpdir:
             log_path = Path(tmpdir) / "fast-suite.log"
             log_path.write_text(log_text, encoding="utf-8")
             return subprocess.run(
-                [sys.executable, "-", str(log_path)],
-                input=script,
+                [sys.executable, str(VERIFIER_SCRIPT), str(log_path)],
                 text=True,
                 capture_output=True,
                 cwd=REPO_ROOT,
                 check=False,
             )
 
-    @staticmethod
-    def _expected_parity_methods() -> list[str]:
-        return list(unittest.defaultTestLoader.getTestCaseNames(TestMirrorParity))
+    def _assert_rejected(self, log_text: str, expected_substring: str, **kwargs):
+        with self.assertRaises(verify_ci_fast_hygiene.HygieneVerificationError) as ctx:
+            verify_ci_fast_hygiene.verify_fast_suite_log(log_text, **kwargs)
+        self.assertIn(expected_substring, str(ctx.exception))
 
-    def test_accepts_live_unittest_discover_output(self):
-        """CI gate must accept real unittest.discover('tests') verbose output."""
+    def test_ci_workflow_invocation_and_subprocess_end_to_end(self):
+        """Verify ci.yml wires run_tests.py --fast -v to the verifier CLI and test it via subprocess."""
+        ci_yml = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('python run_tests.py --fast -v 2>&1 | tee "$LOG_FILE"', ci_yml)
+        self.assertIn('python tools/verify_ci_fast_hygiene.py "$LOG_FILE"', ci_yml)
+
         discovered = unittest.defaultTestLoader.discover(
             str(REPO_ROOT / "tests"), pattern="test_mirror_parity.py"
         )
@@ -189,101 +214,679 @@ class TestCiFastHygieneGate(unittest.TestCase):
         buf = io.StringIO()
         result = unittest.TextTestRunner(stream=buf, verbosity=2).run(parity_only)
         self.assertTrue(result.wasSuccessful(), buf.getvalue())
-        self.assertEqual(result.testsRun, len(self._expected_parity_methods()))
+        expected_n = len(self._expected_parity_methods())
+        self.assertEqual(expected_n, 5)
+        self.assertEqual(result.testsRun, expected_n)
 
         log_text = (
-            buf.getvalue()
-            + f"\nCompleted in 0.05s | Ran: {result.testsRun} | Passed: {result.testsRun} "
-            "| Skipped: 0 | Failures: 0 | Errors: 0\n"
+            f"=== Running FAST TIER (Pure Python: {expected_n} tests) ===\n"
+            + buf.getvalue()
+            + "\n"
+            + self._summary_line(expected_n, expected_n, elapsed="0.05")
+            + "\n"
         )
-        proc = self._run_gate(log_text)
+        proc = self._run_verifier_subprocess(log_text)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        expected_n = len(self._expected_parity_methods())
         self.assertIn(f"({expected_n}/{expected_n} mirror parity)", proc.stdout)
 
-    def test_accepts_prefixed_and_unprefixed_unittest_formats(self):
-        """CI gate must match unittest output with or without package prefixes/docstrings."""
-        methods = self._expected_parity_methods()
-        n = len(methods)
-        summary = (
-            f"\nCompleted in 1.00s | Ran: {n} | Passed: {n} "
-            "| Skipped: 0 | Failures: 0 | Errors: 0\n"
+        # Confirm real CLI exits non-zero with a clear diagnostic on failure.
+        bad_log = (
+            "test_other (test_other.TestOther.test_other) ... ok\n"
+            + self._summary_line(1, 1)
+            + "\n"
         )
+        bad_proc = self._run_verifier_subprocess(bad_log)
+        self.assertNotEqual(bad_proc.returncode, 0)
+        self.assertIn("CI --fast hygiene verification failed", bad_proc.stderr)
+
+    def test_accepts_prefixed_unprefixed_legacy_ansi_and_interleaved_stdout(self):
+        """Accept legitimate tests./unprefixed/legacy formats, CRLF, ANSI codes, and interleaved stdout."""
+        n = len(self._expected_parity_methods())
+        summary = self._summary_line(n, n)
 
         variants = [
-            # Package-prefixed with docstrings (e.g. python -m unittest tests.test_mirror_parity -v)
+            "\n".join(self._parity_passing_lines(prefix="tests.", docstring=True)),
+            "\n".join(self._parity_passing_lines(prefix="", docstring=False)),
+            "\n".join(self._parity_passing_lines(prefix="", legacy=True)),
+            "\n".join(self._parity_passing_lines(prefix="tests.", legacy=True)),
+            "\r\n".join(self._parity_passing_lines(prefix="", docstring=True)),
             "\n".join(
-                f"{m} (tests.test_mirror_parity.TestMirrorParity.{m})\nDocstring line. ... ok"
-                for m in methods
-            ),
-            # Unprefixed without docstrings
-            "\n".join(
-                f"{m} (test_mirror_parity.TestMirrorParity.{m}) ... ok" for m in methods
-            ),
-            # Legacy class-only suffix format
-            "\n".join(
-                f"{m} (test_mirror_parity.TestMirrorParity) ... ok" for m in methods
+                f"\x1b[32m{line}\x1b[0m"
+                for line in self._parity_passing_lines(prefix="", docstring=False)
             ),
         ]
         for body in variants:
-            proc = self._run_gate(body + summary)
-            self.assertEqual(proc.returncode, 0, proc.stderr)
+            res = verify_ci_fast_hygiene.verify_fast_suite_log(f"{body}\n{summary}\n")
+            self.assertEqual(res.parity_passed, n)
+            self.assertEqual(res.parity_expected, n)
 
-    def test_rejects_missing_partial_skipped_or_spoofed_mirror_parity(self):
-        """CI gate must fail if mirror parity tests are missing, skipped, or only mentioned in text."""
+        # Interleaved stdout/stderr printed mid-test before standalone "ok" (as CLI tests do).
+        interleaved = "\n".join(
+            [
+                *self._parity_passing_lines(),
+                "test_cli (test_public_api_contracts.TestCli.test_cli) ... Validation error: missing",
+                "Compilation error: expected failure in fixture",
+                "ok",
+                self._summary_line(n + 1, n + 1),
+            ]
+        )
+        res = verify_ci_fast_hygiene.verify_fast_suite_log(interleaved)
+        self.assertEqual(res.passed, n + 1)
+
+    def test_f1_rejects_multiline_docstring_leaked_skips(self):
+        """F-1: Detect leaked Mindustry/JVM skips across complete multiline unittest records."""
+        parity = self._parity_passing_lines()
+        n = len(parity) + 1
+
+        # BYPASS_2: Keyword appears only on header line 1; skip reason on line 2 is generic.
+        bypass_2 = "\n".join(
+            [
+                *parity,
+                "test_mindustry_runtime (test_mindustry_leak.TestMindustryLeak.test_mindustry_runtime)",
+                "Verify runtime behavior. ... skipped 'not available in this env'",
+                self._summary_line(n, len(parity), skipped=1),
+            ]
+        )
+        self._assert_rejected(bypass_2, "Mindustry-dependent test(s) leaked into --fast")
+
+        # Multi-line docstring where prohibited keyword appears on a middle description line.
+        multiline_doc = "\n".join(
+            [
+                *parity,
+                "test_behavior (test_generic.TestGeneric.test_behavior)",
+                "Requires JVM harness for verification.",
+                "Continuation text. ... skipped 'unavailable'",
+                self._summary_line(n, len(parity), skipped=1),
+            ]
+        )
+        self._assert_rejected(multiline_doc, "Mindustry-dependent test(s) leaked into --fast")
+
+        # Keyword appears only in docstring line ("logicids.dat").
+        doc_keyword = "\n".join(
+            [
+                *parity,
+                "test_assets (test_generic.TestGeneric.test_assets)",
+                "Checks logicids.dat table alignment. ... skipped 'missing asset'",
+                self._summary_line(n, len(parity), skipped=1),
+            ]
+        )
+        self._assert_rejected(doc_keyword, "Mindustry-dependent test(s) leaked into --fast")
+
+        # Live unittest.TextTestRunner(verbosity=2) output for a docstring-bearing skipped test.
+        class TestMindustryLeakLive(unittest.TestCase):
+            @unittest.skip("not available in this env")
+            def test_mindustry_runtime(self):
+                """Verify runtime behavior."""
+
+        TestMindustryLeakLive.__module__ = "test_mindustry_leak"
+        TestMindustryLeakLive.__qualname__ = "TestMindustryLeakLive"
+        buf = io.StringIO()
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestMindustryLeakLive)
+        unittest.TextTestRunner(stream=buf, verbosity=2).run(suite)
+        live_leaked = "\n".join(
+            [
+                *parity,
+                buf.getvalue().split("\n\n---")[0].strip(),
+                self._summary_line(n, len(parity), skipped=1),
+            ]
+        )
+        self._assert_rejected(live_leaked, "Mindustry-dependent test(s) leaked into --fast")
+
+    def test_f2_rejects_arbitrary_package_prefixes_and_mismatched_suffixes(self):
+        """F-2: Reject arbitrary package prefixes and mismatched method suffixes."""
         methods = self._expected_parity_methods()
         n = len(methods)
 
-        # 1. Generic passing tests only, no mirror parity tests.
-        missing_log = (
-            "test_other (test_compiler.TestCompiler.test_other) ... ok\n"
-            "Completed in 1.00s | Ran: 1510 | Passed: 1510 | Skipped: 0 | Failures: 0 | Errors: 0\n"
-        )
-        proc = self._run_gate(missing_log)
-        self.assertNotEqual(proc.returncode, 0)
-        self.assertIn("Mirror parity test(s) did not pass", proc.stderr)
+        bad_prefixes = [
+            "evil.fake.",
+            "evil.",
+            "tests.evil.",
+            "pkg.sub.",
+        ]
+        for bad_prefix in bad_prefixes:
+            with self.subTest(bad_prefix=bad_prefix):
+                log = "\n".join(
+                    [
+                        *self._parity_passing_lines(prefix=bad_prefix),
+                        self._summary_line(n, n),
+                    ]
+                )
+                self._assert_rejected(log, "Disallowed or malformed test identifier(s)")
 
-        # 2. One mirror parity test skipped instead of ok.
-        skipped_one = "\n".join(
-            f"{m} (test_mirror_parity.TestMirrorParity.{m})\nDoc line. ... "
-            + ("skipped 'disabled'" if i == 0 else "ok")
-            for i, m in enumerate(methods)
+        # Legacy 3-part spoof with arbitrary prefix (evil.test_mirror_parity.TestMirrorParity).
+        legacy_spoof = "\n".join(
+            [
+                *(
+                    f"{m} (evil.test_mirror_parity.TestMirrorParity) ... ok"
+                    for m in methods
+                ),
+                self._summary_line(n, n),
+            ]
         )
-        skipped_log = (
-            f"{skipped_one}\n"
-            f"Completed in 1.00s | Ran: {n} | Passed: {n - 1} | Skipped: 1 | Failures: 0 | Errors: 0\n"
-        )
-        proc = self._run_gate(skipped_log)
-        self.assertNotEqual(proc.returncode, 0)
-        self.assertIn(methods[0], proc.stderr)
+        self._assert_rejected(legacy_spoof, "Disallowed or malformed test identifier(s)")
 
-        # 3. Stray substring mention in an unrelated test line must not satisfy the gate.
-        spoofed_log = (
-            "test_other (test_other.TestOther.test_other)\n"
-            "mentions test_mirror_parity.TestMirrorParity in docstring ... ok\n"
-            "Completed in 1.00s | Ran: 1 | Passed: 1 | Skipped: 0 | Failures: 0 | Errors: 0\n"
+        # Mismatched trailing method name in qualifier.
+        mismatched_suffix = "\n".join(
+            [
+                f"{methods[0]} (test_mirror_parity.TestMirrorParity.test_other) ... ok",
+                *(
+                    f"{m} (test_mirror_parity.TestMirrorParity.{m}) ... ok"
+                    for m in methods[1:]
+                ),
+                self._summary_line(n, n),
+            ]
         )
-        proc = self._run_gate(spoofed_log)
-        self.assertNotEqual(proc.returncode, 0)
-        self.assertIn("Mirror parity test(s) did not pass", proc.stderr)
+        self._assert_rejected(mismatched_suffix, "Disallowed or malformed test identifier(s)")
 
-    def test_rejects_leaked_jvm_and_javac_skips(self):
-        """CI gate must fail when Mindustry/JVM/javac skips leak into --fast."""
+        # Arbitrary prefix on a non-parity test must also be rejected.
+        bad_non_parity = "\n".join(
+            [
+                *self._parity_passing_lines(),
+                "test_extra (evil.pkg.test_other.TestOther.test_extra) ... ok",
+                self._summary_line(n + 1, n + 1),
+            ]
+        )
+        self._assert_rejected(bad_non_parity, "Disallowed or malformed test identifier(s)")
+
+    def test_f3_anchored_summary_and_count_consistency(self):
+        """F-3: Enforce anchored, unique, internally consistent, and record-matched summaries."""
+        parity = self._parity_passing_lines()
+        n = len(parity)
+
+        # BYPASS_8: Embedded summary inside another line.
+        embedded = "\n".join([*parity, f"INFO: {self._summary_line(n, n)}"])
+        self._assert_rejected(embedded, "Could not parse anchored run_tests.py --fast summary line")
+
+        # BYPASS_6: Spoofed passing summary appended after a real failing summary.
+        duplicate_summary = "\n".join(
+            [
+                *parity,
+                self._summary_line(n, n - 1, failures=1),
+                self._summary_line(n, n),
+            ]
+        )
+        self._assert_rejected(duplicate_summary, "Expected exactly 1 summary line, found 2")
+
+        # BYPASS_7: Arithmetic mismatch (Ran: 1 | Passed: 999).
+        bad_math = "\n".join([*parity, self._summary_line(1, 999)])
+        self._assert_rejected(bad_math, "fewer than expected mirror parity")
+
+        bad_math_large = "\n".join([*parity, self._summary_line(10, 999)])
+        self._assert_rejected(bad_math_large, "Inconsistent summary counts")
+
+        # Fabricated success summary without corresponding passing records.
+        fabricated = "\n".join([*parity, self._summary_line(1519, 1519)])
+        self._assert_rejected(fabricated, "Parsed passing test records (5) do not match summary Passed count (1519)")
+
+        # Zero tests ran.
+        zero_ran = self._summary_line(0, 0)
+        self._assert_rejected(zero_ran, "Summary reported zero tests ran")
+
+        # Non-zero failures/errors in summary.
+        summary_fail = "\n".join([*parity, self._summary_line(n + 1, n, failures=1)])
+        self._assert_rejected(summary_fail, "Summary reported non-zero failures/errors")
+
+        # Discovered banner disagrees with summary Ran count.
+        bad_banner = "\n".join(
+            [
+                f"=== Running FAST TIER (Pure Python: {n + 3} tests) ===",
+                *parity,
+                self._summary_line(n, n),
+            ]
+        )
+        self._assert_rejected(bad_banner, "Discovered test count")
+
+        # unittest "Ran N tests" line disagrees with summary Ran count.
+        bad_ran = "\n".join(
+            [
+                *parity,
+                "-" * 70,
+                f"Ran {n + 2} tests in 0.100s",
+                "",
+                "OK",
+                self._summary_line(n, n),
+            ]
+        )
+        self._assert_rejected(bad_ran, "does not match summary Ran count")
+
+        # unittest "OK (skipped=2)" disagrees with summary Skipped: 0.
+        bad_ok_skip = "\n".join(
+            [
+                *parity,
+                "-" * 70,
+                f"Ran {n} tests in 0.100s",
+                "",
+                "OK (skipped=2)",
+                self._summary_line(n, n, skipped=0),
+            ]
+        )
+        self._assert_rejected(bad_ok_skip, "unittest OK footer skipped count (2) does not match")
+
+        # unittest FAILED footer.
+        failed_footer = "\n".join(
+            [
+                *parity,
+                "-" * 70,
+                f"Ran {n} tests in 0.100s",
+                "",
+                "FAILED (failures=1)",
+                self._summary_line(n, n),
+            ]
+        )
+        self._assert_rejected(failed_footer, "unittest reported FAILED footer")
+
+        # Record appearing after Completed in ... summary line.
+        trailing_record = "\n".join(
+            [
+                *parity[:-1],
+                self._summary_line(n, n),
+                parity[-1],
+            ]
+        )
+        self._assert_rejected(trailing_record, "appeared after summary line")
+
+    def test_f4_rejects_missing_duplicate_and_conflicting_parity_records(self):
+        """F-4: Reject missing, partial, duplicated, skipped, failed, errored, or subtest-failed parity tests."""
         methods = self._expected_parity_methods()
-        parity_body = "\n".join(
-            f"{m} (test_mirror_parity.TestMirrorParity.{m}) ... ok" for m in methods
+        n = len(methods)
+
+        # 1. Missing all mirror parity tests.
+        missing_all = "\n".join(
+            [
+                *(
+                    f"test_other_{i} (test_compiler.TestCompiler.test_other_{i}) ... ok"
+                    for i in range(n)
+                ),
+                self._summary_line(n, n),
+            ]
         )
-        n = len(methods) + 1
-        for reason in ("Mindustry JVM not available", "javac not available"):
-            leaked_log = (
-                f"{parity_body}\n"
-                f"test_leaked (test_fake.TestFake.test_leaked) ... skipped '{reason}'\n"
-                f"Completed in 1.00s | Ran: {n} | Passed: {len(methods)} "
-                "| Skipped: 1 | Failures: 0 | Errors: 0\n"
+        self._assert_rejected(missing_all, "Mirror parity test(s) did not pass")
+
+        # 2. Stray docstring mention must not satisfy parity requirement.
+        spoofed_doc = "\n".join(
+            [
+                *(
+                    f"test_other_{i} (test_other.TestOther.test_other_{i})\n"
+                    f"mentions test_mirror_parity.TestMirrorParity.{methods[i]} ... ok"
+                    for i in range(n)
+                ),
+                self._summary_line(n, n),
+            ]
+        )
+        self._assert_rejected(spoofed_doc, "Mirror parity test(s) did not pass")
+
+        # 3. One parity test skipped instead of passing.
+        skipped_one = "\n".join(
+            [
+                f"{methods[0]} (test_mirror_parity.TestMirrorParity.{methods[0]}) ... skipped 'disabled'",
+                *(
+                    f"{m} (test_mirror_parity.TestMirrorParity.{m}) ... ok"
+                    for m in methods[1:]
+                ),
+                self._summary_line(n, n - 1, skipped=1),
+            ]
+        )
+        self._assert_rejected(skipped_one, "Conflicting non-passing mirror parity record(s)")
+
+        # 4. BYPASS_5: Parity test skipped AND spoofed as ok.
+        skip_and_ok = "\n".join(
+            [
+                f"{methods[0]} (test_mirror_parity.TestMirrorParity.{methods[0]}) ... skipped 'disabled'",
+                *self._parity_passing_lines(),
+                self._summary_line(n + 1, n, skipped=1),
+            ]
+        )
+        self._assert_rejected(skip_and_ok, "Conflicting non-passing mirror parity record(s)")
+
+        # 5. BYPASS_10: Parity test ERROR AND spoofed as ok.
+        err_and_ok = "\n".join(
+            [
+                f"{methods[0]} (test_mirror_parity.TestMirrorParity.{methods[0]}) ... ERROR",
+                *self._parity_passing_lines(),
+                self._summary_line(n, n),
+            ]
+        )
+        self._assert_rejected(err_and_ok, "Failing, errored, or subtest-failed record(s)")
+
+        # 6. Parity test FAIL AND spoofed as ok.
+        fail_and_ok = "\n".join(
+            [
+                f"{methods[0]} (test_mirror_parity.TestMirrorParity.{methods[0]}) ... FAIL",
+                *self._parity_passing_lines(),
+                self._summary_line(n, n),
+            ]
+        )
+        self._assert_rejected(fail_and_ok, "Failing, errored, or subtest-failed record(s)")
+
+        # 7. BYPASS_12: Live unittest subTest failure on a parity-shaped test + spoofed ok.
+        class TestSubFail(unittest.TestCase):
+            def test_file_inventory_parity(self):
+                with self.subTest(i=1):
+                    self.fail("subtest failure")
+
+        TestSubFail.__module__ = "test_mirror_parity"
+        TestSubFail.__qualname__ = "TestMirrorParity"
+        buf = io.StringIO()
+        unittest.TextTestRunner(stream=buf, verbosity=2).run(
+            unittest.defaultTestLoader.loadTestsFromTestCase(TestSubFail)
+        )
+        subtest_block = buf.getvalue().split("\n\n===")[0].strip()
+        subtest_log = "\n".join(
+            [
+                subtest_block,
+                *self._parity_passing_lines(),
+                self._summary_line(n, n),
+            ]
+        )
+        self._assert_rejected(subtest_log, "Failing, errored, or subtest-failed record(s)")
+
+        # 8. Duplicate passing mirror parity record.
+        duplicate_parity = "\n".join(
+            [
+                *self._parity_passing_lines(),
+                f"{methods[0]} (test_mirror_parity.TestMirrorParity.{methods[0]}) ... ok",
+                self._summary_line(n + 1, n + 1),
+            ]
+        )
+        self._assert_rejected(duplicate_parity, "Duplicate mirror parity test record(s)")
+
+        # 9. Parity test marked expected failure.
+        xfail_parity = "\n".join(
+            [
+                f"{methods[0]} (test_mirror_parity.TestMirrorParity.{methods[0]}) ... expected failure",
+                *(
+                    f"{m} (test_mirror_parity.TestMirrorParity.{m}) ... ok"
+                    for m in methods[1:]
+                ),
+                self._summary_line(n, n),
+            ]
+        )
+        self._assert_rejected(xfail_parity, "Conflicting non-passing mirror parity record(s)")
+
+        # 10. Error section header naming parity test.
+        err_header = "\n".join(
+            [
+                *self._parity_passing_lines(),
+                f"ERROR: {methods[0]} (test_mirror_parity.TestMirrorParity.{methods[0]})",
+                self._summary_line(n, n),
+            ]
+        )
+        self._assert_rejected(err_header, "Error/failure section header(s) present")
+
+    def test_f5_javascript_allowed_vs_standalone_java_and_javac_rejected(self):
+        """F-5: Allow 'javascript' non-JVM skips while rejecting standalone 'java'/'javac'/'jvm'/'mindustry'/'logicids'."""
+        parity = self._parity_passing_lines()
+        n = len(parity) + 1
+
+        # Legitimate non-JVM skip mentioning "javascript" (BYPASS_18 false-positive regression).
+        for js_reason in ("javascript tool not installed", "JavaScript linter missing"):
+            with self.subTest(js_reason=js_reason):
+                js_log = "\n".join(
+                    [
+                        *parity,
+                        f"test_js_lint (test_tools.TestTools.test_js_lint) ... skipped '{js_reason}'",
+                        self._summary_line(n, len(parity), skipped=1),
+                    ]
+                )
+                res = verify_ci_fast_hygiene.verify_fast_suite_log(js_log)
+                self.assertEqual(res.skipped, 1)
+                self.assertEqual(res.passed, len(parity))
+
+        # Prohibited standalone Java/javac/JVM/Mindustry/logicids skips must be rejected.
+        prohibited_cases = [
+            "test_a (test_fake.TestFake.test_a) ... skipped 'java not available'",
+            "test_b (test_fake.TestFake.test_b) ... skipped 'Java 21 required'",
+            "test_c (test_fake.TestFake.test_c) ... skipped 'javac not available'",
+            "test_d (test_fake.TestFake.test_d) ... skipped 'JAVAC missing'",
+            "test_e (test_fake.TestFake.test_e) ... skipped 'java-21 unavailable'",
+            "test_java_runtime (test_fake.TestFake.test_java_runtime) ... skipped 'not installed'",
+            "test_f (test_fake.TestFake.test_f) ... skipped 'Mindustry JVM not available'",
+            "test_g (test_fake.TestFake.test_g) ... skipped 'logicids.dat missing'",
+            "test_h (test_fake.TestJvmBridge.test_h) ... skipped 'missing dependency'",
+        ]
+        for skip_line in prohibited_cases:
+            with self.subTest(skip_line=skip_line):
+                leaked = "\n".join(
+                    [
+                        *parity,
+                        skip_line,
+                        self._summary_line(n, len(parity), skipped=1),
+                    ]
+                )
+                self._assert_rejected(leaked, "Mindustry-dependent test(s) leaked into --fast")
+
+    def test_f6_accepts_test_names_without_underscores(self):
+        """F-6: Accept valid unittest method names without underscores (live and synthetic)."""
+        # Live unittest execution of method names without underscores.
+        class TestNoUnderscoreLive(unittest.TestCase):
+            def testnounderscore(self):
+                """No underscore method."""
+
+            def test1(self):
+                pass
+
+        TestNoUnderscoreLive.__module__ = "test_nounderscore"
+        TestNoUnderscoreLive.__qualname__ = "TestNoUnderscoreLive"
+        buf = io.StringIO()
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestNoUnderscoreLive)
+        result = unittest.TextTestRunner(stream=buf, verbosity=2).run(suite)
+        self.assertTrue(result.wasSuccessful())
+        self.assertEqual(result.testsRun, 2)
+
+        parity = self._parity_passing_lines()
+        body = buf.getvalue().split("\n\n---")[0].strip()
+        log_with_extra = "\n".join(
+            [
+                *parity,
+                body,
+                self._summary_line(len(parity) + 2, len(parity) + 2),
+            ]
+        )
+        res = verify_ci_fast_hygiene.verify_fast_suite_log(log_with_extra)
+        self.assertEqual(res.passed, len(parity) + 2)
+
+        # Also accept underscore-free names inside expected_parity itself (prefixed and unprefixed).
+        for prefix in ("", "tests."):
+            with self.subTest(prefix=prefix):
+                custom_log = "\n".join(
+                    [
+                        f"testnounderscore ({prefix}test_mirror_parity.TestMirrorParity.testnounderscore)",
+                        "Checks parity without underscore. ... ok",
+                        f"test1 ({prefix}test_mirror_parity.TestMirrorParity.test1) ... ok",
+                        self._summary_line(2, 2),
+                    ]
+                )
+                res_custom = verify_ci_fast_hygiene.verify_fast_suite_log(
+                    custom_log,
+                    expected_parity={"testnounderscore", "test1"},
+                )
+                self.assertEqual(res_custom.parity_passed, 2)
+
+    def test_f7_rejects_generic_setup_class_and_setup_module_skips(self):
+        """F-7: Reject generic setUpClass/setUpModule skips and JVM_TEST_MODULES skips even without keywords."""
+        parity = self._parity_passing_lines()
+        n = len(parity)
+
+        fixture_skip_lines = [
+            # BYPASS_4 & BYPASS_24 (JVM module names, generic skip reasons).
+            "setUpClass (test_tier3_runtime.TestRuntime) ... skipped 'harness unavailable'",
+            "setUpModule (test_tier4_world_state) ... skipped 'harness unavailable'",
+            # Completely generic module/class names AND generic skip reasons.
+            "setUpClass (test_generic.TestGeneric) ... skipped 'not ready'",
+            "setUpModule (test_generic) ... skipped 'environment disabled'",
+            "setUpClass (tests.test_generic.TestGeneric) ... skipped 'disabled'",
+            "setUpModule (tests.test_generic) ... skipped 'disabled'",
+        ]
+        for fixture_line in fixture_skip_lines:
+            with self.subTest(fixture_line=fixture_line):
+                # Note: setUpClass/setUpModule skips increment Skipped without incrementing Ran.
+                log = "\n".join(
+                    [
+                        *parity,
+                        fixture_line,
+                        self._summary_line(n + 1, n, skipped=1),
+                    ]
+                )
+                self._assert_rejected(log, "Prohibited fixture-level skip(s)")
+
+        # Live unittest setUpClass SkipTest output.
+        class TestGenericFixtureSkip(unittest.TestCase):
+            @classmethod
+            def setUpClass(cls):
+                raise unittest.SkipTest("not ready")
+
+            def test_skipped(self):
+                pass
+
+        TestGenericFixtureSkip.__module__ = "test_generic_fixture"
+        TestGenericFixtureSkip.__qualname__ = "TestGenericFixtureSkip"
+        buf = io.StringIO()
+        unittest.TextTestRunner(stream=buf, verbosity=2).run(
+            unittest.defaultTestLoader.loadTestsFromTestCase(TestGenericFixtureSkip)
+        )
+        live_fixture_line = buf.getvalue().splitlines()[0]
+        live_log = "\n".join(
+            [
+                *parity,
+                live_fixture_line,
+                self._summary_line(n + 1, n, skipped=1),
+            ]
+        )
+        self._assert_rejected(live_log, "Prohibited fixture-level skip(s)")
+
+        # Method-level skip in a JVM_TEST_MODULES module with generic reason.
+        jvm_mod_generic_skip = "\n".join(
+            [
+                *parity,
+                "test_behavior (test_tier3_runtime.TestRuntime.test_behavior) ... skipped 'unavailable'",
+                self._summary_line(n + 1, n, skipped=1),
+            ]
+        )
+        self._assert_rejected(
+            jvm_mod_generic_skip, "Mindustry-dependent test(s) leaked into --fast"
+        )
+
+    def test_f8_case_insensitive_skip_detection(self):
+        """F-8: Detect skipped outcomes regardless of case (SKIPPED, Skipped, sKiPpEd)."""
+        parity = self._parity_passing_lines()
+        n = len(parity) + 1
+
+        # BYPASS_14 and case variants.
+        for skip_token, reason in (
+            ("SKIPPED", "'Mindustry JVM missing'"),
+            ("Skipped", "'javac missing'"),
+            ("sKiPpEd", "'java runtime unavailable'"),
+        ):
+            with self.subTest(skip_token=skip_token):
+                log = "\n".join(
+                    [
+                        *parity,
+                        f"test_leaked (test_fake.TestFake.test_leaked) ... {skip_token} {reason}",
+                        self._summary_line(n, len(parity), skipped=1),
+                    ]
+                )
+                self._assert_rejected(log, "Mindustry-dependent test(s) leaked into --fast")
+
+        # Case-insensitive fixture skip.
+        fixture_upper = "\n".join(
+            [
+                *parity,
+                "setUpClass (test_generic.TestGeneric) ... SKIPPED 'not ready'",
+                self._summary_line(n, len(parity), skipped=1),
+            ]
+        )
+        self._assert_rejected(fixture_upper, "Prohibited fixture-level skip(s)")
+
+        # Non-Mindustry uppercase SKIPPED is properly counted as skipped (not silently dropped).
+        benign_upper = "\n".join(
+            [
+                *parity,
+                "test_pyright (test_packaging_and_wheel.TestPkg.test_pyright) ... SKIPPED 'Pyright missing'",
+                self._summary_line(n, len(parity), skipped=1),
+            ]
+        )
+        res = verify_ci_fast_hygiene.verify_fast_suite_log(benign_upper)
+        self.assertEqual(res.skipped, 1)
+
+    def test_rejects_malformed_unterminated_and_spoofed_records(self):
+        """Reject unterminated records, dangling skip lines, stdout-spoofed parity lines, and fake separators."""
+        parity = self._parity_passing_lines()
+        n = len(parity)
+
+        # Unterminated docstring header before summary.
+        unterminated_doc = "\n".join(
+            [
+                *parity,
+                "test_dangling (test_other.TestOther.test_dangling)",
+                "Docstring without outcome",
+                self._summary_line(n, n),
+            ]
+        )
+        self._assert_rejected(unterminated_doc, "Malformed or unterminated test record(s)")
+
+        # Unterminated record with interleaved noise and no final "ok".
+        unterminated_noise = "\n".join(
+            [
+                *parity,
+                "test_dangling (test_other.TestOther.test_dangling) ... printing noise",
+                "still printing",
+                self._summary_line(n, n),
+            ]
+        )
+        self._assert_rejected(unterminated_noise, "Malformed or unterminated test record(s)")
+
+        # Spoofed parity pass inside another test's interleaved stdout noise.
+        spoofed_in_stdout = "\n".join(
+            [
+                *parity[:-1],
+                f"test_other (test_other.TestOther.test_other) ... {parity[-1]}",
+                "ok",
+                self._summary_line(n, n),
+            ]
+        )
+        self._assert_rejected(spoofed_in_stdout, "Mirror parity test(s) did not pass")
+
+        # Dangling unattributed "... skipped" line.
+        dangling_skip = "\n".join(
+            [
+                *parity,
+                "stray text ... skipped 'Mindustry missing'",
+                self._summary_line(n, n),
+            ]
+        )
+        self._assert_rejected(dangling_skip, "Malformed or unattributed skip line(s)")
+
+        # Fake 70-char '=' separator trying to mask a failure or skip.
+        fake_sep = "\n".join(
+            [
+                *parity,
+                "=" * 70,
+                "test_hidden (test_other.TestOther.test_hidden) ... FAIL",
+                self._summary_line(n, n),
+            ]
+        )
+        self._assert_rejected(fake_sep, "Error/failure section header(s) present")
+
+        # Duplicate non-parity test record.
+        dup_non_parity = "\n".join(
+            [
+                *parity,
+                "test_dup (test_other.TestOther.test_dup) ... ok",
+                "test_dup (test_other.TestOther.test_dup) ... ok",
+                self._summary_line(n + 2, n + 2),
+            ]
+        )
+        self._assert_rejected(dup_non_parity, "Duplicate test record(s) detected")
+
+        # CLI main() error handling for missing file and invalid argument count.
+        stderr_buf = io.StringIO()
+        with contextlib.redirect_stderr(stderr_buf):
+            self.assertEqual(verify_ci_fast_hygiene.main([]), 2)
+            self.assertEqual(
+                verify_ci_fast_hygiene.main(["/nonexistent/path/fast-suite.log"]), 1
             )
-            proc = self._run_gate(leaked_log)
-            self.assertNotEqual(proc.returncode, 0)
-            self.assertIn("Mindustry-dependent test(s) leaked into --fast", proc.stderr)
+        self.assertIn("Usage:", stderr_buf.getvalue())
+        self.assertIn("could not read", stderr_buf.getvalue())
 
 
 if __name__ == "__main__":
