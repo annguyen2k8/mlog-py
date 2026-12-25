@@ -31,17 +31,22 @@ jobs:
       EXPECTED_ARCHASH: 2f367c89060e89f743982012fba27c932736b050
       EXPECTED_LZ4_VERSION: 1.12.0
       MLOG_MINDUSTRY_VERSION: v160.9
-      MINDUSTRY_DIR: ${{ runner.temp }}/mindustry-v160.9
-      GRADLE_USER_HOME: ${{ runner.temp }}/gradle-home-v160.9
-      MINDUSTRY_CORE_PATH: ${{ runner.temp }}/mindustry-v160.9/core/build/classes/java/main
-      MINDUSTRY_ASSETS_PATH: ${{ runner.temp }}/mindustry-v160.9/core/assets
-      ARC_JARS_PATH: ${{ runner.temp }}/gradle-home-v160.9/caches/modules-2/files-2.1/com.github.Anuken.Arc
-      LZ4_CACHE_DIR: ${{ runner.temp }}/gradle-home-v160.9/caches/modules-2/files-2.1/at.yawk.lz4/lz4-java
-      MINDUSTRY_HARNESS_BUILD: ${{ runner.temp }}/harness-build-v160.9
 
     steps:
       - name: Checkout source
         uses: actions/checkout@v7
+
+      - name: Configure isolated Mindustry v160.9 paths
+        run: |
+          {
+            echo "MINDUSTRY_DIR=$RUNNER_TEMP/mindustry-v160.9"
+            echo "GRADLE_USER_HOME=$RUNNER_TEMP/gradle-home-v160.9"
+            echo "MINDUSTRY_CORE_PATH=$RUNNER_TEMP/mindustry-v160.9/core/build/classes/java/main"
+            echo "MINDUSTRY_ASSETS_PATH=$RUNNER_TEMP/mindustry-v160.9/core/assets"
+            echo "ARC_JARS_PATH=$RUNNER_TEMP/gradle-home-v160.9/caches/modules-2/files-2.1/com.github.Anuken.Arc"
+            echo "LZ4_CACHE_DIR=$RUNNER_TEMP/gradle-home-v160.9/caches/modules-2/files-2.1/at.yawk.lz4/lz4-java"
+            echo "MINDUSTRY_HARNESS_BUILD=$RUNNER_TEMP/harness-build-v160.9"
+          } >> "$GITHUB_ENV"
 
       - name: Set up Python 3.13
         uses: actions/setup-python@v7
