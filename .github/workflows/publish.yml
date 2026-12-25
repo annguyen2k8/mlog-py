@@ -25,6 +25,22 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install build twine check-wheel-contents
 
+      - name: Verify release tag matches package version
+        run: |
+          python -c "
+          import os, tomllib
+          from pathlib import Path
+          import mlog
+
+          pyproject = tomllib.loads(Path('pyproject.toml').read_text(encoding='utf-8'))
+          proj_ver = pyproject['project']['version']
+          assert proj_ver == mlog.__version__, f'pyproject.toml ({proj_ver}) != mlog.__version__ ({mlog.__version__})'
+          ref_name = os.environ.get('GITHUB_REF_NAME', '')
+          expected_tag = f'v{mlog.__version__}'
+          assert ref_name == expected_tag, f'Release tag {ref_name!r} does not match expected {expected_tag!r}'
+          print(f'Verified release tag and version parity: {ref_name} == v{proj_ver}')
+          "
+
       - name: Build sdist and wheel
         run: python -m build
 
@@ -34,17 +50,60 @@ jobs:
       - name: Verify wheel file contents
         run: check-wheel-contents dist/*.whl
 
-      - name: Smoke test installed wheel
+      - name: Verify sdist contents hygiene
         run: |
-          python -m venv test_env
-          source test_env/bin/activate
-          pip install dist/*.whl
-          (cd /tmp && mlog --help)
-          (cd /tmp && mlog-py --help)
-          (cd /tmp && python -c "import mlog; print('mlog version:', mlog.__version__)")
-          (cd /tmp && python -c "from mlog import Vars; print('Vars.tick:', Vars.tick)")
-          (cd /tmp && python -c "import importlib.util, sys; sys.exit(1 if importlib.util.find_spec('src') else 0)")
-          deactivate
+          python -c "
+          import glob, tarfile
+          sdists = glob.glob('dist/mlog_py-*.tar.gz')
+          assert len(sdists) == 1, f'Expected 1 sdist, found {sdists}'
+          with tarfile.open(sdists[0], 'r:gz') as tf:
+              members = [m.name.split('/', 1)[1] for m in tf.getmembers() if '/' in m.name]
+          src_entries = [m for m in members if m == 'src' or m.startswith('src/')]
+          assert not src_entries, f'src/ leaked into sdist: {src_entries}'
+          for required in ('mlog/__init__.py', 'mlog/py.typed', 'mlog/__init__.pyi', 'mlog.pyi', 'CHANGELOG.md', 'README.md', 'LICENSE'):
+              assert required in members, f'Missing {required} in sdist'
+          print(f'Verified clean sdist ({len(members)} entries, 0 src/ paths).')
+          "
+
+      - name: Smoke test installed wheel and sdist independently
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          WHLS=(dist/mlog_py-*.whl)
+          SDISTS=(dist/mlog_py-*.tar.gz)
+          test "${#WHLS[@]}" -eq 1
+          test "${#SDISTS[@]}" -eq 1
+          TMP_ROOT="$(mktemp -d)"
+          trap 'rm -rf "$TMP_ROOT"' EXIT
+          WHEEL_VENV="$TMP_ROOT/wheel_venv"
+          SDIST_VENV="$TMP_ROOT/sdist_venv"
+          python -m venv "$WHEEL_VENV"
+          "$WHEEL_VENV/bin/pip" install --no-deps "${WHLS[0]}"
+          python -m venv "$SDIST_VENV"
+          "$SDIST_VENV/bin/pip" install --no-deps "${SDISTS[0]}"
+          for VENV in "$WHEEL_VENV" "$SDIST_VENV"; do
+            (
+              set -euo pipefail
+              cd /tmp
+              "$VENV/bin/mlog" --help >/dev/null
+              "$VENV/bin/mlog-py" --help >/dev/null
+              "$VENV/bin/mlog" --version
+              "$VENV/bin/mlog-py" --version
+              "$VENV/bin/python" -m mlog --version
+              "$VENV/bin/python" -c "
+          import importlib.metadata, importlib.util
+          import mlog
+          from mlog import Vars, compile_py, decompile
+          assert importlib.util.find_spec('src') is None, 'src leaked into installed package'
+          assert mlog.__version__ == importlib.metadata.version('mlog-py')
+          assert Vars.tick is not None
+          res = compile_py('x = 1 + 2\nprint(x)\n')
+          assert res.mlog.strip()
+          assert decompile(res.mlog).strip()
+          print('Smoke test OK:', mlog.__version__)
+          "
+            )
+          done
 
       - name: Store distribution packages
         uses: actions/upload-artifact@v7
