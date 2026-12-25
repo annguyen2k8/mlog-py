@@ -210,6 +210,30 @@ b = bullet(Units.DAGGER, 0, 50, 50, 90, Teams.SHARDED)
         recompiled = compile_py(decomp)
         self.assertEqual(res.mlog.strip(), recompiled.mlog.strip())
 
+    def test_status_runtime_variable_dsl_and_jvm_execution(self):
+        """Verify status(), status.apply(), and status.clear() accept runtime variables on JVM."""
+        dsl_code = """from mlog import spawn, status, sensor, Units, Teams, StatusEffects, SensorProperty
+
+u = spawn(Units.DAGGER, 50, 50, 0, Teams.SHARDED, 0)
+eff = StatusEffects.BURNING
+status(False, eff, u, 10)
+dur_after_apply = sensor(u, StatusEffects.BURNING)
+status.clear(u, eff)
+dur_after_clear = sensor(u, StatusEffects.BURNING)
+status.apply(u, eff, 6)
+dur_after_reapply = sensor(u, StatusEffects.BURNING)
+"""
+        res = compile_py(dsl_code)
+        self.assertIn("status false eff u 10", res.mlog)
+        self.assertIn("status true eff u 0", res.mlog)
+        self.assertIn("status false eff u 6", res.mlog)
+
+        jvm_res = run_with_mindustry("#processor: world\n" + res.mlog)
+        self.assertTrue(jvm_res.success, f"JVM status variable execution failed: {jvm_res.message}")
+        self.assertEqual(jvm_res.vars.get("dur_after_apply"), 10.0)
+        self.assertEqual(jvm_res.vars.get("dur_after_clear"), 0.0)
+        self.assertEqual(jvm_res.vars.get("dur_after_reapply"), 6.0)
+
 
 if __name__ == "__main__":
     unittest.main()
