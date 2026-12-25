@@ -72,7 +72,29 @@ jobs:
           python -c "import importlib.metadata as m; print('pip:', m.version('pip'), 'build:', m.version('build'), 'mypy:', m.version('mypy'))"
 
       - name: Run pure-Python test suite
-        run: python run_tests.py --fast
+        run: |
+          set -euo pipefail
+          LOG_FILE="$RUNNER_TEMP/fast-suite.log"
+          set +e
+          python run_tests.py --fast -v 2>&1 | tee "$LOG_FILE"
+          TEST_EXIT="${PIPESTATUS[0]}"
+          set -e
+          if [ "$TEST_EXIT" -ne 0 ]; then
+            exit "$TEST_EXIT"
+          fi
+          python -c "
+          import pathlib, re, sys
+          text = pathlib.Path(sys.argv[1]).read_text(encoding='utf-8', errors='replace')
+          m = re.findall(r'Completed in .* \| Ran: (\d+) \| Passed: (\d+) \| Skipped: (\d+) \| Failures: (\d+) \| Errors: (\d+)', text)
+          assert m, 'Could not parse run_tests.py --fast summary line'
+          ran, passed, skipped, failures, errors = (int(x) for x in m[-1])
+          assert ran > 0 and failures == 0 and errors == 0, m[-1]
+          assert 'tests.test_mirror_parity' in text, 'Mirror parity suite did not run!'
+          skipped_lines = [l for l in text.splitlines() if '... skipped ' in l]
+          bad_skips = [l for l in skipped_lines if re.search(r'mindustry|jvm|logicids', l, re.I)]
+          assert not bad_skips, f'Mindustry-dependent test(s) leaked into --fast: {bad_skips}'
+          print(f'Verified --fast hygiene: {passed}/{ran} passed, {skipped} non-Mindustry skipped.')
+          " "$LOG_FILE"
 
       - name: Build wheel and sdist and verify clean installation
         run: |

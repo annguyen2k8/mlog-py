@@ -4,7 +4,6 @@ import unittest
 
 from src.beta import LocalArray as PureLocalArray
 from src.errors import CompileError
-from src.mindustry_validator import is_mindustry_available, validate_with_mindustry
 from src.mlog import compile_py
 from src.validator import MlogValidator
 
@@ -348,23 +347,6 @@ arr[0] = 1
         with self.assertRaises(CompileError) as ctx:
             compile_py(code_int)
         self.assertIn("LocalArray of type 'bool' only stores booleans; integer literal is not supported", str(ctx.exception))
-
-    def test_mindustry_jvm_execution_fidelity(self):
-        if not is_mindustry_available():
-            self.skipTest("Mindustry v160.7 engine not available")
-
-        code = """
-from mlog.beta import LocalArray
-arr = LocalArray(4, default=0)
-arr[0] = 10
-arr[1] = 25
-arr[2] = arr[0] + arr[1]
-arr[3] = arr[2] * 2
-final_val = arr[3]
-"""
-        res = compile_py(code)
-        valid, msg, _count = validate_with_mindustry(res.mlog)
-        self.assertTrue(valid, f"Mindustry assembly error: {msg}")
 
 
 if __name__ == "__main__":

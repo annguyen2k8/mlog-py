@@ -17,11 +17,6 @@ from pathlib import Path
 from src.decompiler import decompile, decompile_program, decompile_with_source_map
 from src.decompiler.expression import BinaryExpr, VariableExpr
 from src.decompiler.parser import parse_mlog
-from src.mindustry_validator import (
-    get_mindustry_unavailable_reason,
-    is_mindustry_available,
-    run_with_mindustry,
-)
 from src.mlog import compile_py
 
 
@@ -44,22 +39,6 @@ class TestP5Remediation(unittest.TestCase):
         right_py = right_tree.to_python()
         self.assertEqual(right_py, "a ** (b ** c)")
 
-    def test_crit01_power_runtime_jvm(self):
-        """CRIT-01: Verify runtime values of parenthesized power in Mindustry JVM."""
-        if not is_mindustry_available():
-            self.skipTest(get_mindustry_unavailable_reason() or "Mindustry JVM harness unavailable")
-        # In Python: (2 ** 3) ** 2 = 8 ** 2 = 64
-        mlog_code = compile_py("res = (2 ** 3) ** 2\n").mlog
-        state = run_with_mindustry(mlog_code, max_steps=50)
-        self.assertTrue(state.success, state.message)
-        self.assertEqual(state.vars.get("res"), 64.0)
-
-        # In Python: 2 ** (3 ** 2) = 2 ** 9 = 512
-        mlog_code2 = compile_py("res = 2 ** (3 ** 2)\n").mlog
-        state2 = run_with_mindustry(mlog_code2, max_steps=50)
-        self.assertTrue(state2.success, state2.message)
-        self.assertEqual(state2.vars.get("res"), 512.0)
-
     # -----------------------------------------------------------------------
     # CRIT-02: 'op land' Non-Branching Boolean Logic
     # -----------------------------------------------------------------------
@@ -75,19 +54,6 @@ class TestP5Remediation(unittest.TestCase):
         # Roundtrip recompile must emit exactly 1 instruction without branching jumps
         recompiled = compile_py(py).mlog.strip()
         self.assertEqual(recompiled, "op land res a b")
-
-    def test_crit02_op_land_runtime_jvm(self):
-        """CRIT-02: Verify Mindustry JVM runtime evaluates land to 1.0, unlike Python 'and'."""
-        if not is_mindustry_available():
-            self.skipTest(get_mindustry_unavailable_reason() or "Mindustry JVM harness unavailable")
-        mlog = """set a 10
-set b 20
-op land res a b
-"""
-        state = run_with_mindustry(mlog, max_steps=50)
-        self.assertTrue(state.success, state.message)
-        # Mindustry LExecutor: 10 != 0 && 20 != 0 -> 1.0 (Python '10 and 20' would return 20)
-        self.assertEqual(state.vars.get("res"), 1.0)
 
     # -----------------------------------------------------------------------
     # CRIT-03: Loop Instruction Loss across Gaps

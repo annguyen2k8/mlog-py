@@ -60,6 +60,8 @@ JVM_TEST_MODULES = {
     "test_milestone_s_jvm",
     "test_milestone_al_jvm",
     "test_chained_comparisons_jvm",
+    "test_beta_arrays_jvm",
+    "test_misc_mindustry_jvm",
 }
 
 
