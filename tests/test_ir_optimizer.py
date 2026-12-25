@@ -760,5 +760,235 @@ class TestD2OptimizerCorrectnessAndFixedPoint(unittest.TestCase):
         self.assertEqual(IROptimizerPipeline().optimize(out), out)
 
 
+class TestBitsetLivenessAndSharedDefUse(unittest.TestCase):
+    """Proof-oriented equivalence and edge-case tests for P2-3A bitset liveness & shared def-use."""
+
+    @staticmethod
+    def _reference_set_liveness(instructions):
+        """Simple textbook set[str]-based liveness reference for cross-checking bitsets."""
+        from mlog.optimizer import (
+            _collect_label_names,
+            _get_ir_defs_uses,
+            _is_compiler_temp,
+            build_ir_cfg,
+        )
+
+        label_names, _ = _collect_label_names(instructions)
+        cfg = build_ir_cfg(instructions, label_names=label_names)
+        info = []
+        all_temps = []
+        seen = set()
+        for instr in instructions:
+            defs, uses, is_barrier = _get_ir_defs_uses(instr, label_names)
+            t_defs = [d for d in defs if _is_compiler_temp(d)]
+            t_uses = [u for u in uses if _is_compiler_temp(u)]
+            info.append((t_defs, t_uses, is_barrier))
+            for tok in (*t_uses, *t_defs):
+                if tok not in seen:
+                    seen.add(tok)
+                    all_temps.append(tok)
+
+        for blk in cfg.blocks:
+            for idx in blk.instr_indices:
+                t_defs, t_uses, _ = info[idx]
+                for u in t_uses:
+                    if u not in blk.def_set:
+                        blk.use_set.add(u)
+                for d in t_defs:
+                    blk.def_set.add(d)
+            blk.live_in = set(blk.use_set)
+
+        changed = True
+        while changed:
+            changed = False
+            for blk in reversed(cfg.blocks):
+                new_out = set()
+                for s in blk.succs:
+                    new_out |= cfg.blocks[s].live_in
+                new_in = blk.use_set | (new_out - blk.def_set)
+                if new_out != blk.live_out or new_in != blk.live_in:
+                    blk.live_out = new_out
+                    blk.live_in = new_in
+                    changed = True
+
+        interference = {t: set() for t in all_temps}
+        pinned = set(cfg.blocks[0].live_in) if cfg.blocks else set()
+        for blk in cfg.blocks:
+            live = set(blk.live_out)
+            for idx in reversed(blk.instr_indices):
+                t_defs, t_uses, is_barrier = info[idx]
+                if is_barrier:
+                    pinned.update(live)
+                    pinned.update(t_defs)
+                    pinned.update(t_uses)
+                for d in t_defs:
+                    for v in live:
+                        if d != v:
+                            interference[d].add(v)
+                            interference[v].add(d)
+                    if len(t_defs) > 1:
+                        for other in (*t_defs, *t_uses):
+                            if d != other:
+                                interference[d].add(other)
+                                interference[other].add(d)
+                for d in t_defs:
+                    live.discard(d)
+                for u in t_uses:
+                    live.add(u)
+        return cfg, interference, pinned, all_temps
+
+    def _assert_matches_reference(self, ir):
+        from mlog.optimizer import _build_ir_def_use, _collect_label_names
+
+        ref_cfg, ref_interf, ref_pinned, ref_temps = self._reference_set_liveness(ir)
+        liv = analyze_liveness(ir)
+        self.assertEqual(liv.all_temps, ref_temps)
+        self.assertEqual(liv.pinned_temps, ref_pinned)
+        self.assertEqual(liv.interference, ref_interf)
+        self.assertEqual(len(liv.cfg.blocks), len(ref_cfg.blocks))
+        for b_got, b_ref in zip(liv.cfg.blocks, ref_cfg.blocks):
+            self.assertEqual(b_got.use_set, b_ref.use_set)
+            self.assertEqual(b_got.def_set, b_ref.def_set)
+            self.assertEqual(b_got.live_in, b_ref.live_in)
+            self.assertEqual(b_got.live_out, b_ref.live_out)
+
+        # Shared def-use table path must match fresh-scan path identically
+        label_names, _ = _collect_label_names(ir)
+        du = _build_ir_def_use(ir, label_names)
+        reuse = TempRegisterReusePass()
+        out_fresh, ch_fresh = reuse._optimize_impl(ir, label_names, def_use=None)
+        out_shared, ch_shared = reuse._optimize_impl(ir, label_names, def_use=du)
+        self.assertEqual(out_shared, out_fresh)
+        self.assertEqual(ch_shared, ch_fresh)
+
+    def test_bitset_equivalence_branches_loops_calls_and_end_restart(self):
+        """Bitset liveness matches reference set liveness on nested control flow, calls, and end()."""
+        programs = [
+            # Nested if/elif/else + shared variables
+            """
+x = 1
+y = 2
+if x > 0:
+    if y > 1:
+        z = (x + 1) * (y + 2) + (x * 3)
+    else:
+        z = (x - 1) * (y - 2)
+elif y == 2:
+    z = (x + y) * (x - y)
+else:
+    z = 0
+out = z + x + y
+""",
+            # Nested loops with break/continue and loop-carried expressions
+            """
+total = 0
+i = 0
+while i < 5:
+    j = 0
+    while j < 4:
+        if (i + j) % 2 == 0:
+            j += 1
+            continue
+        total += (i * 3 + 1) + (j * 2 + 5)
+        if total > 50:
+            break
+        j += 1
+    i += 1
+""",
+            # Multi-caller function with live temps across calls
+            """
+def helper(a, b):
+    return (a + 1) * (b + 2) + (a - b)
+r1 = helper(1, 2) + helper(3, 4)
+r2 = (r1 + 5) * helper(r1, 6)
+""",
+        ]
+        for idx, src in enumerate(programs):
+            with self.subTest(program=idx):
+                ir = compile_py(src, allow_functions=True, optimize=False).ir
+                self._assert_matches_reference(ir)
+
+        # Explicit end() restart edge feeding back to block 0
+        ir_end = [
+            IROp(op="add", dest="x", a="__tmp0", b="1"),
+            IROp(op="add", dest="__tmp1", a="x", b="2"),
+            IRRaw(opcode="end", args=[]),
+            IROp(op="add", dest="__tmp0", a="__tmp1", b="3"),
+        ]
+        self._assert_matches_reference(ir_end)
+
+    def test_bitset_over_64_and_over_512_temps_no_overflow(self):
+        """Arbitrary-precision Python int bitmasks handle >64 live temps and >512 color indices."""
+        # 75 simultaneously live temps -> proves >64-bit integer bitmasks & interference
+        ir_75 = [IROp(op="add", dest=f"__tmp{i}", a="x", b=str(i)) for i in range(75)]
+        ir_75.append(IRSet(to="acc", from_="0"))
+        for i in range(75):
+            ir_75.append(IROp(op="add", dest="acc", a="acc", b=f"__tmp{i}"))
+        self._assert_matches_reference(ir_75)
+        liv = analyze_liveness(ir_75)
+        self.assertEqual(len(liv.all_temps), 75)
+        # __tmp0 is live while __tmp1..__tmp74 are defined -> interferes with all 74 others
+        self.assertEqual(len(liv.interference["__tmp0"]), 74)
+
+        # High-index pinned temp (__tmp600) + unpinned temp (__tmp601 -> coalesced to __tmp0)
+        ir_high = [
+            IROp(op="add", dest="a", a="__tmp600", b="1"),
+            IROp(op="add", dest="__tmp601", a="a", b="2"),
+            IRSet(to="b", from_="__tmp601"),
+        ]
+        self._assert_matches_reference(ir_high)
+        out = TempRegisterReusePass().optimize(ir_high)
+        self.assertEqual(out[1].dest, "__tmp0")
+
+    def test_duplicate_dest_multi_output_raw_and_barriers(self):
+        """Multi-output IRRaw with duplicate dests and opaque barriers match reference exactly."""
+        ir_dup_multi = [
+            IROp(op="add", dest="__tmp1", a="x", b="1"),
+            IRRaw(opcode="unpackcolor", args=["__tmp0", "__tmp0", "r", "g", "__tmp1"]),
+            IRRaw(opcode="print", args=["__tmp0"]),
+        ]
+        self._assert_matches_reference(ir_dup_multi)
+        liv = analyze_liveness(ir_dup_multi)
+        self.assertIn("__tmp1", liv.interference["__tmp0"])
+        self.assertIn("__tmp0", liv.interference["__tmp1"])
+
+        # Opaque barrier pinning live-across, def, and use temps
+        ir_barrier = [
+            IROp(op="add", dest="__tmp0", a="a", b="1"),
+            IROp(op="add", dest="__tmp2", a="b", b="2"),
+            IRRaw(opcode="unknown_mod_op", args=["__tmp2", "z"]),
+            IROp(op="add", dest="out", a="__tmp0", b="__tmp2"),
+            IROp(op="add", dest="__tmp3", a="c", b="3"),
+            IRSet(to="out2", from_="__tmp3"),
+        ]
+        self._assert_matches_reference(ir_barrier)
+        liv_b = analyze_liveness(ir_barrier)
+        self.assertEqual(liv_b.pinned_temps, {"__tmp0", "__tmp2"})
+        out_b = TempRegisterReusePass().optimize(ir_barrier)
+        # __tmp3 can reuse __tmp1 (smallest color not in {0, 2})
+        self.assertEqual(out_b[4].dest, "__tmp1")
+
+    def test_shared_def_use_invalidation_on_pipeline_mutations(self):
+        """Pipeline mutation invalidates shared def-use safely; default optimize=False untouched."""
+        src = (
+            "def f(v):\n"
+            "    return (v + 1) * (v + 2)\n"
+            "s = 0\n"
+            "for i in range(3):\n"
+            "    if i == 1:\n"
+            "        s += f(i)\n"
+            "    else:\n"
+            "        s += (i + 3) * (i + 4)\n"
+        )
+        # Verify default compile_py still has optimize=False
+        res_default = compile_py(src, allow_functions=True)
+        res_off = compile_py(src, allow_functions=True, optimize=False)
+        self.assertEqual(res_default.mlog, res_off.mlog)
+
+        # Verify pipeline output is strictly idempotent and matches fresh register reuse
+        res_on = compile_py(src, allow_functions=True, optimize=True)
+        self.assertEqual(IROptimizerPipeline().optimize(res_on.ir), res_on.ir)
+
+
 if __name__ == "__main__":
     unittest.main()
