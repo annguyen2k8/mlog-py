@@ -60,6 +60,8 @@ JVM_TEST_MODULES = {
     "test_milestone_s_jvm",
     "test_milestone_al_jvm",
     "test_chained_comparisons_jvm",
+    "test_beta_arrays_jvm",
+    "test_misc_mindustry_jvm",
 }
 
 
@@ -125,14 +127,14 @@ def main():
         selected_suite = discovered
         mode_label = f"FULL SUITE (All: {discovered.countTestCases()} tests)"
 
-    print(f"=== Running {mode_label} ===")
+    print(f"=== Running {mode_label} ===", flush=True)
     t0 = time.time()
     runner = unittest.TextTestRunner(verbosity=2 if args.verbose else 1)
     result = runner.run(selected_suite)
     elapsed = time.time() - t0
 
     passed_count = result.testsRun - len(result.failures) - len(result.errors) - len(result.skipped)
-    print(f"\nCompleted in {elapsed:.2f}s | Ran: {result.testsRun} | Passed: {passed_count} | Skipped: {len(result.skipped)} | Failures: {len(result.failures)} | Errors: {len(result.errors)}")
+    print(f"\nCompleted in {elapsed:.2f}s | Ran: {result.testsRun} | Passed: {passed_count} | Skipped: {len(result.skipped)} | Failures: {len(result.failures)} | Errors: {len(result.errors)}", flush=True)
 
     sys.exit(0 if result.wasSuccessful() else 1)
 

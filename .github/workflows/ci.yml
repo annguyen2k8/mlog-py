@@ -72,7 +72,17 @@ jobs:
           python -c "import importlib.metadata as m; print('pip:', m.version('pip'), 'build:', m.version('build'), 'mypy:', m.version('mypy'))"
 
       - name: Run pure-Python test suite
-        run: python run_tests.py --fast
+        run: |
+          set -euo pipefail
+          LOG_FILE="$RUNNER_TEMP/fast-suite.log"
+          set +e
+          python run_tests.py --fast -v 2>&1 | tee "$LOG_FILE"
+          TEST_EXIT="${PIPESTATUS[0]}"
+          set -e
+          if [ "$TEST_EXIT" -ne 0 ]; then
+            exit "$TEST_EXIT"
+          fi
+          python tools/verify_ci_fast_hygiene.py "$LOG_FILE"
 
       - name: Build wheel and sdist and verify clean installation
         run: |

@@ -5,9 +5,11 @@ compiler-generated, structured control flow, function, mindustry API, and pathol
 """
 
 import ast
+import gc
 import glob
 import os
 import py_compile
+import statistics
 import tempfile
 import time
 import tracemalloc
@@ -223,20 +225,29 @@ class TestCorpusPerformanceAndScaling(unittest.TestCase):
 
         times: dict[int, float] = {}
         mems: dict[int, float] = {}
+        trials = 5
 
         for n, path in scales:
             with open(path) as f:
                 text = f.read()
 
+            # Warm up caches/imports and measure peak memory separately so
+            # tracemalloc overhead does not distort wall-clock timing samples.
+            decompile_with_source_map(text, filename=path)
+            gc.collect()
             tracemalloc.start()
-            t0 = time.perf_counter()
-
             _py_code, _sm = decompile_with_source_map(text, filename=path)
-
-            t_elapsed = time.perf_counter() - t0
             _, peak_mem = tracemalloc.get_traced_memory()
             tracemalloc.stop()
 
+            samples: list[float] = []
+            for _ in range(trials):
+                gc.collect()
+                t0 = time.perf_counter()
+                _py_code, _sm = decompile_with_source_map(text, filename=path)
+                samples.append(time.perf_counter() - t0)
+
+            t_elapsed = statistics.median(samples)
             times[n] = t_elapsed
             mems[n] = peak_mem
 
