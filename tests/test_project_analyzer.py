@@ -7,11 +7,15 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+import mlog.content_analyzer as content_analyzer_mod
 from mlog import (
+    AnalysisCache,
     ProjectContentReport,
     ProjectDependencyGraph,
     analyze_project,
+    validate_project,
 )
 from mlog.content import ContentType, content
 from tests._mypy_helper import mypy_cmd
@@ -161,6 +165,59 @@ class TestProjectContentAnalyzer(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(res_missing.returncode, 1)
+
+    def test_skipped_file_distinguishes_parse_error_from_analysis_error(self) -> None:
+        """Syntax/MLog parse failures use 'parse_error'; internal analyzer errors use 'analysis_error'."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "good.py").write_text(
+                'from mlog import sensor\nx = sensor("core1", "@copper")\n',
+                encoding="utf-8",
+            )
+            (root / "bad_py.py").write_text("def broken(:\n", encoding="utf-8")
+            (root / "bad_mlog.mlog").write_text('print "unterminated\n', encoding="utf-8")
+            (root / "boom.mlog").write_text("sensor x core1 @lead\n", encoding="utf-8")
+
+            orig_analyze = content_analyzer_mod.analyze_content
+
+            def _flaky_analyze(source: str, **kwargs):
+                if str(kwargs.get("filename", "")).endswith("boom.mlog"):
+                    raise RuntimeError("simulated internal analyzer failure")
+                return orig_analyze(source, **kwargs)
+
+            with mock.patch.object(
+                content_analyzer_mod, "analyze_content", side_effect=_flaky_analyze
+            ):
+                combos = [
+                    ("plain", analyze_project(root)),
+                    ("cached", analyze_project(root, cache=AnalysisCache(persist=False))),
+                    ("interproc", analyze_project(root, interprocedural=True)),
+                    (
+                        "interproc_cached",
+                        analyze_project(
+                            root,
+                            interprocedural=True,
+                            cache=AnalysisCache(persist=False),
+                        ),
+                    ),
+                ]
+                val_report = validate_project(root)
+
+            for label, report in combos:
+                with self.subTest(mode=label):
+                    self.assertEqual(report.files, ("good.py",))
+                    by_path = {sf.path: sf for sf in report.skipped_files}
+                    self.assertEqual(set(by_path.keys()), {"bad_py.py", "bad_mlog.mlog", "boom.mlog"})
+                    self.assertEqual(by_path["bad_py.py"].reason, "parse_error")
+                    self.assertEqual(by_path["bad_mlog.mlog"].reason, "parse_error")
+                    self.assertEqual(by_path["boom.mlog"].reason, "analysis_error")
+                    self.assertIn("RuntimeError", by_path["boom.mlog"].message)
+                    self.assertIn("simulated internal analyzer failure", by_path["boom.mlog"].message)
+
+            val_by_path = {sf.path: sf for sf in val_report.project_report.skipped_files}
+            self.assertEqual(val_by_path["bad_py.py"].reason, "parse_error")
+            self.assertEqual(val_by_path["bad_mlog.mlog"].reason, "parse_error")
+            self.assertEqual(val_by_path["boom.mlog"].reason, "analysis_error")
 
     def test_mypy_and_pyright_project_analyzer_typing(self) -> None:
         repo_root = Path(__file__).resolve().parent.parent

@@ -52,6 +52,7 @@ from .decompiler.content_resolver import (
     allowed_content_types_for_arg,
     allowed_content_types_for_call_arg,
 )
+from .decompiler.errors import MlogParseError
 from .decompiler.parser import parse_mlog
 from .errors import CompileError
 from .mlog_registry import (
@@ -798,6 +799,15 @@ def analyze_content(
     return acc.build(source_kind=resolved_mode, dataflow_enabled=True)
 
 
+_PARSE_ERRORS: tuple[type[Exception], ...] = (
+    SyntaxError,
+    UnicodeDecodeError,
+    ValueError,
+    RecursionError,
+    MlogParseError,
+)
+
+
 DEFAULT_EXCLUDE_DIRS: tuple[str, ...] = (
     ".git",
     ".hg",
@@ -1500,12 +1510,21 @@ def _analyze_project_internal(
                                     options=options,
                                     interprocedural=True,
                                 )
-                            except Exception as exc:  # noqa: BLE001 - isolate per-file analysis failures as SkippedFile
+                            except _PARSE_ERRORS as exc:
                                 skipped.append(
                                     SkippedFile(
                                         path=display_path,
                                         reason="parse_error",
                                         message=str(exc),
+                                    )
+                                )
+                                continue
+                            except Exception as exc:  # noqa: BLE001 - isolate unexpected per-file analyzer failure without mislabeling as parse_error
+                                skipped.append(
+                                    SkippedFile(
+                                        path=display_path,
+                                        reason="analysis_error",
+                                        message=f"{type(exc).__name__}: {exc}",
                                     )
                                 )
                                 continue
@@ -1521,12 +1540,21 @@ def _analyze_project_internal(
                                 options=options,
                                 interprocedural=True,
                             )
-                        except Exception as exc:  # noqa: BLE001 - isolate per-file analysis failures as SkippedFile
+                        except _PARSE_ERRORS as exc:
                             skipped.append(
                                 SkippedFile(
                                     path=display_path,
                                     reason="parse_error",
                                     message=str(exc),
+                                )
+                            )
+                            continue
+                        except Exception as exc:  # noqa: BLE001 - isolate unexpected per-file analyzer failure without mislabeling as parse_error
+                            skipped.append(
+                                SkippedFile(
+                                    path=display_path,
+                                    reason="analysis_error",
+                                    message=f"{type(exc).__name__}: {exc}",
                                 )
                             )
                             continue
@@ -1659,12 +1687,21 @@ def _analyze_project_internal(
                                 options=options,
                                 interprocedural=effective_interproc,
                             )
-                        except Exception as exc:  # noqa: BLE001 - isolate per-file analysis failures as SkippedFile
+                        except _PARSE_ERRORS as exc:
                             skipped.append(
                                 SkippedFile(
                                     path=display_path,
                                     reason="parse_error",
                                     message=str(exc),
+                                )
+                            )
+                            continue
+                        except Exception as exc:  # noqa: BLE001 - isolate unexpected per-file analyzer failure without mislabeling as parse_error
+                            skipped.append(
+                                SkippedFile(
+                                    path=display_path,
+                                    reason="analysis_error",
+                                    message=f"{type(exc).__name__}: {exc}",
                                 )
                             )
                             continue
@@ -1680,12 +1717,21 @@ def _analyze_project_internal(
                             options=options,
                             interprocedural=effective_interproc,
                         )
-                    except Exception as exc:  # noqa: BLE001 - isolate per-file analysis failures as SkippedFile
+                    except _PARSE_ERRORS as exc:
                         skipped.append(
                             SkippedFile(
                                 path=display_path,
                                 reason="parse_error",
                                 message=str(exc),
+                            )
+                        )
+                        continue
+                    except Exception as exc:  # noqa: BLE001 - isolate unexpected per-file analyzer failure without mislabeling as parse_error
+                        skipped.append(
+                            SkippedFile(
+                                path=display_path,
+                                reason="analysis_error",
+                                message=f"{type(exc).__name__}: {exc}",
                             )
                         )
                         continue
