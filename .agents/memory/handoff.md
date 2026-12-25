@@ -2,34 +2,32 @@
 
 - **Updated**: 2026-12-25
 - **Agent**: Antigravity / Gemini Helium (High)
-- **Status**: ready-for-review
-- **Goal**: Milestone B6.1 — Fix B7-1 volatile `@*` intermediate operand double-read in chained comparisons (`mlog/compiler.py:6459-6475` and mirror `src/compiler.py`), verify with IR and Mindustry `v160.7` JVM regression tests, and preserve all existing working-tree changes.
+- **Status**: done
+- **Goal**: Milestone B9 — Controlled Git integration (`C1`–`C6`), push to `origin/main`, remote CI verification/fixes, and Python `>=3.11` support-policy migration (`3.11`–`3.14` supported; `3.9`/`3.10` dropped; `3.15` deferred/unsupported).
 
 ## Done
 
-- Investigated B6/B7 reports, handoffs, `_compile_chained_compare_condition`, `_compile_compare_operand`, value/condition lowering, and `mlog/optimizer.py` (`SingleUseTempPropagationPass` line `921` already blocks `@*` copy propagation and 2-use temps are never folded).
-- Fixed B7-1 identically in `mlog/compiler.py:6475-6484` and `src/compiler.py:6475-6484`: snapshot `right_val` via `IRSet` into a fresh `__tmpN` immediately after compiling it when `i < last_idx and type(right_node) is not ast.Constant and right_val.startswith("@")`, reusing `snap` for both adjacent links while leaving non-intermediate endpoints, ordinary chains, `strictEqual`, and B6 mutation handling intact.
-- Added `+3` pure-Python regression tests in `tests/test_chained_comparisons.py` (`0 < Vars.time < 1e18`, `raw('@time')`, longer/multiple volatile chains, `None is not Vars.unit is not None`, `0 < Vars.time < f()`, duplicate/all-same `@time`, `while`, no-unnecessary-snapshot checks) and `+1` Mindustry `v160.7` JVM test in `tests/test_chained_comparisons_jvm.py` (incl. `@counter` double-read proof across all `4` `fold`/`opt` modes).
-- Created `docs/MILESTONE_B6_1_VOLATILE_OPERAND_FIX.md` and updated `docs/HANDOFF.md` and `.agents/memory/handoff.md`.
+- Preserved original `4` commits verbatim: `9adc855`, `ed475b8`, `f3218e0`, `b8b6b8a`.
+- Created and pushed all `6` planned B8 commits with exact hunk-split staging (`git apply --cached`): `9024c39` (`C1`), `64c9eeb` (`C2`), `0e70f01` (`C3`, `95` files), `874d420` (`C4`, `129` files), `78c71b2` (`C5`, `6` files, `2,235/2,235`), `8e1ef77` (`C6`, `17` files).
+- Fixed CI workflow parse error (`${{ runner.temp }}` in job-level `env:`) in `a15ffb7` (unblocked `ci.yml` and `mindustry-v160-9.yml`).
+- Migrated support policy to `requires-python = ">=3.11"` (`f72f094`, `40` files, `+145/-588`): `py311` Ruff/`isort`, dropped `PYI034` & `FA100` ignores, removed `_SLOTS_KWARGS`, `hasattr(ast, "Match"|"TryStar"|"unparse")`, and filesystem stdlib fallback (`sys.stdlib_module_names`), adopted `typing.Self` & `collections.abc.Callable`, declared narrowed `mod_sdata3`, updated compatibility tests/docs.
+- Guarded `ast.DictComp.value` in `de0be2d` (sound guard caught by `3.15.3` CI run `51765132433`).
+- Restricted official matrix/classifiers/docs to Python `3.11`–`3.14` only in `3e09e67` (Python `3.15` deferred/unsupported).
+- Wrote `docs/MILESTONE_B9_GIT_INTEGRATION.md` and updated `docs/HANDOFF.md` & `.agents/memory/handoff.md` (left uncommitted for review).
 
 ## Next
 
-1. Review the B6.1 diff and `docs/MILESTONE_B6_1_VOLATILE_OPERAND_FIX.md` alongside the accumulated AO5–B6 working tree (`244` status entries: `228 M`, `16 ??`, `STAGED=0`).
-2. Before any release, resolve B7 caveats `C1`–`C3` (split/commit/push, bump version from already-published `0.10.0`, run remote CI incl. Python `3.9` runtime and new `jvm-v160-7` / `v160.9` workflows).
-3. Keep latent B017 `message`/`cutscene` cases, B3/B4 minor doc citation drift, and wiring Ruff/`isort` into CI separate.
+1. Review and commit `docs/MILESTONE_B9_GIT_INTEGRATION.md`, `docs/HANDOFF.md`, and `.agents/memory/handoff.md`.
+2. Prepare `v0.11.0` release in a separate milestone (bump from published `0.10.0`, finalize `CHANGELOG.md`, add `docs/RELEASE_NOTES_0.11.0.md`, update `README.md` CI run link to `51765670974`, delete stale gitignored `dist/mlog_py-0.8.0-py3-none-any.whl`).
+3. Optionally wire Ruff/`isort` into `.github/workflows/ci.yml` & `requirements-dev.txt` and manually dispatch `mindustry-v160-9.yml`.
 
 ## Blocked
 
-- none for B6.1.
-- Known limitations (unchanged): `in`/`not in` rejected (`CompileError`); `_fold_compare` leaves multi-link chains unfolded intentionally; Mindustry `v160.7` coerces `0 / 0` to `null`; immutable `@*` content enums share the `@` prefix and are harmlessly snapshotted if intermediate; Termux runs Python `3.14.10` and `mypy 2.4.1` requires `--no-native-parser`.
-- Commit/push/tag/release/upload not requested.
+- none.
+- Deferred / known limits: Python `3.15` deferred/unsupported pending full toolchain & build-backend verification; Ruff `UP007` (`224`) & `UP045` (`1,326`) ignored for a separate typing-style follow-up; pre-existing B7/B8 minor items unchanged (`B017` `message`/`cutscene`, historical doc citation drift, `typing.*` in `metadata.py` stub templates, `in`/`not in` rejected, `0 / 0 -> null` on `v160.7`).
 
 ## Verification
 
-- `env -u PYTHONPATH python -m unittest -v tests.test_chained_comparisons tests.test_chained_comparisons_jvm` -> **`22/22 OK`** (`7.530s`).
-- `env -u PYTHONPATH python -m unittest -v tests.test_imports_and_stub` -> **`21/21 OK`** (`5.063s`).
-- `env -u PYTHONPATH python run_tests.py --all` -> **`2,235/2,235 PASSED`** (`205.874s`, `0` skipped, `0` failures, `0` errors; `+4` vs B6/B7 `2,231`).
-- `ruff check .` -> exit `0`, **`All checks passed!`**; `isort --check-only .` -> exit `0`, `Skipped 12 files`; `git diff --check` -> exit `0`.
-- Python 3.9 AST on all `4` edited `.py` files -> **`PY39_AST_OK 4`**.
-- `mypy --no-native-parser --no-incremental --follow-imports=silent --explicit-package-bases` on all `6` B6/B6.1 `.py` files -> **`Found 740 errors in 2 files (checked 6 source files)`** (`370` each in `mlog/compiler.py` & `src/compiler.py`, exact B6/B7 baseline match; `0` in the other `4` files).
-- Mirror parity `48/50` (`mlog/compiler.py == src/compiler.py`), public API `150` sorted symbols (`VERSION=0.10.0`), all `7/7` generated `.pyi` stubs unchanged post-suite (SHA-256, size, `st_mtime_ns`), `B6_1_TEMP_LEAKS=0`, `STAGED=0`, `AGENTS_DIFF=0`, `MINDUSTRY_STATUS=0`.
+- Remote CI run **`51765670974`** on `3e09e67` (`origin/main`): **`5/5` GREEN** — `Mindustry v160.7 JVM` (`30s`, `735/735`, `9` Arc JARs `7445105cd2`), Python `3.11.18` / `3.12.16` / `3.13.18` / `3.14.11` (`1488/1498`, `10` env skips, `0` failures, wheel+sdist clean-install OK each).
+- Prior runs: `51763377968`/`51763379452` (workflow parse error fixed in `a15ffb7`), `51763614767` (JVM `735/735` & `3.10`–`3.14` pass; `3.9` failed `mod_sdata3` mypy), `51765132433` (JVM & `3.11`–`3.14` pass; `3.15.3` failed `DictComp.value` fixed in `de0be2d`), `51765501115` (`6/6` pass incl. `3.15`).
+- Local: `ruff check .` (`py311`) exit `0`; `isort --check-only .` (`311`) exit `0`; `git diff --check` exit `0`; `run_tests.py --all` **`2,235/2,235`** (on `C5`) and **`2,233/2,233`** (on `f72f094`, `224.14s`); `tests.test_content_dataflow` `11/11` & `mypy` `0` (on `de0be2d`); `tests.test_milestone_u_compat` `10/10` (on `3e09e67`); wheel metadata `mlog-py 0.10.0 >=3.11 classifiers=3.11..3.14 Requires-Dist=None`; mirror `48/50`; API `150` sorted; stubs `7/7` unchanged; `TEMP_LEAKS=0`; `AGENTS.md` & `../Mindustry` untouched.
