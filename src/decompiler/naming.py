@@ -21,7 +21,7 @@ DSL identifier. It is a pure 1:1 renaming:
 """
 
 import ast
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Optional
 
 from .dataflow import substitute_variable
 from .expression import Expr, VariableExpr
@@ -42,7 +42,6 @@ from .structured_ir import (
     is_compiler_temporary,
 )
 
-
 # Prefix for decompiler-generated names. Deliberately outside every pattern
 # is_compiler_temporary() matches, so a renamed temporary is never re-classified
 # as a temporary by a later phase.
@@ -53,14 +52,14 @@ RENAMED_TEMPORARY_PREFIX = "tmp_val_"
 # ulocate branch is the only place that consults is_compiler_temporary() to drop an
 # operand. A temporary in one of these slots must keep its original name so the
 # renderer can still drop it and the compiler regenerates the same scratch register.
-_DISCARDABLE_OUTPUT_INDICES: Dict[str, Tuple[int, ...]] = {
+_DISCARDABLE_OUTPUT_INDICES: dict[str, tuple[int, ...]] = {
     "ulocate": (4, 5, 6, 7),
 }
 
 _LITERAL_TOKENS = frozenset({"true", "false", "null"})
 
 
-def _identifier_names_in_operand(text: str) -> List[str]:
+def _identifier_names_in_operand(text: str) -> list[str]:
     """Return identifier names referenced by an operand token, if it is a safe expression."""
     if text in _LITERAL_TOKENS:
         return []
@@ -77,12 +76,10 @@ def _identifier_names_in_operand(text: str) -> List[str]:
 
 def _is_discardable_output_slot(opcode: str, arg_idx: int) -> bool:
     """True when the renderer may elide this destination operand for a temporary."""
-    if arg_idx not in _DISCARDABLE_OUTPUT_INDICES.get(opcode, ()):
-        return False
-    return True
+    return arg_idx in _DISCARDABLE_OUTPUT_INDICES.get(opcode, ())
 
 
-def _rename_identifiers(text: str, mapping: Dict[str, str]) -> str:
+def _rename_identifiers(text: str, mapping: dict[str, str]) -> str:
     """Rename identifiers inside a pure arithmetic operand expression."""
     if not mapping or not is_safe_inline_expression(text):
         return text
@@ -100,12 +97,12 @@ class _TempScan:
     """Collects every identifier occurrence in a program, split by position class."""
 
     def __init__(self) -> None:
-        self.mentions: List[str] = []
-        self.reads: Set[str] = set()
-        self.writes: Set[str] = set()
+        self.mentions: list[str] = []
+        self.reads: set[str] = set()
+        self.writes: set[str] = set()
         # Names observed at least once outside an elidable output slot. A temporary
         # missing from this set is pure scratch sitting in a slot the renderer drops.
-        self.non_discardable: Set[str] = set()
+        self.non_discardable: set[str] = set()
 
     def mention(self, name: str) -> None:
         self.mentions.append(name)
@@ -141,7 +138,7 @@ class _TempScan:
             for name in _identifier_names_in_operand(arg):
                 self.read(name)
 
-    def visit_nodes(self, nodes: List) -> None:
+    def visit_nodes(self, nodes: list) -> None:
         for node in nodes:
             if isinstance(node, AssignNode):
                 self.write(node.target)
@@ -183,7 +180,7 @@ def _scan_program(program: FunctionProgram) -> _TempScan:
     return scan
 
 
-def _build_mapping(scan: _TempScan, existing: Set[str]) -> Dict[str, str]:
+def _build_mapping(scan: _TempScan, existing: set[str]) -> dict[str, str]:
     """Build a deterministic temp -> valid-name mapping in first-appearance order.
 
     Temporaries that appear *only* in elidable output slots keep their original name
@@ -191,8 +188,8 @@ def _build_mapping(scan: _TempScan, existing: Set[str]) -> Dict[str, str]:
     """
     slotted_only = {n for n in scan.mentions if n not in scan.non_discardable}
 
-    mapping: Dict[str, str] = {}
-    used: Set[str] = set()
+    mapping: dict[str, str] = {}
+    used: set[str] = set()
     counter = 0
     for name in scan.mentions:
         if not is_compiler_temporary(name) or name in mapping:
@@ -213,7 +210,7 @@ def _build_mapping(scan: _TempScan, existing: Set[str]) -> Dict[str, str]:
 class _TempRenamer:
     """Applies a temp -> valid-name mapping across a structured program tree."""
 
-    def __init__(self, mapping: Dict[str, str]) -> None:
+    def __init__(self, mapping: dict[str, str]) -> None:
         self.mapping = mapping
 
     def _rename_expr(self, expr: Optional[Expr]) -> Optional[Expr]:
@@ -251,7 +248,7 @@ class _TempRenamer:
             raw_text=instr.raw_text,
         )
 
-    def visit_nodes(self, nodes: List) -> None:
+    def visit_nodes(self, nodes: list) -> None:
         for node in nodes:
             if isinstance(node, AssignNode):
                 node.target = self._rename_target(node.target)

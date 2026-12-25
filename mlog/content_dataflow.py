@@ -17,9 +17,15 @@ import os
 import posixpath
 import sys
 import sysconfig
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Set, Tuple, Union
+from typing import (
+    Any,
+    Callable,
+    Optional,
+    Union,
+)
 
 from .content import ContentDef, ContentType, TeamDef, content as _content_db
 from .decompiler.content_resolver import (
@@ -33,7 +39,7 @@ from .errors import CompileError
 from .mlog_registry import ENUM_CLASS_TO_REGISTRY
 from .parser import CONTENT_COLLECTION_NAMES, resolve_content_attr_chain
 
-_CONTENT_ENUM_CLASSES: Set[str] = {
+_CONTENT_ENUM_CLASSES: set[str] = {
     "Items",
     "Liquids",
     "Units",
@@ -42,9 +48,9 @@ _CONTENT_ENUM_CLASSES: Set[str] = {
     "Weathers",
 }
 
-_LOOKUP_METHODS: Set[str] = {"item", "block", "unit", "liquid", "team"}
+_LOOKUP_METHODS: set[str] = {"item", "block", "unit", "liquid", "team"}
 
-_MUTATING_METHODS: Set[str] = {
+_MUTATING_METHODS: set[str] = {
     "append",
     "extend",
     "insert",
@@ -71,9 +77,9 @@ class ContentReferenceLocation:
     end_line: Optional[int] = None
     end_column: Optional[int] = None
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable dictionary representation."""
-        payload: Dict[str, Any] = {
+        payload: dict[str, Any] = {
             "filename": self.filename,
             "line": self.line,
             "column": self.column,
@@ -145,12 +151,12 @@ class ExplanationStep:
     detail: str
     output: str = ""
     reason_code: str = ""
-    inputs: Tuple["ExplanationStep", ...] = ()
-    candidate_sources: Tuple[Tuple[str, "ExplanationStep"], ...] = ()
+    inputs: tuple[ExplanationStep, ...] = ()
+    candidate_sources: tuple[tuple[str, ExplanationStep], ...] = ()
 
-    def to_dict(self, *, include_inputs: bool = False) -> Dict[str, Any]:
+    def to_dict(self, *, include_inputs: bool = False) -> dict[str, Any]:
         """Return a JSON-serializable representation of this provenance step."""
-        payload: Dict[str, Any] = {
+        payload: dict[str, Any] = {
             "kind": self.kind.value,
             "location": self.location.to_dict(),
             "expression": self.expression,
@@ -179,7 +185,7 @@ class _LazyProvenanceDescr:
 
     def __get__(
         self,
-        instance: Optional["ContentInferenceRecord"],
+        instance: Optional[ContentInferenceRecord],
         owner: Any = None,
     ) -> Optional[ExplanationStep]:
         if instance is None:
@@ -204,11 +210,11 @@ class ContentInferenceRecord:
     status: InferenceStatus
     location: ContentReferenceLocation
     resolved: Optional[ContentDef] = None
-    candidates: Tuple[ContentDef, ...] = ()
-    allowed_types: Optional[Tuple[ContentType, ...]] = None
+    candidates: tuple[ContentDef, ...] = ()
+    allowed_types: Optional[tuple[ContentType, ...]] = None
     reason: str = ""
     provenance: Optional[ExplanationStep] = None
-    _lazy_provenance: Optional[Tuple[Any, int]] = field(
+    _lazy_provenance: Optional[tuple[Any, int]] = field(
         default=None, repr=False, compare=False
     )
 
@@ -219,9 +225,9 @@ class ContentInferenceRecord:
             except AttributeError:
                 pass
 
-    def to_dict(self, *, include_provenance: bool = False) -> Dict[str, Any]:
+    def to_dict(self, *, include_provenance: bool = False) -> dict[str, Any]:
         """Return a JSON-serializable dictionary representation."""
-        payload: Dict[str, Any] = {
+        payload: dict[str, Any] = {
             "expression": self.expression,
             "status": self.status.value,
             "location": self.location.to_dict(),
@@ -254,7 +260,7 @@ class ContentInferenceRecord:
         return payload
 
 
-setattr(ContentInferenceRecord, "provenance", _LazyProvenanceDescr())
+setattr(ContentInferenceRecord, "provenance", _LazyProvenanceDescr())  # noqa: B010 - descriptor install avoids mypy [assignment] on Optional[ExplanationStep] dataclass field
 
 
 @dataclass(frozen=True)
@@ -275,12 +281,12 @@ class CallEdge:
 class CallGraph:
     """Static intra-module or cross-module call graph with Tarjan SCC decomposition."""
 
-    functions: Tuple[str, ...]
-    edges: Tuple[CallEdge, ...]
-    sccs: Tuple[Tuple[str, ...], ...]
-    recursive_functions: Tuple[str, ...]
-    modules: Tuple[str, ...] = ()
-    import_edges: Tuple[CallEdge, ...] = ()
+    functions: tuple[str, ...]
+    edges: tuple[CallEdge, ...]
+    sccs: tuple[tuple[str, ...], ...]
+    recursive_functions: tuple[str, ...]
+    modules: tuple[str, ...] = ()
+    import_edges: tuple[CallEdge, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -329,7 +335,7 @@ class _ParamVal:
 class _SummaryBranchVal:
     """Conditional join over parameter-dependent and/or concrete branches."""
 
-    options: Tuple["AbstractVal", ...]
+    options: tuple[AbstractVal, ...]
     join_loc: Optional[ContentReferenceLocation] = None
     var_name: str = ""
     prov: Optional[ExplanationStep] = None
@@ -358,9 +364,9 @@ class _ContentVal:
 class _AmbiguousVal:
     """Multiple statically known ContentDef candidates from control-flow merge."""
 
-    candidates: Tuple[ContentDef, ...]
+    candidates: tuple[ContentDef, ...]
     prov: Optional[ExplanationStep] = None
-    candidate_provs: Tuple[Tuple[ContentDef, ExplanationStep], ...] = ()
+    candidate_provs: tuple[tuple[ContentDef, ExplanationStep], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -375,7 +381,7 @@ class _ScalarVal:
 class _SequenceVal:
     """Immutable snapshot of a static tuple/list literal."""
 
-    items: Tuple["AbstractVal", ...]
+    items: tuple[AbstractVal, ...]
     kind: str  # "tuple" or "list"
     prov: Optional[ExplanationStep] = None
 
@@ -384,7 +390,7 @@ class _SequenceVal:
 class _DictVal:
     """Immutable snapshot of a static dict literal with scalar keys."""
 
-    entries: Tuple[Tuple[Union[int, str, bool], "AbstractVal"], ...]
+    entries: tuple[tuple[Union[int, str, bool], AbstractVal], ...]
     prov: Optional[ExplanationStep] = None
 
 
@@ -400,7 +406,7 @@ AbstractVal = Union[
     _SummaryBranchVal,
 ]
 
-TokenIndexFn = Callable[[], Dict[str, Tuple[ContentDef, ...]]]
+TokenIndexFn = Callable[[], dict[str, tuple[ContentDef, ...]]]
 
 
 def extract_prov(val: AbstractVal) -> Optional[ExplanationStep]:
@@ -435,7 +441,7 @@ def _with_prov(val: AbstractVal, prov: Optional[ExplanationStep]) -> AbstractVal
     return _UnknownVal(val.reason, prov=prov)
 
 
-def _abstract_val_sort_key(val: AbstractVal) -> Tuple[Any, ...]:
+def _abstract_val_sort_key(val: AbstractVal) -> tuple[Any, ...]:
     """Deterministic structural sort key for AbstractVal (ignoring provenance)."""
     if isinstance(val, _BottomVal):
         return (0,)
@@ -504,8 +510,8 @@ def _depends_on_params(val: AbstractVal) -> bool:
     return False
 
 
-def _dedup_defs(defs: Iterable[ContentDef]) -> Tuple[ContentDef, ...]:
-    by_key: Dict[Tuple[ContentType, str], ContentDef] = {}
+def _dedup_defs(defs: Iterable[ContentDef]) -> tuple[ContentDef, ...]:
+    by_key: dict[tuple[ContentType, str], ContentDef] = {}
     for d in defs:
         by_key[(d.content_type, d.name)] = d
     return tuple(
@@ -516,7 +522,7 @@ def _dedup_defs(defs: Iterable[ContentDef]) -> Tuple[ContentDef, ...]:
 
 def _collect_candidate_provs(
     val: AbstractVal,
-) -> Tuple[Tuple[ContentDef, ExplanationStep], ...]:
+) -> tuple[tuple[ContentDef, ExplanationStep], ...]:
     if isinstance(val, _ContentVal) and val.prov is not None:
         return ((val.cdef, val.prov),)
     if isinstance(val, _AmbiguousVal):
@@ -599,13 +605,13 @@ def join_values(
     if isinstance(v1, (_ParamVal, _SummaryBranchVal)) or isinstance(
         v2, (_ParamVal, _SummaryBranchVal)
     ):
-        opts: List[AbstractVal] = []
+        opts: list[AbstractVal] = []
         for item in (v1, v2):
             if isinstance(item, _SummaryBranchVal):
                 opts.extend(item.options)
             else:
                 opts.append(item)
-        deduped_opts: List[AbstractVal] = []
+        deduped_opts: list[AbstractVal] = []
         for cand in opts:
             if isinstance(cand, _BottomVal):
                 continue
@@ -638,8 +644,8 @@ def join_values(
             prov=step,
         )
 
-    defs1: Optional[Tuple[ContentDef, ...]] = None
-    defs2: Optional[Tuple[ContentDef, ...]] = None
+    defs1: Optional[tuple[ContentDef, ...]] = None
+    defs2: Optional[tuple[ContentDef, ...]] = None
     if isinstance(v1, _ContentVal):
         defs1 = (v1.cdef,)
     elif isinstance(v1, _AmbiguousVal):
@@ -667,7 +673,7 @@ def join_values(
             )
             return _ContentVal(merged[0], prov=prov)
 
-        cand_map: Dict[Tuple[ContentType, str], Tuple[ContentDef, ExplanationStep]] = {}
+        cand_map: dict[tuple[ContentType, str], tuple[ContentDef, ExplanationStep]] = {}
         for c, cp in (*_collect_candidate_provs(v1), *_collect_candidate_provs(v2)):
             cand_map.setdefault((c.content_type, c.name), (c, cp))
         cand_provs = tuple(
@@ -709,15 +715,15 @@ def join_values(
 
 
 def join_envs(
-    env1: Dict[str, AbstractVal],
-    env2: Dict[str, AbstractVal],
+    env1: dict[str, AbstractVal],
+    env2: dict[str, AbstractVal],
     *,
     join_loc: Optional[ContentReferenceLocation] = None,
     join_kind: ProvenanceKind = ProvenanceKind.BRANCH_JOIN,
-) -> Dict[str, AbstractVal]:
+) -> dict[str, AbstractVal]:
     """Pointwise join of two variable environments."""
     all_keys = sorted(set(env1.keys()) | set(env2.keys()))
-    merged: Dict[str, AbstractVal] = {}
+    merged: dict[str, AbstractVal] = {}
     for k in all_keys:
         if k in env1:
             v1 = env1[k]
@@ -841,10 +847,10 @@ def resolve_at_token_value(
 
 def scan_python_content_imports(
     tree: ast.Module,
-) -> Tuple[Set[str], Dict[str, str]]:
+) -> tuple[set[str], dict[str, str]]:
     """Collect ``mlog.content`` module and collection aliases from top-level imports."""
-    content_aliases: Set[str] = set()
-    collection_aliases: Dict[str, str] = {}
+    content_aliases: set[str] = set()
+    collection_aliases: dict[str, str] = {}
     for stmt in tree.body:
         if isinstance(stmt, ast.Import):
             for alias in stmt.names:
@@ -874,14 +880,14 @@ def scan_python_content_imports(
 
 def _resolve_content_db_call(
     node: ast.Call,
-    env: Dict[str, AbstractVal],
-    content_aliases: Set[str],
-    collection_aliases: Dict[str, str],
+    env: dict[str, AbstractVal],
+    content_aliases: set[str],
+    collection_aliases: dict[str, str],
     filename: str,
     token_index_fn: TokenIndexFn,
-    call_resolver: Optional[Callable[[ast.Call, Dict[str, AbstractVal]], Optional[AbstractVal]]] = None,
-    name_resolver: Optional[Callable[[str, ast.Name, Dict[str, AbstractVal]], Optional[AbstractVal]]] = None,
-    attr_resolver: Optional[Callable[[ast.Attribute, Dict[str, AbstractVal]], Optional[AbstractVal]]] = None,
+    call_resolver: Optional[Callable[[ast.Call, dict[str, AbstractVal]], Optional[AbstractVal]]] = None,
+    name_resolver: Optional[Callable[[str, ast.Name, dict[str, AbstractVal]], Optional[AbstractVal]]] = None,
+    attr_resolver: Optional[Callable[[ast.Attribute, dict[str, AbstractVal]], Optional[AbstractVal]]] = None,
 ) -> Optional[AbstractVal]:
     """Resolve deterministic ``content.get(...)``, ``content.by_token(...)``, etc. if static."""
     if not isinstance(node.func, ast.Attribute) or len(node.args) != 1 or node.keywords:
@@ -890,7 +896,7 @@ def _resolve_content_db_call(
     if method not in ("get", "require", "by_token", "by_logic_id"):
         return None
 
-    parts: List[str] = []
+    parts: list[str] = []
     cur: ast.AST = node.func.value
     while isinstance(cur, ast.Attribute):
         parts.append(cur.attr)
@@ -900,7 +906,7 @@ def _resolve_content_db_call(
     parts.append(cur.id)
     parts.reverse()
 
-    rest: Optional[List[str]] = None
+    rest: Optional[list[str]] = None
     if len(parts) >= 3 and parts[0] == "src" and parts[1] == "mlog" and parts[2] == "content":
         rest = parts[3:]
     elif len(parts) >= 2 and parts[0] == "mlog" and parts[1] == "content":
@@ -1014,14 +1020,14 @@ def _fast_expr_str(node: ast.AST) -> str:
 
 def eval_python_expr(
     node: ast.AST,
-    env: Dict[str, AbstractVal],
-    content_aliases: Set[str],
-    collection_aliases: Dict[str, str],
+    env: dict[str, AbstractVal],
+    content_aliases: set[str],
+    collection_aliases: dict[str, str],
     filename: str = "<stdin>",
     token_index_fn: TokenIndexFn = _get_token_index,
-    call_resolver: Optional[Callable[[ast.Call, Dict[str, AbstractVal]], Optional[AbstractVal]]] = None,
-    name_resolver: Optional[Callable[[str, ast.Name, Dict[str, AbstractVal]], Optional[AbstractVal]]] = None,
-    attr_resolver: Optional[Callable[[ast.Attribute, Dict[str, AbstractVal]], Optional[AbstractVal]]] = None,
+    call_resolver: Optional[Callable[[ast.Call, dict[str, AbstractVal]], Optional[AbstractVal]]] = None,
+    name_resolver: Optional[Callable[[str, ast.Name, dict[str, AbstractVal]], Optional[AbstractVal]]] = None,
+    attr_resolver: Optional[Callable[[ast.Attribute, dict[str, AbstractVal]], Optional[AbstractVal]]] = None,
 ) -> AbstractVal:
     """Safely evaluate a static Python DSL expression into an AbstractVal with provenance."""
     if isinstance(node, ast.Name):
@@ -1275,8 +1281,8 @@ def eval_python_expr(
         )
 
     if isinstance(node, ast.Dict):
-        entries: List[Tuple[Union[int, str, bool], AbstractVal]] = []
-        dict_inputs: List[ExplanationStep] = []
+        entries: list[tuple[Union[int, str, bool], AbstractVal]] = []
+        dict_inputs: list[ExplanationStep] = []
         for k_node, v_node in zip(node.keys, node.values):
             if k_node is None:
                 return UNKNOWN_VAL
@@ -1535,8 +1541,8 @@ def _subscript_root_name(node: ast.AST) -> Optional[str]:
     return None
 
 
-_AST_MATCH_TYPES: Tuple[type, ...] = (ast.Match,) if hasattr(ast, "Match") else ()
-_AST_MATCH_BINDING_TYPES: Tuple[type, ...] = tuple(
+_AST_MATCH_TYPES: tuple[type, ...] = (ast.Match,) if hasattr(ast, "Match") else ()
+_AST_MATCH_BINDING_TYPES: tuple[type, ...] = tuple(
     t for t in (
         getattr(ast, "MatchAs", None),
         getattr(ast, "MatchStar", None),
@@ -1546,9 +1552,9 @@ _AST_MATCH_BINDING_TYPES: Tuple[type, ...] = tuple(
 )
 
 
-def _collect_match_pattern_names(pattern: ast.AST, names: Set[str]) -> None:
+def _collect_match_pattern_names(pattern: ast.AST, names: set[str]) -> None:
     """Collect variable names bound by a structural ``match`` pattern."""
-    stack: List[ast.AST] = [pattern]
+    stack: list[ast.AST] = [pattern]
     while stack:
         cur: Any = stack.pop()
         cname = type(cur).__name__
@@ -1587,9 +1593,9 @@ def _is_irrefutable_match_case(case: Any) -> bool:
     return _irrefutable_pat(case.pattern)
 
 
-def collect_assigned_and_mutated_names(stmts: Iterable[ast.stmt]) -> Set[str]:
+def collect_assigned_and_mutated_names(stmts: Iterable[ast.stmt]) -> set[str]:
     """Collect all variable names assigned, augmented, deleted, or mutated in *stmts*."""
-    names: Set[str] = set()
+    names: set[str] = set()
 
     def _collect_target(target: ast.AST) -> None:
         if isinstance(target, ast.Name):
@@ -1609,11 +1615,7 @@ def collect_assigned_and_mutated_names(stmts: Iterable[ast.stmt]) -> Set[str]:
             if isinstance(node, ast.Assign):
                 for t in node.targets:
                     _collect_target(t)
-            elif isinstance(node, ast.AugAssign):
-                _collect_target(node.target)
-            elif isinstance(node, ast.AnnAssign):
-                _collect_target(node.target)
-            elif isinstance(node, (ast.For, ast.AsyncFor)):
+            elif isinstance(node, (ast.AugAssign, ast.AnnAssign, ast.For, ast.AsyncFor)):
                 _collect_target(node.target)
             elif isinstance(node, (ast.With, ast.AsyncWith)):
                 for item in node.items:
@@ -1621,7 +1623,7 @@ def collect_assigned_and_mutated_names(stmts: Iterable[ast.stmt]) -> Set[str]:
                         _collect_target(item.optional_vars)
             elif isinstance(node, ast.NamedExpr):
                 names.add(node.target.id)
-            elif isinstance(node, ast.ExceptHandler) and node.name:
+            elif isinstance(node, ast.ExceptHandler) and node.name:  # noqa: SIM114 - keep separate so mypy narrows ExceptHandler.name to str
                 names.add(node.name)
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 names.add(node.name)
@@ -1639,9 +1641,13 @@ def collect_assigned_and_mutated_names(stmts: Iterable[ast.stmt]) -> Set[str]:
                 names.update(node.names)
             elif _AST_MATCH_BINDING_TYPES and isinstance(node, _AST_MATCH_BINDING_TYPES):
                 _collect_match_pattern_names(node, names)
-            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                if isinstance(node.func.value, ast.Name) and node.func.attr in _MUTATING_METHODS:
-                    names.add(node.func.value.id)
+            elif (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name)
+                and node.func.attr in _MUTATING_METHODS
+            ):
+                names.add(node.func.value.id)
     return names
 
 
@@ -1668,7 +1674,7 @@ def _val_output_summary(val: AbstractVal) -> str:
 def assign_target(
     target: ast.AST,
     value: AbstractVal,
-    env: Dict[str, AbstractVal],
+    env: dict[str, AbstractVal],
     *,
     rhs_node: Optional[ast.AST] = None,
     stmt_loc: Optional[ContentReferenceLocation] = None,
@@ -1798,9 +1804,9 @@ def _call_name(func: ast.AST) -> Optional[str]:
     return None
 
 
-def _extract_attr_chain(node: ast.AST) -> Optional[List[str]]:
+def _extract_attr_chain(node: ast.AST) -> Optional[list[str]]:
     """Return dotted identifier parts ``[root, attr1, ...]`` or None if non-name root."""
-    parts: List[str] = []
+    parts: list[str] = []
     cur: ast.AST = node
     while isinstance(cur, ast.Attribute):
         parts.append(cur.attr)
@@ -1822,7 +1828,7 @@ class _ParamSink:
     opcode: str
     arg_expr: str
     arg_val: AbstractVal
-    allowed: Optional[Tuple[ContentType, ...]]
+    allowed: Optional[tuple[ContentType, ...]]
     loc: ContentReferenceLocation
     is_direct_lookup: bool = False
 
@@ -1832,19 +1838,19 @@ class _FunctionSummary:
     """Reusable summary of a module-level function's content & return behavior."""
 
     name: str
-    param_names: Tuple[str, ...]
-    default_vals: Tuple[Optional[AbstractVal], ...]
+    param_names: tuple[str, ...]
+    default_vals: tuple[Optional[AbstractVal], ...]
     has_vararg: bool
     has_kwarg: bool
-    global_writes: Tuple[str, ...]
+    global_writes: tuple[str, ...]
     is_recursive: bool
     return_val: AbstractVal
-    param_sinks: Tuple[_ParamSink, ...]
-    static_content_refs: Tuple[Tuple[ContentDef, ContentReferenceLocation], ...]
-    static_unknowns: Tuple[
-        Tuple[str, str, str, ContentReferenceLocation, Tuple[ContentDef, ...]], ...
+    param_sinks: tuple[_ParamSink, ...]
+    static_content_refs: tuple[tuple[ContentDef, ContentReferenceLocation], ...]
+    static_unknowns: tuple[
+        tuple[str, str, str, ContentReferenceLocation, tuple[ContentDef, ...]], ...
     ]
-    static_inferences: Tuple[ContentInferenceRecord, ...]
+    static_inferences: tuple[ContentInferenceRecord, ...]
     iteration_count: int = 1
 
 
@@ -1852,11 +1858,11 @@ class _SummaryCollectorAcc:
     """Local accumulator used while computing a function summary."""
 
     def __init__(self) -> None:
-        self.content_refs: List[Tuple[ContentDef, ContentReferenceLocation]] = []
-        self.unknowns: List[
-            Tuple[str, str, str, ContentReferenceLocation, Tuple[ContentDef, ...]]
+        self.content_refs: list[tuple[ContentDef, ContentReferenceLocation]] = []
+        self.unknowns: list[
+            tuple[str, str, str, ContentReferenceLocation, tuple[ContentDef, ...]]
         ] = []
-        self.inferences: List[ContentInferenceRecord] = []
+        self.inferences: list[ContentInferenceRecord] = []
 
     def add_content(self, cdef: ContentDef, loc: ContentReferenceLocation) -> None:
         self.content_refs.append((cdef, loc))
@@ -1867,7 +1873,7 @@ class _SummaryCollectorAcc:
         reason: str,
         message: str,
         loc: ContentReferenceLocation,
-        candidates: Tuple[ContentDef, ...] = (),
+        candidates: tuple[ContentDef, ...] = (),
     ) -> None:
         self.unknowns.append((token, reason, message, loc, candidates))
 
@@ -1877,16 +1883,16 @@ class _SummaryCollectorAcc:
 
 def _tarjan_sccs(
     nodes: Sequence[str],
-    adj: Dict[str, Set[str]],
-) -> Tuple[Tuple[Tuple[str, ...], ...], Set[str]]:
+    adj: dict[str, set[str]],
+) -> tuple[tuple[tuple[str, ...], ...], set[str]]:
     """Return SCCs in bottom-up topological order and set of recursive function names."""
     index_counter = 0
-    indices: Dict[str, int] = {}
-    lowlink: Dict[str, int] = {}
-    stack: List[str] = []
-    on_stack: Set[str] = set()
-    sccs: List[Tuple[str, ...]] = []
-    recursive: Set[str] = set()
+    indices: dict[str, int] = {}
+    lowlink: dict[str, int] = {}
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    sccs: list[tuple[str, ...]] = []
+    recursive: set[str] = set()
 
     def _strongconnect(v: str) -> None:
         nonlocal index_counter
@@ -1899,14 +1905,12 @@ def _tarjan_sccs(
         for w in sorted(adj.get(v, ())):
             if w not in indices:
                 _strongconnect(w)
-                if lowlink[w] < lowlink[v]:
-                    lowlink[v] = lowlink[w]
+                lowlink[v] = min(lowlink[v], lowlink[w])
             elif w in on_stack:
-                if indices[w] < lowlink[v]:
-                    lowlink[v] = indices[w]
+                lowlink[v] = min(lowlink[v], indices[w])
 
         if lowlink[v] == indices[v]:
-            comp: List[str] = []
+            comp: list[str] = []
             while True:
                 w = stack.pop()
                 on_stack.remove(w)
@@ -1929,8 +1933,8 @@ def _collect_direct_calls_in_stmts(
     stmts: Sequence[ast.stmt],
     *,
     skip_nested_defs: bool = True,
-) -> List[ast.Call]:
-    calls: List[ast.Call] = []
+) -> list[ast.Call]:
+    calls: list[ast.Call] = []
 
     def _walk_node(node: ast.AST) -> None:
         if skip_nested_defs and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -1952,9 +1956,9 @@ def build_call_graph(source_or_tree: Union[str, ast.Module]) -> CallGraph:
         if isinstance(source_or_tree, str)
         else source_or_tree
     )
-    fn_counts: Dict[str, int] = {}
-    fn_defs: Dict[str, ast.FunctionDef] = {}
-    rebound_names: Set[str] = set()
+    fn_counts: dict[str, int] = {}
+    fn_defs: dict[str, ast.FunctionDef] = {}
+    rebound_names: set[str] = set()
     for stmt in tree.body:
         if isinstance(stmt, ast.FunctionDef):
             fn_counts[stmt.name] = fn_counts.get(stmt.name, 0) + 1
@@ -1962,16 +1966,16 @@ def build_call_graph(source_or_tree: Union[str, ast.Module]) -> CallGraph:
         else:
             rebound_names.update(collect_assigned_and_mutated_names([stmt]))
 
-    unique_fns: Dict[str, ast.FunctionDef] = {
+    unique_fns: dict[str, ast.FunctionDef] = {
         name: fdef
         for name, fdef in fn_defs.items()
         if fn_counts[name] == 1 and name not in rebound_names
     }
     fn_order = tuple(unique_fns.keys())
-    adj: Dict[str, Set[str]] = {name: set() for name in fn_order}
-    edges: List[CallEdge] = []
+    adj: dict[str, set[str]] = {name: set() for name in fn_order}
+    edges: list[CallEdge] = []
 
-    def _scan_scope(caller_name: str, stmts: Sequence[ast.stmt], shadowed: Set[str]) -> None:
+    def _scan_scope(caller_name: str, stmts: Sequence[ast.stmt], shadowed: set[str]) -> None:
         for call in _collect_direct_calls_in_stmts(stmts, skip_nested_defs=True):
             line = getattr(call, "lineno", 1)
             cname = _call_name(call.func)
@@ -2003,7 +2007,7 @@ def build_call_graph(source_or_tree: Union[str, ast.Module]) -> CallGraph:
             else:
                 edges.append(CallEdge(caller=caller_name, callee="<dynamic>", line=line, resolved=False))
 
-    mod_shadowed: Set[str] = set()
+    mod_shadowed: set[str] = set()
     _scan_scope("<module>", tree.body, mod_shadowed)
     for fname, fdef in unique_fns.items():
         param_and_local = {a.arg for a in fdef.args.args} | collect_assigned_and_mutated_names(fdef.body)
@@ -2022,12 +2026,12 @@ def build_call_graph(source_or_tree: Union[str, ast.Module]) -> CallGraph:
 # Static Cross-Module Resolver & Unified Project Call Graph
 # ---------------------------------------------------------------------------
 
-_STDLIB_EXCLUDED_DIR_NAMES: FrozenSet[str] = frozenset(
+_STDLIB_EXCLUDED_DIR_NAMES: frozenset[str] = frozenset(
     {"site-packages", "dist-packages", "lib-dynload", "__pycache__"}
 )
 
 
-def _discover_stdlib_modules_from_filesystem() -> FrozenSet[str]:
+def _discover_stdlib_modules_from_filesystem() -> frozenset[str]:
     """Discover stdlib top-level modules without ``sys.stdlib_module_names``.
 
     Scans only ``sys.builtin_module_names``, ``sysconfig`` stdlib/platstdlib
@@ -2035,18 +2039,18 @@ def _discover_stdlib_modules_from_filesystem() -> FrozenSet[str]:
     without importing or executing code and while excluding ``site-packages``,
     ``dist-packages``, ``purelib``, and ``platlib`` (including symlink aliases).
     """
-    names: Set[str] = set(sys.builtin_module_names)
-    ext_suffixes: Tuple[str, ...] = tuple(
+    names: set[str] = set(sys.builtin_module_names)
+    ext_suffixes: tuple[str, ...] = tuple(
         sorted(importlib.machinery.EXTENSION_SUFFIXES, key=len, reverse=True)
     )
-    excluded_paths: Set[str] = set()
+    excluded_paths: set[str] = set()
     for key in ("purelib", "platlib"):
         lib_path = sysconfig.get_path(key)
         if lib_path:
             excluded_paths.add(os.path.normcase(os.path.realpath(lib_path)))
 
-    stdlib_dirs: List[str] = []
-    seen_stdlib: Set[str] = set()
+    stdlib_dirs: list[str] = []
+    seen_stdlib: set[str] = set()
     for key in ("stdlib", "platstdlib"):
         path = sysconfig.get_path(key)
         if not path:
@@ -2056,8 +2060,8 @@ def _discover_stdlib_modules_from_filesystem() -> FrozenSet[str]:
             seen_stdlib.add(norm)
             stdlib_dirs.append(path)
 
-    ext_dirs: List[str] = []
-    seen_ext: Set[str] = set()
+    ext_dirs: list[str] = []
+    seen_ext: set[str] = set()
     for std_dir in stdlib_dirs:
         dynload = os.path.join(std_dir, "lib-dynload")
         norm = os.path.normcase(os.path.realpath(dynload))
@@ -2088,11 +2092,15 @@ def _discover_stdlib_modules_from_filesystem() -> FrozenSet[str]:
                                 stem = ename.rsplit(".", 1)[0]
                                 if stem.isidentifier():
                                     names.add(stem)
-                        elif entry.is_dir() and ename.isidentifier():
-                            if os.path.isfile(os.path.join(entry.path, "__init__.py")) or os.path.isfile(
-                                os.path.join(entry.path, "__init__.pyc")
-                            ):
-                                names.add(ename)
+                        elif (
+                            entry.is_dir()
+                            and ename.isidentifier()
+                            and (
+                                os.path.isfile(os.path.join(entry.path, "__init__.py"))
+                                or os.path.isfile(os.path.join(entry.path, "__init__.pyc"))
+                            )
+                        ):
+                            names.add(ename)
                     except OSError:
                         continue
         except OSError:
@@ -2120,7 +2128,7 @@ def _discover_stdlib_modules_from_filesystem() -> FrozenSet[str]:
     return frozenset(names)
 
 
-def _discover_stdlib_modules() -> FrozenSet[str]:
+def _discover_stdlib_modules() -> frozenset[str]:
     """Return top-level standard library module names for the active Python runtime."""
     native = getattr(sys, "stdlib_module_names", None)
     if native is not None:
@@ -2128,7 +2136,7 @@ def _discover_stdlib_modules() -> FrozenSet[str]:
     return _discover_stdlib_modules_from_filesystem()
 
 
-_STDLIB_MODULES: FrozenSet[str] = _discover_stdlib_modules()
+_STDLIB_MODULES: frozenset[str] = _discover_stdlib_modules()
 
 
 @dataclass(frozen=True)
@@ -2149,7 +2157,7 @@ class _ConditionalBinding:
     """Merged conditional binding with multiple static target candidates."""
 
     local_name: str
-    bindings: Tuple[_ResolvedBinding, ...]
+    bindings: tuple[_ResolvedBinding, ...]
 
 
 _CONDITIONAL_UNBOUND = object()
@@ -2159,11 +2167,11 @@ _CONDITIONAL_UNBOUND = object()
 class _RawImportRecord:
     """AST-free representation of a static import statement."""
 
-    stmt_key: Tuple[int, int]
+    stmt_key: tuple[int, int]
     is_from: bool
     module: Optional[str]
     level: int
-    names: Tuple[Tuple[str, Optional[str]], ...]
+    names: tuple[tuple[str, Optional[str]], ...]
     line: int
     col: int
     end_line: Optional[int]
@@ -2178,7 +2186,7 @@ class _RawImportRecord:
 class _RawCallRecord:
     """AST-free representation of a static call expression."""
 
-    parts: Optional[Tuple[str, ...]]
+    parts: Optional[tuple[str, ...]]
     call_name: Optional[str]
     n_args: int
     is_lookup_attr: bool
@@ -2194,7 +2202,7 @@ class _ImportOp:
 
 @dataclass(frozen=True)
 class _AssignOp:
-    names: Tuple[str, ...]
+    names: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -2204,13 +2212,13 @@ class _CallOp:
 
 @dataclass(frozen=True)
 class _IfOp:
-    then_ops: Tuple[Any, ...]
-    else_ops: Tuple[Any, ...]
+    then_ops: tuple[Any, ...]
+    else_ops: tuple[Any, ...]
 
 
 @dataclass(frozen=True)
 class _BranchOp:
-    sub_ops: Tuple[Tuple[Any, ...], ...]
+    sub_ops: tuple[tuple[Any, ...], ...]
 
 
 @dataclass(frozen=True)
@@ -2220,19 +2228,19 @@ class _LocalModuleStaticData:
     rel_path: str
     module_id: str
     is_package: bool
-    pkg_parts: Tuple[str, ...]
-    fn_names: Tuple[str, ...]
-    const_candidates: Tuple[str, ...]
-    rebound_names: Tuple[str, ...]
-    static_all: Optional[Tuple[str, ...]]
-    type_checking_names: Tuple[str, ...]
-    raw_imports: Tuple[_RawImportRecord, ...]
-    top_ops: Tuple[Any, ...]
-    fn_ops: Tuple[Tuple[str, Tuple[Any, ...]], ...]
-    fn_assigned: Tuple[Tuple[str, Tuple[str, ...]], ...]
-    fn_globals: Tuple[Tuple[str, Tuple[str, ...]], ...]
-    fn_local_import_names: Tuple[Tuple[str, Tuple[str, ...]], ...]
-    fn_params: Tuple[Tuple[str, Tuple[str, ...]], ...] = ()
+    pkg_parts: tuple[str, ...]
+    fn_names: tuple[str, ...]
+    const_candidates: tuple[str, ...]
+    rebound_names: tuple[str, ...]
+    static_all: Optional[tuple[str, ...]]
+    type_checking_names: tuple[str, ...]
+    raw_imports: tuple[_RawImportRecord, ...]
+    top_ops: tuple[Any, ...]
+    fn_ops: tuple[tuple[str, tuple[Any, ...]], ...]
+    fn_assigned: tuple[tuple[str, tuple[str, ...]], ...]
+    fn_globals: tuple[tuple[str, tuple[str, ...]], ...]
+    fn_local_import_names: tuple[tuple[str, tuple[str, ...]], ...]
+    fn_params: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
 @dataclass
@@ -2243,24 +2251,24 @@ class _ModuleStaticInfo:
     rel_path: str
     tree: Optional[ast.Module]
     is_package: bool
-    pkg_parts: Tuple[str, ...]
-    unique_fns: Dict[str, ast.FunctionDef]
-    const_candidates: Set[str]
-    rebound_names: Set[str]
-    name_bindings: Dict[str, _ResolvedBinding]
-    prefix_bindings: Dict[Tuple[str, ...], _ResolvedBinding]
-    import_edges: List[CallEdge]
-    local_import_scopes: Dict[str, Tuple[Dict[str, _ResolvedBinding], Dict[Tuple[str, ...], _ResolvedBinding]]]
-    fn_names: FrozenSet[str] = frozenset()
-    static_all: Optional[Tuple[str, ...]] = None
-    type_checking_names: FrozenSet[str] = frozenset()
-    stmt_imports: Dict[Tuple[int, int], List[_ResolvedBinding]] = field(default_factory=dict)
-    stmt_prefix_imports: Dict[Tuple[int, int], Dict[Tuple[str, ...], _ResolvedBinding]] = field(default_factory=dict)
-    stmt_unbound_names: Dict[Tuple[int, int], Set[str]] = field(default_factory=dict)
-    fn_assigned_map: Dict[str, FrozenSet[str]] = field(default_factory=dict)
-    fn_globals_map: Dict[str, FrozenSet[str]] = field(default_factory=dict)
-    fn_local_import_names_map: Dict[str, FrozenSet[str]] = field(default_factory=dict)
-    fn_params_map: Dict[str, FrozenSet[str]] = field(default_factory=dict)
+    pkg_parts: tuple[str, ...]
+    unique_fns: dict[str, ast.FunctionDef]
+    const_candidates: set[str]
+    rebound_names: set[str]
+    name_bindings: dict[str, _ResolvedBinding]
+    prefix_bindings: dict[tuple[str, ...], _ResolvedBinding]
+    import_edges: list[CallEdge]
+    local_import_scopes: dict[str, tuple[dict[str, _ResolvedBinding], dict[tuple[str, ...], _ResolvedBinding]]]
+    fn_names: frozenset[str] = frozenset()
+    static_all: Optional[tuple[str, ...]] = None
+    type_checking_names: frozenset[str] = frozenset()
+    stmt_imports: dict[tuple[int, int], list[_ResolvedBinding]] = field(default_factory=dict)
+    stmt_prefix_imports: dict[tuple[int, int], dict[tuple[str, ...], _ResolvedBinding]] = field(default_factory=dict)
+    stmt_unbound_names: dict[tuple[int, int], set[str]] = field(default_factory=dict)
+    fn_assigned_map: dict[str, frozenset[str]] = field(default_factory=dict)
+    fn_globals_map: dict[str, frozenset[str]] = field(default_factory=dict)
+    fn_local_import_names_map: dict[str, frozenset[str]] = field(default_factory=dict)
+    fn_params_map: dict[str, frozenset[str]] = field(default_factory=dict)
     static_data: Optional[_LocalModuleStaticData] = None
 
 
@@ -2268,30 +2276,30 @@ class _ModuleStaticInfo:
 class _ProjectModuleResolution:
     """Resolved module table, import bindings, and cross-module call graph."""
 
-    modules_by_id: Dict[str, _ModuleStaticInfo]
-    mod_by_rel_path: Dict[str, str]
-    ambiguous_modules: Set[str]
+    modules_by_id: dict[str, _ModuleStaticInfo]
+    mod_by_rel_path: dict[str, str]
+    ambiguous_modules: set[str]
     call_graph: CallGraph
-    fn_key_to_loc: Dict[str, Tuple[str, str]]  # canonical_fn_id -> (module_id, fn_name)
-    resolved_import_deps: Dict[str, Set[str]]  # caller_mod_id -> set of imported/called project mod_ids
-    missing_import_specs: Dict[str, Tuple[Tuple[str, str], ...]]  # caller_mod_id -> sorted (target, reason)
-    incoming_callers: Dict[str, Set[str]]  # callee_mod_id -> set of caller_mod_ids
-    call_edges_by_caller: Dict[str, Tuple[str, ...]] = field(default_factory=dict)
-    modules_with_sinks: FrozenSet[str] = frozenset()
+    fn_key_to_loc: dict[str, tuple[str, str]]  # canonical_fn_id -> (module_id, fn_name)
+    resolved_import_deps: dict[str, set[str]]  # caller_mod_id -> set of imported/called project mod_ids
+    missing_import_specs: dict[str, tuple[tuple[str, str], ...]]  # caller_mod_id -> sorted (target, reason)
+    incoming_callers: dict[str, set[str]]  # callee_mod_id -> set of caller_mod_ids
+    call_edges_by_caller: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    modules_with_sinks: frozenset[str] = frozenset()
 
 
 def _attach_module_tree(info: _ModuleStaticInfo, tree: ast.Module) -> None:
     """Attach an AST module to *info* and index its unique top-level functions."""
     info.tree = tree
     if info.fn_names:
-        fns: Dict[str, ast.FunctionDef] = {}
+        fns: dict[str, ast.FunctionDef] = {}
         for stmt in tree.body:
             if isinstance(stmt, ast.FunctionDef) and stmt.name in info.fn_names:
                 fns[stmt.name] = stmt
         info.unique_fns = fns
 
 
-def _rel_path_to_module_id(rel_path: str) -> Tuple[str, bool, Tuple[str, ...]]:
+def _rel_path_to_module_id(rel_path: str) -> tuple[str, bool, tuple[str, ...]]:
     clean = rel_path.replace("\\", "/")
     if ".." in clean:
         clean = posixpath.normpath(clean)
@@ -2301,8 +2309,7 @@ def _rel_path_to_module_id(rel_path: str) -> Tuple[str, bool, Tuple[str, ...]]:
     if parts[-1] == "__init__.py" and len(parts) > 1:
         mod_parts = tuple(parts[:-1])
         return (".".join(mod_parts), True, mod_parts)
-    if parts[-1].endswith(".py"):
-        parts[-1] = parts[-1][:-3]
+    parts[-1] = parts[-1].removesuffix(".py")
     if not parts[-1]:
         return ("<module>", False, ())
     if parts[-1] == "__init__" and len(parts) > 1:
@@ -2316,9 +2323,9 @@ def _classify_import_target(
     mod_name: Optional[str],
     level: int,
     modules_by_id: Mapping[str, _ModuleStaticInfo],
-    ambiguous_modules: Set[str],
-    namespace_pkgs: FrozenSet[str] = frozenset(),
-) -> Tuple[str, str]:
+    ambiguous_modules: set[str],
+    namespace_pkgs: frozenset[str] = frozenset(),
+) -> tuple[str, str]:
     """Return ``(resolved_mod_name, status)`` without executing code or accessing sys.path outside project."""
     if level > 0:
         up = level - 1
@@ -2339,7 +2346,7 @@ def _classify_import_target(
         return (full, "missing_module")
 
     target = mod_name or ""
-    if target == "mlog" or target.startswith("mlog.") or target == "src.mlog" or target.startswith("src.mlog."):
+    if target in ("mlog", "src.mlog") or target.startswith(("mlog.", "src.mlog.")):
         return (target, "framework_mlog")
     if target in ambiguous_modules:
         return (target, "ambiguous_module")
@@ -2362,7 +2369,7 @@ def _format_import_stmt(stmt: Union[ast.Import, ast.ImportFrom]) -> str:
 
 def _classify_if_test(
     test: ast.expr,
-    type_checking_names: FrozenSet[str],
+    type_checking_names: frozenset[str],
 ) -> Optional[bool]:
     if isinstance(test, ast.Constant) and isinstance(test.value, bool):
         return test.value
@@ -2381,10 +2388,10 @@ def _classify_if_test(
     return None
 
 
-def _extract_static_all_list(val: ast.expr) -> Optional[Tuple[str, ...]]:
+def _extract_static_all_list(val: ast.expr) -> Optional[tuple[str, ...]]:
     if not isinstance(val, (ast.List, ast.Tuple)):
         return None
-    items: List[str] = []
+    items: list[str] = []
     for elt in val.elts:
         if not isinstance(elt, ast.Constant) or not isinstance(elt.value, str):
             return None
@@ -2392,7 +2399,7 @@ def _extract_static_all_list(val: ast.expr) -> Optional[Tuple[str, ...]]:
     return tuple(dict.fromkeys(items))
 
 
-def _collect_target_names_fast(target: ast.AST, out: Set[str]) -> None:
+def _collect_target_names_fast(target: ast.AST, out: set[str]) -> None:
     if isinstance(target, ast.Name):
         out.add(target.id)
     elif isinstance(target, (ast.Tuple, ast.List)):
@@ -2414,16 +2421,16 @@ def _extract_local_module_static(
     """Single-pass AST extraction of local symbols, static ``__all__``, imports, and calls."""
     mod_id, is_pkg, pkg_parts = _rel_path_to_module_id(mod_rel)
 
-    fn_counts: Dict[str, int] = {}
-    assign_counts: Dict[str, int] = {}
+    fn_counts: dict[str, int] = {}
+    assign_counts: dict[str, int] = {}
     all_assign_expr: Optional[ast.expr] = None
-    non_simple_writes: Set[str] = set()
-    global_writes: Set[str] = set()
-    import_name_counts: Dict[str, int] = {}
-    tc_candidates: Set[str] = set()
+    non_simple_writes: set[str] = set()
+    global_writes: set[str] = set()
+    import_name_counts: dict[str, int] = {}
+    tc_candidates: set[str] = set()
 
-    def _collect_writes_and_globals(node: ast.AST, *, globals_out: Optional[Set[str]], writes_out: Optional[Set[str]]) -> None:
-        stack: List[ast.AST] = [node]
+    def _collect_writes_and_globals(node: ast.AST, *, globals_out: Optional[set[str]], writes_out: Optional[set[str]]) -> None:
+        stack: list[ast.AST] = [node]
         while stack:
             cur = stack.pop()
             if isinstance(cur, (ast.Name, ast.Constant, ast.Load, ast.Store, ast.Del)):
@@ -2434,9 +2441,7 @@ def _extract_local_module_static(
                 if isinstance(cur, ast.Assign):
                     for t in cur.targets:
                         _collect_target_names_fast(t, writes_out)
-                elif isinstance(cur, ast.AnnAssign):
-                    _collect_target_names_fast(cur.target, writes_out)
-                elif isinstance(cur, ast.AugAssign):
+                elif isinstance(cur, (ast.AnnAssign, ast.AugAssign)):
                     _collect_target_names_fast(cur.target, writes_out)
                 elif isinstance(cur, ast.Delete):
                     for t in cur.targets:
@@ -2449,7 +2454,7 @@ def _extract_local_module_static(
                             _collect_target_names_fast(item.optional_vars, writes_out)
                 elif isinstance(cur, ast.NamedExpr):
                     writes_out.add(cur.target.id)
-                elif isinstance(cur, ast.ExceptHandler) and cur.name:
+                elif isinstance(cur, ast.ExceptHandler) and cur.name:  # noqa: SIM114 - keep separate so mypy narrows ExceptHandler.name to str
                     writes_out.add(cur.name)
                 elif isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                     writes_out.add(cur.name)
@@ -2474,7 +2479,7 @@ def _extract_local_module_static(
                     writes_out.add(cur.func.value.id)
             stack.extend(ast.iter_child_nodes(cur))
 
-    top_fn_defs: List[ast.FunctionDef] = []
+    top_fn_defs: list[ast.FunctionDef] = []
     def _scan_top_stmts(stmts: Sequence[ast.stmt], *, top_level: bool) -> None:
         nonlocal all_assign_expr
         for stmt in stmts:
@@ -2522,18 +2527,18 @@ def _extract_local_module_static(
 
     _scan_top_stmts(tree.body, top_level=True)
 
-    raw_imports: List[_RawImportRecord] = []
+    raw_imports: list[_RawImportRecord] = []
 
     def _collect_expr_calls(
         expr: Optional[ast.AST],
-        ops_out: List[Any],
-        assigned_out: Optional[Set[str]] = None,
+        ops_out: list[Any],
+        assigned_out: Optional[set[str]] = None,
     ) -> None:
         if expr is None or isinstance(expr, (ast.Name, ast.Constant)):
             return
         # Pre-order DFS collecting ast.Call nodes while skipping nested defs
-        stack: List[ast.AST] = [expr]
-        calls: List[ast.Call] = []
+        stack: list[ast.AST] = [expr]
+        calls: list[ast.Call] = []
         while stack:
             cur = stack.pop()
             if isinstance(cur, (ast.Name, ast.Constant, ast.Load, ast.Store, ast.Del, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -2580,11 +2585,11 @@ def _extract_local_module_static(
         *,
         scope_fn: Optional[str],
         unconditional: bool,
-        fn_assigned_out: Optional[Set[str]],
-        fn_globals_out: Optional[Set[str]],
-        fn_import_names_out: Optional[Set[str]],
-    ) -> Tuple[Any, ...]:
-        ops: List[Any] = []
+        fn_assigned_out: Optional[set[str]],
+        fn_globals_out: Optional[set[str]],
+        fn_import_names_out: Optional[set[str]],
+    ) -> tuple[Any, ...]:
+        ops: list[Any] = []
         for stmt in stmts:
             if isinstance(stmt, ast.FunctionDef):
                 if scope_fn is not None:
@@ -2737,7 +2742,7 @@ def _extract_local_module_static(
                 continue
             if isinstance(stmt, ast.Assign):
                 _collect_expr_calls(stmt.value, ops, fn_assigned_out)
-                wn: Set[str] = set()
+                wn: set[str] = set()
                 for t in stmt.targets:
                     _collect_target_names_fast(t, wn)
                 _collect_writes_and_globals(stmt.value, globals_out=fn_globals_out, writes_out=wn if fn_assigned_out is not None else None)
@@ -2843,9 +2848,9 @@ def _extract_local_module_static(
             if _AST_MATCH_TYPES and isinstance(stmt, _AST_MATCH_TYPES):
                 match_stmt_s: Any = stmt
                 _collect_expr_calls(match_stmt_s.subject, ops, fn_assigned_out)
-                match_suites: List[Tuple[Any, ...]] = []
+                match_suites: list[tuple[Any, ...]] = []
                 for case in match_stmt_s.cases:
-                    pat_names: Set[str] = set()
+                    pat_names: set[str] = set()
                     _collect_match_pattern_names(case.pattern, pat_names)
                     if pat_names:
                         if fn_assigned_out is not None:
@@ -2867,7 +2872,7 @@ def _extract_local_module_static(
                 continue
             if isinstance(stmt, ast.Try) or type(stmt).__name__ == "TryStar":
                 try_stmt: Any = stmt
-                sub_suites: List[Tuple[Any, ...]] = [
+                sub_suites: list[tuple[Any, ...]] = [
                     _scan_stmt_list(
                         try_stmt.body,
                         scope_fn=scope_fn,
@@ -2924,23 +2929,23 @@ def _extract_local_module_static(
 
         return tuple(ops)
 
-    type_checking_names: FrozenSet[str] = frozenset(
+    type_checking_names: frozenset[str] = frozenset(
         n for n in tc_candidates if n not in assign_counts and n not in non_simple_writes and n not in fn_counts
     )
 
-    fn_ops_list: List[Tuple[str, Tuple[Any, ...]]] = []
-    fn_assigned_list: List[Tuple[str, Tuple[str, ...]]] = []
-    fn_globals_list: List[Tuple[str, Tuple[str, ...]]] = []
-    fn_imp_list: List[Tuple[str, Tuple[str, ...]]] = []
-    fn_params_list: List[Tuple[str, Tuple[str, ...]]] = []
+    fn_ops_list: list[tuple[str, tuple[Any, ...]]] = []
+    fn_assigned_list: list[tuple[str, tuple[str, ...]]] = []
+    fn_globals_list: list[tuple[str, tuple[str, ...]]] = []
+    fn_imp_list: list[tuple[str, tuple[str, ...]]] = []
+    fn_params_list: list[tuple[str, tuple[str, ...]]] = []
 
     for stmt in top_fn_defs:
         if fn_counts.get(stmt.name, 0) != 1:
             _collect_writes_and_globals(stmt, globals_out=global_writes, writes_out=None)
             continue
-        f_assigned: Set[str] = set()
-        f_globals: Set[str] = set()
-        f_imps: Set[str] = set()
+        f_assigned: set[str] = set()
+        f_globals: set[str] = set()
+        f_imps: set[str] = set()
         f_ops = _scan_stmt_list(
             stmt.body,
             scope_fn=stmt.name,
@@ -2950,7 +2955,7 @@ def _extract_local_module_static(
             fn_import_names_out=f_imps,
         )
         global_writes.update(f_globals)
-        f_pnames: List[str] = [a.arg for a in (*stmt.args.posonlyargs, *stmt.args.args, *stmt.args.kwonlyargs)]
+        f_pnames: list[str] = [a.arg for a in (*stmt.args.posonlyargs, *stmt.args.args, *stmt.args.kwonlyargs)]
         if stmt.args.vararg is not None:
             f_pnames.append(stmt.args.vararg.arg)
         if stmt.args.kwarg is not None:
@@ -2961,7 +2966,7 @@ def _extract_local_module_static(
         fn_imp_list.append((stmt.name, tuple(sorted(f_imps))))
         fn_params_list.append((stmt.name, tuple(sorted(f_pnames))))
 
-    rebound_names: Set[str] = set(non_simple_writes) | global_writes
+    rebound_names: set[str] = set(non_simple_writes) | global_writes
     for name, cnt in assign_counts.items():
         if cnt > 1 or name in fn_counts or name in import_name_counts:
             rebound_names.add(name)
@@ -2980,7 +2985,7 @@ def _extract_local_module_static(
         for name, cnt in assign_counts.items()
         if cnt == 1 and name != "__all__" and name not in rebound_names and name not in unique_fn_names
     }
-    static_all: Optional[Tuple[str, ...]] = None
+    static_all: Optional[tuple[str, ...]] = None
     if (
         all_assign_expr is not None
         and assign_counts.get("__all__", 0) == 1
@@ -3031,7 +3036,7 @@ def _extract_module_static_info(
     rel_path: str,
     mod_id: str,
     is_pkg: bool,
-    pkg_parts: Tuple[str, ...],
+    pkg_parts: tuple[str, ...],
     tree: ast.Module,
 ) -> _ModuleStaticInfo:
     sdata = _extract_local_module_static(rel_path, rel_path, tree)
@@ -3067,8 +3072,8 @@ def resolve_project_modules(
     module_path_aliases: Optional[Mapping[str, str]] = None,
 ) -> _ProjectModuleResolution:
     """Resolve intra-project static imports and build the unified cross-module CallGraph."""
-    raw_entries: List[Tuple[str, str, bool, Tuple[str, ...], Optional[ast.Module], _LocalModuleStaticData]] = []
-    mod_id_counts: Dict[str, int] = {}
+    raw_entries: list[tuple[str, str, bool, tuple[str, ...], Optional[ast.Module], _LocalModuleStaticData]] = []
+    mod_id_counts: dict[str, int] = {}
     for rel_path in sorted(files_by_rel.keys()):
         mod_rel = module_path_aliases.get(rel_path, rel_path) if module_path_aliases else rel_path
         item = files_by_rel[rel_path]
@@ -3083,10 +3088,10 @@ def resolve_project_modules(
         mod_id_counts[mod_id] = mod_id_counts.get(mod_id, 0) + 1
         raw_entries.append((rel_path, mod_id, is_pkg, pkg_parts, tree, sdata))
 
-    ambiguous_modules: Set[str] = {mid for mid, cnt in mod_id_counts.items() if cnt > 1}
-    modules_by_id: Dict[str, _ModuleStaticInfo] = {}
-    mod_by_rel_path: Dict[str, str] = {}
-    namespace_pkgs_set: Set[str] = set()
+    ambiguous_modules: set[str] = {mid for mid, cnt in mod_id_counts.items() if cnt > 1}
+    modules_by_id: dict[str, _ModuleStaticInfo] = {}
+    mod_by_rel_path: dict[str, str] = {}
+    namespace_pkgs_set: set[str] = set()
 
     for rel_path, mod_id, is_pkg, pkg_parts, tree, sdata in raw_entries:
         if mod_id in ambiguous_modules:
@@ -3124,28 +3129,28 @@ def resolve_project_modules(
         modules_by_id[unique_mid] = info
         mod_by_rel_path[rel_path] = unique_mid
 
-    namespace_pkgs: FrozenSet[str] = frozenset(
+    namespace_pkgs: frozenset[str] = frozenset(
         p for p in namespace_pkgs_set if p not in modules_by_id and p not in ambiguous_modules
     )
 
     # Pass 1: Process Import & ImportFrom module/package bindings & queue symbol resolution
     # Queue tuples: (import_idx, rec, target_mod, sym_name, local_name, is_wildcard_all)
-    pending_from_by_mod: Dict[
+    pending_from_by_mod: dict[
         str,
-        List[Tuple[int, _RawImportRecord, str, str, str, bool]],
+        list[tuple[int, _RawImportRecord, str, str, str, bool]],
     ] = {mid: [] for mid in modules_by_id}
-    raw_reexport_index: Dict[str, Dict[str, Tuple[str, _RawImportRecord, str]]] = {
+    raw_reexport_index: dict[str, dict[str, tuple[str, _RawImportRecord, str]]] = {
         mid: {} for mid in modules_by_id
     }
-    wildcard_reexport_sources: Dict[str, List[Tuple[str, _RawImportRecord]]] = {
+    wildcard_reexport_sources: dict[str, list[tuple[str, _RawImportRecord]]] = {
         mid: [] for mid in modules_by_id
     }
-    wildcard_conflicts: Dict[str, Set[str]] = {mid: set() for mid in modules_by_id}
+    wildcard_conflicts: dict[str, set[str]] = {mid: set() for mid in modules_by_id}
 
     for mid, info in modules_by_id.items():
         mod_sdata = info.static_data
         assert mod_sdata is not None
-        local_wild_seen: Dict[str, str] = {}
+        local_wild_seen: dict[str, str] = {}
 
         for imp_idx, rec in enumerate(mod_sdata.raw_imports):
             if rec.scope_fn is not None and rec.scope_fn not in info.fn_names:
@@ -3454,7 +3459,7 @@ def resolve_project_modules(
     def _resolve_member(
         mod_id: str,
         member: str,
-        visited: Set[Tuple[str, str]],
+        visited: set[tuple[str, str]],
         origin_loc: ContentReferenceLocation,
         origin_expr: str,
         *,
@@ -3600,11 +3605,11 @@ def resolve_project_modules(
     # Helper for resolving module/member chains against active scope bindings
     def _resolve_chain_candidates(
         caller_info: _ModuleStaticInfo,
-        parts: Tuple[str, ...],
+        parts: tuple[str, ...],
         active_names: Mapping[str, Any],
-        active_prefixes: Mapping[Tuple[str, ...], Any],
-        shadowed: Set[str],
-    ) -> Tuple[List[_ResolvedBinding], str]:
+        active_prefixes: Mapping[tuple[str, ...], Any],
+        shadowed: set[str],
+    ) -> tuple[list[_ResolvedBinding], str]:
         if not parts or parts[0] in shadowed:
             return ([], "shadowed")
         root = parts[0]
@@ -3640,7 +3645,7 @@ def resolve_project_modules(
             return ([], "conditional_import")
         if isinstance(p_slot, (_ResolvedBinding, _ConditionalBinding)):
             p_cands = p_slot.bindings if isinstance(p_slot, _ConditionalBinding) else (p_slot,)
-            out_b: List[_ResolvedBinding] = []
+            out_b: list[_ResolvedBinding] = []
             for pb in p_cands:
                 res = _resolve_member(
                     pb.target_module,
@@ -3660,7 +3665,7 @@ def resolve_project_modules(
         if not isinstance(root_slot, (_ResolvedBinding, _ConditionalBinding)):
             return ([], "unresolved_call")
         root_cands = root_slot.bindings if isinstance(root_slot, _ConditionalBinding) else (root_slot,)
-        out_fin: List[_ResolvedBinding] = []
+        out_fin: list[_ResolvedBinding] = []
         for cur_b in root_cands:
             if cur_b.kind != "module":
                 continue
@@ -3693,29 +3698,29 @@ def resolve_project_modules(
         return (out_fin, "" if out_fin else "missing_symbol")
 
     # Pass 3: Build canonical cross-module function graph + Tarjan SCCs
-    fn_order: List[str] = []
-    fn_key_to_loc: Dict[str, Tuple[str, str]] = {}
+    fn_order: list[str] = []
+    fn_key_to_loc: dict[str, tuple[str, str]] = {}
     for mid, info in modules_by_id.items():
         for fname in sorted(info.fn_names):
             ckey = f"{mid}:{fname}"
             fn_order.append(ckey)
             fn_key_to_loc[ckey] = (mid, fname)
 
-    adj: Dict[str, Set[str]] = {ckey: set() for ckey in fn_order}
-    call_edges: List[CallEdge] = []
-    import_edges: List[CallEdge] = []
-    resolved_import_deps: Dict[str, Set[str]] = {mid: set() for mid in modules_by_id}
-    missing_specs: Dict[str, List[Tuple[str, str]]] = {mid: [] for mid in modules_by_id}
-    incoming_callers: Dict[str, Set[str]] = {mid: set() for mid in modules_by_id}
-    modules_with_sinks: Set[str] = set()
+    adj: dict[str, set[str]] = {ckey: set() for ckey in fn_order}
+    call_edges: list[CallEdge] = []
+    import_edges: list[CallEdge] = []
+    resolved_import_deps: dict[str, set[str]] = {mid: set() for mid in modules_by_id}
+    missing_specs: dict[str, list[tuple[str, str]]] = {mid: [] for mid in modules_by_id}
+    incoming_callers: dict[str, set[str]] = {mid: set() for mid in modules_by_id}
+    modules_with_sinks: set[str] = set()
 
     def _merge_binding_maps(
-        m1: Dict[str, Any],
-        s1: Set[str],
-        m2: Dict[str, Any],
-        s2: Set[str],
-    ) -> Dict[str, Any]:
-        merged: Dict[str, Any] = {}
+        m1: dict[str, Any],
+        s1: set[str],
+        m2: dict[str, Any],
+        s2: set[str],
+    ) -> dict[str, Any]:
+        merged: dict[str, Any] = {}
         for k in m1.keys() | m2.keys():
             if k in s1 or k in s2 or k not in m1 or k not in m2:
                 merged[k] = _CONDITIONAL_UNBOUND
@@ -3726,7 +3731,7 @@ def resolve_project_modules(
                 continue
             c1 = v1.bindings if isinstance(v1, _ConditionalBinding) else (v1,)
             c2 = v2.bindings if isinstance(v2, _ConditionalBinding) else (v2,)
-            by_target: Dict[Tuple[str, str, Optional[str]], _ResolvedBinding] = {}
+            by_target: dict[tuple[str, str, Optional[str]], _ResolvedBinding] = {}
             for b in (*c1, *c2):
                 by_target.setdefault((b.kind, b.target_module, b.target_symbol), b)
             uniq = tuple(by_target.values())
@@ -3737,12 +3742,12 @@ def resolve_project_modules(
         return merged
 
     def _merge_prefix_maps(
-        p1: Dict[Tuple[str, ...], Any],
-        s1: Set[str],
-        p2: Dict[Tuple[str, ...], Any],
-        s2: Set[str],
-    ) -> Dict[Tuple[str, ...], Any]:
-        merged: Dict[Tuple[str, ...], Any] = {}
+        p1: dict[tuple[str, ...], Any],
+        s1: set[str],
+        p2: dict[tuple[str, ...], Any],
+        s2: set[str],
+    ) -> dict[tuple[str, ...], Any]:
+        merged: dict[tuple[str, ...], Any] = {}
         for k in p1.keys() | p2.keys():
             if k[0] in s1 or k[0] in s2 or k not in p1 or k not in p2:
                 merged[k] = _CONDITIONAL_UNBOUND
@@ -3753,7 +3758,7 @@ def resolve_project_modules(
                 continue
             c1 = v1.bindings if isinstance(v1, _ConditionalBinding) else (v1,)
             c2 = v2.bindings if isinstance(v2, _ConditionalBinding) else (v2,)
-            by_target: Dict[Tuple[str, str, Optional[str]], _ResolvedBinding] = {}
+            by_target: dict[tuple[str, str, Optional[str]], _ResolvedBinding] = {}
             for b in (*c1, *c2):
                 by_target.setdefault((b.kind, b.target_module, b.target_symbol), b)
             uniq = tuple(by_target.values())
@@ -3772,11 +3777,15 @@ def resolve_project_modules(
                 missing_specs[mid].append((ie.callee, ie.reason or "unresolved_import"))
 
         def _eval_scope_ops(
-            ops: Tuple[Any, ...],
+            ops: tuple[Any, ...],
             caller_key: str,
-            active_names: Dict[str, Any],
-            active_prefixes: Dict[Tuple[str, ...], Any],
-            shadowed: Set[str],
+            active_names: dict[str, Any],
+            active_prefixes: dict[tuple[str, ...], Any],
+            shadowed: set[str],
+            *,
+            mid: str = mid,
+            info: _ModuleStaticInfo = info,
+            mod_sdata3: _LocalModuleStaticData = mod_sdata3,
         ) -> None:
             for op in ops:
                 if isinstance(op, _ImportOp):
@@ -3812,7 +3821,7 @@ def resolve_project_modules(
                         import_edges.append(info.import_edges[-1])
                         missing_specs[mid].append((call.call_name, "dynamic_import"))
                     if call.parts is not None:
-                        rbs, reason = _resolve_chain_candidates(
+                        rbs, _reason = _resolve_chain_candidates(
                             info, call.parts, active_names, active_prefixes, shadowed
                         )
                         if rbs:
@@ -3837,16 +3846,20 @@ def resolve_project_modules(
                                             incoming_callers[rb.target_module].add(mid)
                             continue
                     if call.call_name is not None:
-                        if caller_key != mid:
-                            if call.is_lookup_attr or call.call_name.endswith(
+                        if caller_key != mid and (
+                            call.is_lookup_attr
+                            or call.call_name.endswith(
                                 (".get", ".require", ".by_token", ".by_logic_id")
-                            ):
-                                modules_with_sinks.add(mid)
-                            elif not call.is_mutating_attr and any(
-                                allowed_content_types_for_call_arg(call.call_name, ia, call.n_args) is not None
-                                for ia in range(min(call.n_args, 8))
-                            ):
-                                modules_with_sinks.add(mid)
+                            )
+                            or (
+                                not call.is_mutating_attr
+                                and any(
+                                    allowed_content_types_for_call_arg(call.call_name, ia, call.n_args) is not None
+                                    for ia in range(min(call.n_args, 8))
+                                )
+                            )
+                        ):
+                            modules_with_sinks.add(mid)
                         if call.is_lookup_attr or call.is_mutating_attr:
                             continue
                         if call.call_name in ("print", "format", "printchar", "select", "__import__", "importlib.import_module"):
@@ -3913,7 +3926,7 @@ def resolve_project_modules(
                     orig_names = dict(active_names)
                     orig_prefs = dict(active_prefixes)
                     orig_shad = set(shadowed)
-                    all_branch_names: List[Tuple[Dict[str, Any], Dict[Tuple[str, ...], Any], Set[str]]] = []
+                    all_branch_names: list[tuple[dict[str, Any], dict[tuple[str, ...], Any], set[str]]] = []
                     for sub in op.sub_ops:
                         b_names = dict(orig_names)
                         b_prefs = dict(orig_prefs)
@@ -3929,9 +3942,9 @@ def resolve_project_modules(
                         if k in shadowed:
                             active_names.pop(k, None)
 
-        top_active: Dict[str, Any] = {}
-        top_prefs: Dict[Tuple[str, ...], Any] = {}
-        top_shad: Set[str] = set()
+        top_active: dict[str, Any] = {}
+        top_prefs: dict[tuple[str, ...], Any] = {}
+        top_shad: set[str] = set()
         _eval_scope_ops(mod_sdata3.top_ops, mid, top_active, top_prefs, top_shad)
 
         fn_ops_dict = dict(mod_sdata3.fn_ops)
@@ -3939,20 +3952,20 @@ def resolve_project_modules(
             f_assigned = info.fn_assigned_map.get(fname, frozenset())
             f_imp_names = info.fn_local_import_names_map.get(fname, frozenset())
             f_params = info.fn_params_map.get(fname, frozenset())
-            f_shad: Set[str] = set(info.rebound_names) | set(f_assigned) | set(f_params)
-            f_active: Dict[str, Any] = {
+            f_shad: set[str] = set(info.rebound_names) | set(f_assigned) | set(f_params)
+            f_active: dict[str, Any] = {
                 k: v
                 for k, v in info.name_bindings.items()
                 if k not in info.rebound_names and k not in f_shad and k not in f_imp_names
             }
-            f_prefs: Dict[Tuple[str, ...], Any] = {
+            f_prefs: dict[tuple[str, ...], Any] = {
                 k: v
                 for k, v in info.prefix_bindings.items()
                 if k[0] not in info.rebound_names and k[0] not in f_shad and k[0] not in f_imp_names
             }
             _eval_scope_ops(fn_ops_dict.get(fname, ()), f"{mid}:{fname}", f_active, f_prefs, f_shad)
 
-    call_edges_by_caller_mut: Dict[str, List[str]] = {}
+    call_edges_by_caller_mut: dict[str, list[str]] = {}
     for edge in call_edges:
         if edge.resolved and edge.kind == "call":
             call_edges_by_caller_mut.setdefault(edge.caller, []).append(edge.callee)
@@ -3988,7 +4001,7 @@ def build_project_call_graph(
     module_path_aliases: Optional[Mapping[str, str]] = None,
 ) -> CallGraph:
     """Build a unified cross-module static CallGraph for a Python project."""
-    parsed: Dict[str, ast.Module] = {}
+    parsed: dict[str, ast.Module] = {}
     for rel_path, src_or_tree in files_by_rel.items():
         parsed[rel_path] = (
             ast.parse(src_or_tree, filename=rel_path)
@@ -4006,8 +4019,8 @@ def _bind_param_prov(
     """Rewrite ``__param__:i`` placeholders inside a summary provenance DAG."""
     if step is None:
         return None
-    memo: Dict[int, Optional[ExplanationStep]] = {}
-    stack: List[Tuple[ExplanationStep, bool]] = [(step, False)]
+    memo: dict[int, Optional[ExplanationStep]] = {}
+    stack: list[tuple[ExplanationStep, bool]] = [(step, False)]
 
     while stack:
         cur, expanded = stack.pop()
@@ -4032,7 +4045,7 @@ def _bind_param_prov(
                 if id(cstep) not in memo:
                     stack.append((cstep, False))
         else:
-            new_inps_list: List[ExplanationStep] = []
+            new_inps_list: list[ExplanationStep] = []
             changed = False
             for inp in cur.inputs:
                 mapped = memo.get(id(inp))
@@ -4040,7 +4053,7 @@ def _bind_param_prov(
                     changed = True
                 if mapped is not None:
                     new_inps_list.append(mapped)
-            new_cands_list: List[Tuple[str, ExplanationStep]] = []
+            new_cands_list: list[tuple[str, ExplanationStep]] = []
             for cand_lbl, cstep in cur.candidate_sources:
                 mapped_c = memo.get(id(cstep))
                 if mapped_c is not cstep:
@@ -4073,22 +4086,22 @@ class _PythonDataflowWalker:
         self,
         *,
         filename: str,
-        content_aliases: Set[str],
-        collection_aliases: Dict[str, str],
+        content_aliases: set[str],
+        collection_aliases: dict[str, str],
         acc: Any,
         token_index_fn: TokenIndexFn,
-        non_content_tokens: Set[str],
+        non_content_tokens: set[str],
         interprocedural: bool = False,
         module_id: str = "",
         module_info: Optional[_ModuleStaticInfo] = None,
         project_res: Optional[_ProjectModuleResolution] = None,
-        shared_summaries: Optional[Dict[str, _FunctionSummary]] = None,
-        shared_walkers: Optional[Dict[str, "_PythonDataflowWalker"]] = None,
-        shared_module_consts: Optional[Dict[str, Dict[str, AbstractVal]]] = None,
-        shared_called: Optional[Set[str]] = None,
-        shared_emitted_functions: Optional[Set[str]] = None,
-        shared_emitted_sinks: Optional[Set[Tuple[Any, ...]]] = None,
-        accs_by_file: Optional[Dict[str, Any]] = None,
+        shared_summaries: Optional[dict[str, _FunctionSummary]] = None,
+        shared_walkers: Optional[dict[str, _PythonDataflowWalker]] = None,
+        shared_module_consts: Optional[dict[str, dict[str, AbstractVal]]] = None,
+        shared_called: Optional[set[str]] = None,
+        shared_emitted_functions: Optional[set[str]] = None,
+        shared_emitted_sinks: Optional[set[tuple[Any, ...]]] = None,
+        accs_by_file: Optional[dict[str, Any]] = None,
     ) -> None:
         self.filename = filename
         self.content_aliases = content_aliases
@@ -4104,34 +4117,34 @@ class _PythonDataflowWalker:
         self.shared_module_consts = shared_module_consts
         self._accs_by_file = accs_by_file
 
-        self.functions: Dict[str, ast.FunctionDef] = {}
-        self.called_functions: Set[str] = shared_called if shared_called is not None else set()
-        self.active_functions: Set[str] = set()
+        self.functions: dict[str, ast.FunctionDef] = {}
+        self.called_functions: set[str] = shared_called if shared_called is not None else set()
+        self.active_functions: set[str] = set()
 
         # Interprocedural call graph & summary state
         self.call_graph: Optional[CallGraph] = project_res.call_graph if project_res is not None else None
-        self.summaries: Dict[str, _FunctionSummary] = (
+        self.summaries: dict[str, _FunctionSummary] = (
             shared_summaries if shared_summaries is not None else {}
         )
-        self._emitted_functions: Set[str] = (
+        self._emitted_functions: set[str] = (
             shared_emitted_functions if shared_emitted_functions is not None else set()
         )
-        self._emitted_sinks: Set[Tuple[Any, ...]] = (
+        self._emitted_sinks: set[tuple[Any, ...]] = (
             shared_emitted_sinks if shared_emitted_sinks is not None else set()
         )
         self._summarizing_fn: Optional[str] = None
-        self._summary_param_sinks: List[_ParamSink] = []
-        self._local_shadow_names: Set[str] = set()
-        self._dynamic_shadowed: Set[str] = set()
+        self._summary_param_sinks: list[_ParamSink] = []
+        self._local_shadow_names: set[str] = set()
+        self._dynamic_shadowed: set[str] = set()
         self._active_local_imports: Optional[
-            Tuple[Dict[str, _ResolvedBinding], Dict[Tuple[str, ...], _ResolvedBinding]]
+            tuple[dict[str, _ResolvedBinding], dict[tuple[str, ...], _ResolvedBinding]]
         ] = None
-        self._flow_imports: Dict[str, Any] = {}
-        self._flow_prefixes: Dict[Tuple[str, ...], Any] = {}
-        self._last_call_vals: Dict[int, AbstractVal] = {}
-        self._immutable_module_consts: Dict[str, AbstractVal] = {}
+        self._flow_imports: dict[str, Any] = {}
+        self._flow_prefixes: dict[tuple[str, ...], Any] = {}
+        self._last_call_vals: dict[int, AbstractVal] = {}
+        self._immutable_module_consts: dict[str, AbstractVal] = {}
         self._interproc_stats: Optional[InterproceduralStats] = None
-        self._visited_closures: Set[Tuple[int, int]] = set()
+        self._visited_closures: set[tuple[int, int]] = set()
         self._in_module_top_level: bool = False
 
     def _fn_key(self, mod_id: str, fname: str) -> str:
@@ -4154,7 +4167,7 @@ class _PythonDataflowWalker:
         reason: str,
         message: str,
         loc: ContentReferenceLocation,
-        candidates: Tuple[ContentDef, ...] = (),
+        candidates: tuple[ContentDef, ...] = (),
     ) -> None:
         acc = self._target_acc_for(loc)
         if acc is not None:
@@ -4174,7 +4187,7 @@ class _PythonDataflowWalker:
     def _eval_expr(
         self,
         node: ast.AST,
-        env: Dict[str, AbstractVal],
+        env: dict[str, AbstractVal],
     ) -> AbstractVal:
         use_ip = self.interprocedural
         use_xm = use_ip and self.project_res is not None
@@ -4197,7 +4210,7 @@ class _PythonDataflowWalker:
     ) -> Optional[_ResolvedBinding]:
         if self.project_res is None:
             return None
-        visited: Set[Tuple[str, str]] = set()
+        visited: set[tuple[str, str]] = set()
         cur_mod = mod_id
         cur_sym = member
         while True:
@@ -4233,7 +4246,7 @@ class _PythonDataflowWalker:
 
     def _resolve_chain_in_scope(
         self,
-        parts: List[str],
+        parts: list[str],
     ) -> Optional[Union[_ResolvedBinding, _ConditionalBinding]]:
         if not parts or self.module_info is None or self.project_res is None:
             return None
@@ -4255,15 +4268,18 @@ class _PythonDataflowWalker:
                 return self.module_info.name_bindings[name]  # type: ignore[union-attr]
             return None
 
-        def _lookup_prefix_slot(ptup: Tuple[str, ...]) -> Any:
+        def _lookup_prefix_slot(ptup: tuple[str, ...]) -> Any:
             if ptup in self._flow_prefixes:
                 return self._flow_prefixes[ptup]
             l_prefixes = self._active_local_imports[1] if self._active_local_imports is not None else None
             if l_prefixes and ptup in l_prefixes:
                 return l_prefixes[ptup]
-            if not self._in_module_top_level and ptup in self.module_info.prefix_bindings:  # type: ignore[union-attr]
-                if not (in_fn and ptup[0] in self.module_info.rebound_names):  # type: ignore[union-attr]
-                    return self.module_info.prefix_bindings[ptup]  # type: ignore[union-attr]
+            if (
+                not self._in_module_top_level
+                and ptup in self.module_info.prefix_bindings  # type: ignore[union-attr]
+                and not (in_fn and ptup[0] in self.module_info.rebound_names)  # type: ignore[union-attr]
+            ):
+                return self.module_info.prefix_bindings[ptup]  # type: ignore[union-attr]
             return None
 
         if len(parts) == 1:
@@ -4289,7 +4305,7 @@ class _PythonDataflowWalker:
             return None
         if isinstance(p_slot, (_ResolvedBinding, _ConditionalBinding)):
             p_cands = p_slot.bindings if isinstance(p_slot, _ConditionalBinding) else (p_slot,)
-            res_list: List[_ResolvedBinding] = []
+            res_list: list[_ResolvedBinding] = []
             for pb in p_cands:
                 resolved = self._resolve_import_member(pb.target_module, sym_name)
                 if resolved is not None and resolved.kind != "module":
@@ -4311,7 +4327,7 @@ class _PythonDataflowWalker:
         if root_slot is _CONDITIONAL_UNBOUND or not isinstance(root_slot, (_ResolvedBinding, _ConditionalBinding)):
             return None
         root_cands = root_slot.bindings if isinstance(root_slot, _ConditionalBinding) else (root_slot,)
-        fin_list: List[_ResolvedBinding] = []
+        fin_list: list[_ResolvedBinding] = []
         for cur_b in root_cands:
             if cur_b.kind != "module":
                 continue
@@ -4368,7 +4384,7 @@ class _PythonDataflowWalker:
         self,
         name: str,
         node: ast.Name,
-        env: Dict[str, AbstractVal],
+        env: dict[str, AbstractVal],
     ) -> Optional[AbstractVal]:
         if self.shared_module_consts is None:
             return None
@@ -4376,7 +4392,7 @@ class _PythonDataflowWalker:
         if resolved is None:
             return None
         cands = resolved.bindings if isinstance(resolved, _ConditionalBinding) else (resolved,)
-        vals: List[AbstractVal] = []
+        vals: list[AbstractVal] = []
         for b in cands:
             v = self._eval_const_binding(
                 b, node, name, f"Imported constant '{name}' resolved from '{{target}}'."
@@ -4395,7 +4411,7 @@ class _PythonDataflowWalker:
     def _attr_resolver(
         self,
         node: ast.Attribute,
-        env: Dict[str, AbstractVal],
+        env: dict[str, AbstractVal],
     ) -> Optional[AbstractVal]:
         if self.shared_module_consts is None:
             return None
@@ -4407,7 +4423,7 @@ class _PythonDataflowWalker:
             return None
         expr_label = ".".join(parts)
         cands = resolved.bindings if isinstance(resolved, _ConditionalBinding) else (resolved,)
-        vals: List[AbstractVal] = []
+        vals: list[AbstractVal] = []
         for b in cands:
             v = self._eval_const_binding(
                 b, node, expr_label, f"Accessed imported constant '{expr_label}' from '{{target}}'."
@@ -4426,8 +4442,8 @@ class _PythonDataflowWalker:
     def _resolve_call_targets(
         self,
         node: ast.Call,
-        env: Dict[str, AbstractVal],
-    ) -> List[Tuple[str, Optional[_ResolvedBinding]]]:
+        env: dict[str, AbstractVal],
+    ) -> list[tuple[str, Optional[_ResolvedBinding]]]:
         if not self.interprocedural:
             return []
         if self.module_id == "":
@@ -4449,7 +4465,7 @@ class _PythonDataflowWalker:
         if resolved is None:
             return []
         cands = resolved.bindings if isinstance(resolved, _ConditionalBinding) else (resolved,)
-        targets: List[Tuple[str, Optional[_ResolvedBinding]]] = []
+        targets: list[tuple[str, Optional[_ResolvedBinding]]] = []
         for b in cands:
             if b.kind != "function" or b.target_symbol is None:
                 continue
@@ -4463,15 +4479,15 @@ class _PythonDataflowWalker:
     def _resolve_call_target(
         self,
         node: ast.Call,
-        env: Dict[str, AbstractVal],
-    ) -> Optional[Tuple[str, Optional[_ResolvedBinding]]]:
+        env: dict[str, AbstractVal],
+    ) -> Optional[tuple[str, Optional[_ResolvedBinding]]]:
         targets = self._resolve_call_targets(node, env)
         return targets[0] if len(targets) == 1 else None
 
     def _call_resolver(
         self,
         node: ast.Call,
-        env: Dict[str, AbstractVal],
+        env: dict[str, AbstractVal],
     ) -> Optional[AbstractVal]:
         cached = self._last_call_vals.pop(id(node), None)
         if cached is not None:
@@ -4498,7 +4514,7 @@ class _PythonDataflowWalker:
     def _record_at_token(
         self,
         token: str,
-        allowed: Optional[Tuple[ContentType, ...]],
+        allowed: Optional[tuple[ContentType, ...]],
         loc: ContentReferenceLocation,
     ) -> None:
         if token in self.non_content_tokens:
@@ -4544,7 +4560,7 @@ class _PythonDataflowWalker:
     def _record_direct_attr(
         self,
         node: ast.Attribute,
-        allowed: Optional[Tuple[ContentType, ...]],
+        allowed: Optional[tuple[ContentType, ...]],
         opcode: Optional[str],
     ) -> bool:
         loc = _node_loc(self.filename, node, opcode=opcode)
@@ -4652,7 +4668,7 @@ class _PythonDataflowWalker:
         self,
         arg: ast.AST,
         val: AbstractVal,
-        allowed: Optional[Tuple[ContentType, ...]],
+        allowed: Optional[tuple[ContentType, ...]],
         opcode: str,
         *,
         skip_add_content_on_match: bool = False,
@@ -4673,7 +4689,7 @@ class _PythonDataflowWalker:
         loc: ContentReferenceLocation,
         expr_text: str,
         val: AbstractVal,
-        allowed: Optional[Tuple[ContentType, ...]],
+        allowed: Optional[tuple[ContentType, ...]],
         opcode: str,
         *,
         skip_add_content_on_match: bool = False,
@@ -4833,7 +4849,7 @@ class _PythonDataflowWalker:
     def _visit_expr_for_side_effects(
         self,
         node: ast.AST,
-        env: Dict[str, AbstractVal],
+        env: dict[str, AbstractVal],
     ) -> None:
         """Scan an expression for direct references, nested calls, and mutating calls."""
         if isinstance(node, ast.Attribute):
@@ -4896,7 +4912,7 @@ class _PythonDataflowWalker:
     def _handle_call(
         self,
         node: ast.Call,
-        env: Dict[str, AbstractVal],
+        env: dict[str, AbstractVal],
     ) -> None:
         # Interprocedural summary-based dispatch (intra-module or cross-module)
         call_targets = self._resolve_call_targets(node, env)
@@ -5150,9 +5166,10 @@ class _PythonDataflowWalker:
         total = len(node.args)
         for idx, arg in enumerate(node.args):
             allowed = allowed_content_types_for_call_arg(func_name, idx, total)
-            if isinstance(arg, ast.Attribute):
-                if self._record_direct_attr(arg, allowed=allowed, opcode=func_name):
-                    continue
+            if isinstance(arg, ast.Attribute) and self._record_direct_attr(
+                arg, allowed=allowed, opcode=func_name
+            ):
+                continue
             if (
                 isinstance(arg, ast.Constant)
                 and isinstance(arg.value, str)
@@ -5211,7 +5228,7 @@ class _PythonDataflowWalker:
         for kw in node.keywords:
             self._visit_expr_for_side_effects(kw.value, env)
 
-    def _kill_nonlocals_in_nested(self, fn_node: ast.AST, env: Dict[str, AbstractVal]) -> None:
+    def _kill_nonlocals_in_nested(self, fn_node: ast.AST, env: dict[str, AbstractVal]) -> None:
         """Conservatively kill outer variables declared ``nonlocal`` inside a nested function."""
         fn_loc = _node_loc(self.filename, fn_node)
         for inner in ast.walk(fn_node):
@@ -5234,12 +5251,12 @@ class _PythonDataflowWalker:
 
     @staticmethod
     def _merge_two_flow_maps(
-        m1: Dict[str, Any],
-        s1: Set[str],
-        m2: Dict[str, Any],
-        s2: Set[str],
-    ) -> Dict[str, Any]:
-        merged: Dict[str, Any] = {}
+        m1: dict[str, Any],
+        s1: set[str],
+        m2: dict[str, Any],
+        s2: set[str],
+    ) -> dict[str, Any]:
+        merged: dict[str, Any] = {}
         for k in m1.keys() | m2.keys():
             if k in s1 or k in s2 or k not in m1 or k not in m2:
                 merged[k] = _CONDITIONAL_UNBOUND
@@ -5250,7 +5267,7 @@ class _PythonDataflowWalker:
                 continue
             c1 = v1.bindings if isinstance(v1, _ConditionalBinding) else (v1,)
             c2 = v2.bindings if isinstance(v2, _ConditionalBinding) else (v2,)
-            by_tgt: Dict[Tuple[str, str, Optional[str]], _ResolvedBinding] = {}
+            by_tgt: dict[tuple[str, str, Optional[str]], _ResolvedBinding] = {}
             for b in (*c1, *c2):
                 by_tgt.setdefault((b.kind, b.target_module, b.target_symbol), b)
             uniq = tuple(by_tgt.values())
@@ -5259,12 +5276,12 @@ class _PythonDataflowWalker:
 
     @staticmethod
     def _merge_two_prefix_maps(
-        p1: Dict[Tuple[str, ...], Any],
-        s1: Set[str],
-        p2: Dict[Tuple[str, ...], Any],
-        s2: Set[str],
-    ) -> Dict[Tuple[str, ...], Any]:
-        merged: Dict[Tuple[str, ...], Any] = {}
+        p1: dict[tuple[str, ...], Any],
+        s1: set[str],
+        p2: dict[tuple[str, ...], Any],
+        s2: set[str],
+    ) -> dict[tuple[str, ...], Any]:
+        merged: dict[tuple[str, ...], Any] = {}
         for kp in p1.keys() | p2.keys():
             if kp[0] in s1 or kp[0] in s2 or kp not in p1 or kp not in p2:
                 merged[kp] = _CONDITIONAL_UNBOUND
@@ -5275,7 +5292,7 @@ class _PythonDataflowWalker:
                 continue
             c1p = v1p.bindings if isinstance(v1p, _ConditionalBinding) else (v1p,)
             c2p = v2p.bindings if isinstance(v2p, _ConditionalBinding) else (v2p,)
-            by_tgt_p: Dict[Tuple[str, str, Optional[str]], _ResolvedBinding] = {}
+            by_tgt_p: dict[tuple[str, str, Optional[str]], _ResolvedBinding] = {}
             for bp in (*c1p, *c2p):
                 by_tgt_p.setdefault((bp.kind, bp.target_module, bp.target_symbol), bp)
             uniq_p = tuple(by_tgt_p.values())
@@ -5284,8 +5301,8 @@ class _PythonDataflowWalker:
 
     def _apply_merged_branches(
         self,
-        branches: Sequence[Tuple[Dict[str, AbstractVal], Dict[str, Any], Dict[Tuple[str, ...], Any], Set[str]]],
-        env: Dict[str, AbstractVal],
+        branches: Sequence[tuple[dict[str, AbstractVal], dict[str, Any], dict[tuple[str, ...], Any], set[str]]],
+        env: dict[str, AbstractVal],
         join_loc: ContentReferenceLocation,
     ) -> bool:
         """Merge falling-through control-flow branch states into *env* and flow imports."""
@@ -5311,7 +5328,7 @@ class _PythonDataflowWalker:
     def walk_stmts(
         self,
         stmts: Sequence[ast.stmt],
-        env: Dict[str, AbstractVal],
+        env: dict[str, AbstractVal],
     ) -> None:
         """Walk statements sequentially, updating *env* and provenance in lexical order."""
         for stmt in stmts:
@@ -5463,19 +5480,23 @@ class _PythonDataflowWalker:
                 assign_target(stmt.target, UNKNOWN_VAL, env)
 
                 loop_env = dict(env)
-                if isinstance(stmt.target, ast.Name) and stmt.target.id not in loop_written:
-                    if isinstance(iter_val, _SequenceVal) and iter_val.items:
-                        joined_item = iter_val.items[0]
-                        for item in iter_val.items[1:]:
-                            joined_item = join_values(
-                                joined_item,
-                                item,
-                                join_loc=loop_loc,
-                                var_name=stmt.target.id,
-                                join_kind=ProvenanceKind.LOOP_ITERATION,
-                            )
-                        if not isinstance(joined_item, _UnknownVal):
-                            loop_env[stmt.target.id] = joined_item
+                if (
+                    isinstance(stmt.target, ast.Name)
+                    and stmt.target.id not in loop_written
+                    and isinstance(iter_val, _SequenceVal)
+                    and iter_val.items
+                ):
+                    joined_item = iter_val.items[0]
+                    for item in iter_val.items[1:]:
+                        joined_item = join_values(
+                            joined_item,
+                            item,
+                            join_loc=loop_loc,
+                            var_name=stmt.target.id,
+                            join_kind=ProvenanceKind.LOOP_ITERATION,
+                        )
+                    if not isinstance(joined_item, _UnknownVal):
+                        loop_env[stmt.target.id] = joined_item
 
                 self.walk_stmts(stmt.body, loop_env)
                 for name in loop_written:
@@ -5520,10 +5541,10 @@ class _PythonDataflowWalker:
                 match_loc = _node_loc(self.filename, stmt)
                 self._visit_expr_for_side_effects(match_stmt_w.subject, env)
                 pre_env = dict(env)
-                branch_envs: List[Dict[str, AbstractVal]] = []
+                branch_envs: list[dict[str, AbstractVal]] = []
                 for case in match_stmt_w.cases:
                     c_env = dict(pre_env)
-                    pat_names: Set[str] = set()
+                    pat_names: set[str] = set()
                     _collect_match_pattern_names(case.pattern, pat_names)
                     for pname in pat_names:
                         c_env[pname] = _UnknownVal(
@@ -5606,7 +5627,7 @@ class _PythonDataflowWalker:
         for fname, fn_def in self.functions.items():
             if fname in self.called_functions:
                 continue
-            fn_env: Dict[str, AbstractVal] = {}
+            fn_env: dict[str, AbstractVal] = {}
             self.active_functions.add(fname)
             try:
                 self.walk_stmts(fn_def.body, fn_env)
@@ -5626,8 +5647,8 @@ class _PythonDataflowWalker:
                     self.shared_module_consts[self.module_id] = {}
                 return
             candidates = self.module_info.const_candidates
-            const_env: Dict[str, AbstractVal] = {}
-            consts: Dict[str, AbstractVal] = {}
+            const_env: dict[str, AbstractVal] = {}
+            consts: dict[str, AbstractVal] = {}
             for stmt in tree.body:
                 target_name: Optional[str] = None
                 val_node: Optional[ast.expr] = None
@@ -5670,9 +5691,9 @@ class _PythonDataflowWalker:
                 self.shared_module_consts[self.module_id] = consts
             return
 
-        assign_counts: Dict[str, int] = {}
-        non_simple_writes: Set[str] = set()
-        fn_names: Set[str] = set()
+        assign_counts: dict[str, int] = {}
+        non_simple_writes: set[str] = set()
+        fn_names: set[str] = set()
 
         for stmt in tree.body:
             if isinstance(stmt, ast.FunctionDef):
@@ -5881,13 +5902,13 @@ class _PythonDataflowWalker:
         self,
         summary: _FunctionSummary,
         node: ast.Call,
-        env: Dict[str, AbstractVal],
+        env: dict[str, AbstractVal],
         call_loc: ContentReferenceLocation,
         *,
         import_binding: Optional[_ResolvedBinding] = None,
-    ) -> Tuple[List[AbstractVal], List[Optional[ExplanationStep]]]:
+    ) -> tuple[list[AbstractVal], list[Optional[ExplanationStep]]]:
         n_params = len(summary.param_names)
-        bound: List[Optional[AbstractVal]] = [None] * n_params
+        bound: list[Optional[AbstractVal]] = [None] * n_params
         has_unpacking = any(isinstance(a, ast.Starred) for a in node.args) or any(
             kw.arg is None for kw in node.keywords
         )
@@ -5896,7 +5917,7 @@ class _PythonDataflowWalker:
             raw_prov: Optional[ExplanationStep],
             target_label: str,
             out_desc: str,
-        ) -> Tuple[ExplanationStep, ...]:
+        ) -> tuple[ExplanationStep, ...]:
             if import_binding is None:
                 return (raw_prov,) if raw_prov is not None else ()
             imp_step = ExplanationStep(
@@ -5914,8 +5935,8 @@ class _PythonDataflowWalker:
             return (imp_step,)
 
         if has_unpacking:
-            arg_vals: List[AbstractVal] = []
-            arg_provs: List[Optional[ExplanationStep]] = []
+            arg_vals: list[AbstractVal] = []
+            arg_provs: list[Optional[ExplanationStep]] = []
             for pname in summary.param_names:
                 step = ExplanationStep(
                     kind=ProvenanceKind.ARGUMENT_PROPAGATION,
@@ -5970,8 +5991,8 @@ class _PythonDataflowWalker:
                 )
                 bound[idx] = _with_prov(av, prop_step)
 
-        out_vals: List[AbstractVal] = []
-        out_provs: List[Optional[ExplanationStep]] = []
+        out_vals: list[AbstractVal] = []
+        out_provs: list[Optional[ExplanationStep]] = []
         for idx in range(n_params):
             val = bound[idx]
             if val is None:
@@ -6027,7 +6048,7 @@ class _PythonDataflowWalker:
     def _resolve_interprocedural_call(
         self,
         node: ast.Call,
-        env: Dict[str, AbstractVal],
+        env: dict[str, AbstractVal],
         *,
         canonical_key: Optional[str] = None,
         import_binding: Optional[_ResolvedBinding] = None,
@@ -6066,7 +6087,7 @@ class _PythonDataflowWalker:
             ret_val: AbstractVal = inst_ret
         else:
             ret_prov = extract_prov(inst_ret)
-            ret_inputs: Tuple[ExplanationStep, ...] = (ret_prov,) if ret_prov is not None else ()
+            ret_inputs: tuple[ExplanationStep, ...] = (ret_prov,) if ret_prov is not None else ()
             if import_binding is not None:
                 imp_ret_step = ExplanationStep(
                     kind=ProvenanceKind.IMPORT_BINDING,
@@ -6172,8 +6193,8 @@ class _PythonDataflowWalker:
     def _walk_stmts_flow(
         self,
         stmts: Sequence[ast.stmt],
-        env: Dict[str, AbstractVal],
-        return_vals: Optional[List[AbstractVal]] = None,
+        env: dict[str, AbstractVal],
+        return_vals: Optional[list[AbstractVal]] = None,
         *,
         is_module_top: bool = False,
     ) -> bool:
@@ -6196,7 +6217,7 @@ class _PythonDataflowWalker:
                             a.arg for a in (*stmt.args.posonlyargs, *stmt.args.args, *stmt.args.kwonlyargs)
                         }
                         self._local_shadow_names = saved_shadows | closure_params | collect_assigned_and_mutated_names(stmt.body)
-                        closure_env: Dict[str, AbstractVal] = {}
+                        closure_env: dict[str, AbstractVal] = {}
                         self._walk_stmts_flow(stmt.body, closure_env, None, is_module_top=False)
                     finally:
                         self._summarizing_fn = saved_sum_fn
@@ -6265,7 +6286,7 @@ class _PythonDataflowWalker:
                 self._visit_expr_for_side_effects(stmt.value, env)
                 rhs_val = self._eval_expr(stmt.value, env)
                 stmt_loc = _node_loc(self.filename, stmt)
-                wn: Set[str] = set()
+                wn: set[str] = set()
                 for target in stmt.targets:
                     assign_target(target, rhs_val, env, rhs_node=stmt.value, stmt_loc=stmt_loc)
                     if is_module_top or self.module_info is not None:
@@ -6384,7 +6405,7 @@ class _PythonDataflowWalker:
                 else_pref = dict(self._flow_prefixes)
                 else_shad = set(self._dynamic_shadowed)
 
-                falling: List[Tuple[Dict[str, AbstractVal], Dict[str, Any], Dict[Tuple[str, ...], Any], Set[str]]] = []
+                falling: list[tuple[dict[str, AbstractVal], dict[str, Any], dict[tuple[str, ...], Any], set[str]]] = []
                 if then_falls:
                     falling.append((then_env, then_imp, then_pref, then_shad))
                 if else_falls:
@@ -6449,19 +6470,23 @@ class _PythonDataflowWalker:
                     )
                 assign_target(stmt.target, UNKNOWN_VAL, env)
                 loop_env = dict(env)
-                if isinstance(stmt.target, ast.Name) and stmt.target.id not in loop_written:
-                    if isinstance(iter_val, _SequenceVal) and iter_val.items:
-                        joined_item = iter_val.items[0]
-                        for item in iter_val.items[1:]:
-                            joined_item = join_values(
-                                joined_item,
-                                item,
-                                join_loc=loop_loc,
-                                var_name=stmt.target.id,
-                                join_kind=ProvenanceKind.LOOP_ITERATION,
-                            )
-                        if not isinstance(joined_item, _UnknownVal):
-                            loop_env[stmt.target.id] = joined_item
+                if (
+                    isinstance(stmt.target, ast.Name)
+                    and stmt.target.id not in loop_written
+                    and isinstance(iter_val, _SequenceVal)
+                    and iter_val.items
+                ):
+                    joined_item = iter_val.items[0]
+                    for item in iter_val.items[1:]:
+                        joined_item = join_values(
+                            joined_item,
+                            item,
+                            join_loc=loop_loc,
+                            var_name=stmt.target.id,
+                            join_kind=ProvenanceKind.LOOP_ITERATION,
+                        )
+                    if not isinstance(joined_item, _UnknownVal):
+                        loop_env[stmt.target.id] = joined_item
                 self._walk_stmts_flow(stmt.body, loop_env, return_vals, is_module_top=False)
                 for name in loop_written:
                     env[name] = _UnknownVal(
@@ -6516,13 +6541,13 @@ class _PythonDataflowWalker:
                 saved_flow_imp = dict(self._flow_imports)
                 saved_flow_pref = dict(self._flow_prefixes)
                 saved_dyn_shad = set(self._dynamic_shadowed)
-                match_falling: List[Tuple[Dict[str, AbstractVal], Dict[str, Any], Dict[Tuple[str, ...], Any], Set[str]]] = []
+                match_falling: list[tuple[dict[str, AbstractVal], dict[str, Any], dict[tuple[str, ...], Any], set[str]]] = []
                 for case in match_stmt_f.cases:
                     self._flow_imports = dict(saved_flow_imp)
                     self._flow_prefixes = dict(saved_flow_pref)
                     self._dynamic_shadowed = set(saved_dyn_shad)
                     c_env = dict(pre_env)
-                    pat_names: Set[str] = set()
+                    pat_names: set[str] = set()
                     _collect_match_pattern_names(case.pattern, pat_names)
                     for pname in pat_names:
                         c_env[pname] = _UnknownVal(
@@ -6568,7 +6593,7 @@ class _PythonDataflowWalker:
                     try_falls = self._walk_stmts_flow(
                         try_stmt_f.orelse, try_env, return_vals, is_module_top=is_module_top
                     )
-                try_falling: List[Tuple[Dict[str, AbstractVal], Dict[str, Any], Dict[Tuple[str, ...], Any], Set[str]]] = []
+                try_falling: list[tuple[dict[str, AbstractVal], dict[str, Any], dict[tuple[str, ...], Any], set[str]]] = []
                 if try_falls:
                     try_falling.append(
                         (try_env, dict(self._flow_imports), dict(self._flow_prefixes), set(self._dynamic_shadowed))
@@ -6649,9 +6674,9 @@ class _PythonDataflowWalker:
         param_nodes = [*fn_def.args.posonlyargs, *fn_def.args.args]
         param_names = tuple(a.arg for a in param_nodes)
         if self.module_info is not None and fname in self.module_info.fn_assigned_map:
-            global_writes: Set[str] = set(self.module_info.fn_globals_map.get(fname, frozenset()))
-            local_assigned: Set[str] = set(self.module_info.fn_assigned_map[fname]) | global_writes
-            fn_imp_names: FrozenSet[str] = self.module_info.fn_local_import_names_map.get(fname, frozenset())
+            global_writes: set[str] = set(self.module_info.fn_globals_map.get(fname, frozenset()))
+            local_assigned: set[str] = set(self.module_info.fn_assigned_map[fname]) | global_writes
+            fn_imp_names: frozenset[str] = self.module_info.fn_local_import_names_map.get(fname, frozenset())
         else:
             local_assigned = collect_assigned_and_mutated_names(fn_def.body)
             fn_imp_names = frozenset()
@@ -6662,14 +6687,14 @@ class _PythonDataflowWalker:
 
         # Evaluate defaults with immutable module constants (never exposing caller dynamic vars)
         n_defaults = len(fn_def.args.defaults)
-        default_vals: List[Optional[AbstractVal]] = [None] * len(param_names)
+        default_vals: list[Optional[AbstractVal]] = [None] * len(param_names)
         if n_defaults > 0:
             offset = len(param_names) - n_defaults
             for i, d_node in enumerate(fn_def.args.defaults):
                 default_vals[offset + i] = self._eval_expr(d_node, self._immutable_module_consts)
 
         fn_loc = _node_loc(self.filename, fn_def, opcode=fname)
-        fn_env: Dict[str, AbstractVal] = {
+        fn_env: dict[str, AbstractVal] = {
             k: v
             for k, v in self._immutable_module_consts.items()
             if k not in param_names and k not in local_assigned and k not in fn_imp_names
@@ -6703,7 +6728,7 @@ class _PythonDataflowWalker:
         saved_dyn_shadows = self._dynamic_shadowed
         saved_flow_imp = self._flow_imports
         saved_flow_pref = self._flow_prefixes
-        return_vals: List[AbstractVal] = []
+        return_vals: list[AbstractVal] = []
 
         try:
             self.acc = collector
@@ -6814,8 +6839,8 @@ class _PythonDataflowWalker:
 
     def _summarize_scc(
         self,
-        scc: Tuple[str, ...],
-        recursive_set: Set[str],
+        scc: tuple[str, ...],
+        recursive_set: set[str],
     ) -> int:
         is_rec_scc = len(scc) > 1 or any(fname in recursive_set for fname in scc)
         for fname in scc:
@@ -6853,16 +6878,17 @@ class _PythonDataflowWalker:
                     iteration=it,
                 )
                 self.summaries[fname] = new_sum
-                if is_rec_scc:
-                    if not _same_semantic_value(prev.return_val, new_sum.return_val):
-                        changed = True
-                    elif len(prev.param_sinks) != len(new_sum.param_sinks) or any(
+                if is_rec_scc and (
+                    not _same_semantic_value(prev.return_val, new_sum.return_val)
+                    or len(prev.param_sinks) != len(new_sum.param_sinks)
+                    or any(
                         ps.opcode != ns.opcode
                         or ps.loc != ns.loc
                         or not _same_semantic_value(ps.arg_val, ns.arg_val)
                         for ps, ns in zip(prev.param_sinks, new_sum.param_sinks)
-                    ):
-                        changed = True
+                    )
+                ):
+                    changed = True
             if is_rec_scc and not changed:
                 converged = True
                 break
@@ -6878,7 +6904,7 @@ class _PythonDataflowWalker:
                 )
                 if not converged and _depends_on_params(widen_ret):
                     widen_ret = _UnknownVal(reason=widen_reason, prov=extract_prov(widen_ret))
-                widen_sinks: List[_ParamSink] = []
+                widen_sinks: list[_ParamSink] = []
                 for s in cur.param_sinks:
                     sval = (
                         self._widen_bottom(s.arg_val, widen_reason)
@@ -6919,7 +6945,7 @@ class _PythonDataflowWalker:
         cg = build_call_graph(tree)
         self.call_graph = cg
 
-        fn_defs: Dict[str, ast.FunctionDef] = {}
+        fn_defs: dict[str, ast.FunctionDef] = {}
         for stmt in tree.body:
             if isinstance(stmt, ast.FunctionDef) and stmt.name in cg.functions:
                 fn_defs[stmt.name] = stmt
@@ -6933,7 +6959,7 @@ class _PythonDataflowWalker:
             if all(fname in fn_defs for fname in scc):
                 total_iterations += self._summarize_scc(scc, recursive_set)
 
-        env: Dict[str, AbstractVal] = {}
+        env: dict[str, AbstractVal] = {}
         self._walk_stmts_flow(tree.body, env, return_vals=None, is_module_top=True)
 
         # Emit static refs and parameter-sink diagnostics for uncalled module functions
@@ -6942,8 +6968,8 @@ class _PythonDataflowWalker:
             if fname not in self.called_functions:
                 summary = self.summaries[fname]
                 fn_loc = _node_loc(self.filename, fn_defs[fname], opcode=fname)
-                uncalled_args: List[AbstractVal] = []
-                uncalled_provs: List[Optional[ExplanationStep]] = []
+                uncalled_args: list[AbstractVal] = []
+                uncalled_provs: list[Optional[ExplanationStep]] = []
                 for idx, pname in enumerate(summary.param_names):
                     default_v = summary.default_vals[idx] if idx < len(summary.default_vals) else None
                     if default_v is not None:
@@ -6978,7 +7004,7 @@ class _PythonDataflowWalker:
                             skip_add_content_on_match=sink.is_direct_lookup,
                         )
 
-        node_names: Set[str] = set(cg.functions)
+        node_names: set[str] = set(cg.functions)
         for edge in cg.edges:
             node_names.add(edge.caller)
             node_names.add(edge.callee)
@@ -7006,7 +7032,7 @@ def analyze_python_with_dataflow(
     acc: Any,
     *,
     token_index_fn: TokenIndexFn = _get_token_index,
-    non_content_tokens: Set[str] = frozenset(),  # type: ignore[assignment]
+    non_content_tokens: set[str] = frozenset(),  # type: ignore[assignment]
     interprocedural: bool = False,
 ) -> None:
     """Run flow-sensitive Python DSL content analysis with provenance DAG into *acc*."""
@@ -7023,7 +7049,7 @@ def analyze_python_with_dataflow(
     if interprocedural:
         walker.run_interprocedural(tree)
     else:
-        env: Dict[str, AbstractVal] = {}
+        env: dict[str, AbstractVal] = {}
         walker.walk_stmts(tree.body, env)
         walker.analyze_uncalled_functions()
 
@@ -7031,7 +7057,7 @@ def analyze_python_with_dataflow(
 def compute_project_dependency_fingerprints(
     resolution: _ProjectModuleResolution,
     hashes_by_rel: Mapping[str, str],
-) -> Dict[str, Tuple[str, Set[str]]]:
+) -> dict[str, tuple[str, set[str]]]:
     """Compute dependency-aware cache fingerprints per file from resolved & unresolved edges.
 
     Each file's fingerprint depends ONLY on:
@@ -7042,14 +7068,14 @@ def compute_project_dependency_fingerprints(
     - Exact dependency graph edges & unresolved specs within that affecting subgraph.
     Unrelated modules keep completely disjoint fingerprints and hit cache.
     """
-    forward_cache: Dict[str, Set[str]] = {}
-    caller_cache: Dict[str, Set[str]] = {}
+    forward_cache: dict[str, set[str]] = {}
+    caller_cache: dict[str, set[str]] = {}
 
-    def _forward(start_mod: str) -> Set[str]:
+    def _forward(start_mod: str) -> set[str]:
         if start_mod in forward_cache:
             return forward_cache[start_mod]
-        visited: Set[str] = {start_mod}
-        queue: List[str] = [start_mod]
+        visited: set[str] = {start_mod}
+        queue: list[str] = [start_mod]
         while queue:
             cur = queue.pop()
             for nxt in resolution.resolved_import_deps.get(cur, ()):
@@ -7059,11 +7085,11 @@ def compute_project_dependency_fingerprints(
         forward_cache[start_mod] = visited
         return visited
 
-    def _caller_closure(start_mod: str) -> Set[str]:
+    def _caller_closure(start_mod: str) -> set[str]:
         if start_mod in caller_cache:
             return caller_cache[start_mod]
-        visited: Set[str] = set()
-        queue: List[str] = list(resolution.incoming_callers.get(start_mod, ()))
+        visited: set[str] = set()
+        queue: list[str] = list(resolution.incoming_callers.get(start_mod, ()))
         while queue:
             cur = queue.pop()
             if cur not in visited:
@@ -7075,10 +7101,10 @@ def compute_project_dependency_fingerprints(
         return visited
 
     # Precompute static per-module metadata chunks once for O(1) lookup per fingerprint
-    dm_meta: Dict[str, str] = {}
-    dm_deps: Dict[str, str] = {}
-    dm_callers_list: Dict[str, Tuple[str, ...]] = {}
-    dm_unres: Dict[str, Tuple[str, ...]] = {}
+    dm_meta: dict[str, str] = {}
+    dm_deps: dict[str, str] = {}
+    dm_callers_list: dict[str, tuple[str, ...]] = {}
+    dm_unres: dict[str, tuple[str, ...]] = {}
     for dm, dinfo in resolution.modules_by_id.items():
         drel = dinfo.rel_path
         dm_meta[dm] = f"M:{dm}:{drel}:{hashes_by_rel.get(drel, '')}"
@@ -7089,17 +7115,17 @@ def compute_project_dependency_fingerprints(
         specs = resolution.missing_import_specs.get(dm)
         dm_unres[dm] = tuple(f"U:{dm}:{ts}:{rs}" for ts, rs in specs) if specs else ()
 
-    out: Dict[str, Tuple[str, Set[str]]] = {}
+    out: dict[str, tuple[str, set[str]]] = {}
     sinks_set = resolution.modules_with_sinks
     for mid, info in resolution.modules_by_id.items():
         if mid in sinks_set:
-            affecting: Set[str] = set(_forward(mid))
+            affecting: set[str] = set(_forward(mid))
             for caller_mod in _caller_closure(mid):
                 affecting.update(_forward(caller_mod))
         else:
             affecting = _forward(mid)
-        parts: List[str] = []
-        affecting_rels: Set[str] = set()
+        parts: list[str] = []
+        affecting_rels: set[str] = set()
         for dm in sorted(affecting):
             dm_info = resolution.modules_by_id.get(dm)
             if dm_info is None:
@@ -7124,14 +7150,14 @@ def compute_project_dependency_fingerprints(
 
 def get_interprocedural_active_modules(
     resolution: _ProjectModuleResolution,
-    target_modules: Optional[Set[str]] = None,
-) -> Tuple[Set[str], Set[str]]:
+    target_modules: Optional[set[str]] = None,
+) -> tuple[set[str], set[str]]:
     """Return ``(walk_mods, active_mods)`` for dirty/target modules via transitive closures."""
     all_mods = set(resolution.modules_by_id.keys())
     target_mods = set(target_modules) if target_modules is not None else set(all_mods)
 
-    walk_mods: Set[str] = set(target_mods)
-    w_queue: List[str] = [m for m in target_mods if m in resolution.modules_with_sinks]
+    walk_mods: set[str] = set(target_mods)
+    w_queue: list[str] = [m for m in target_mods if m in resolution.modules_with_sinks]
     while w_queue:
         cur = w_queue.pop()
         for caller_m in resolution.incoming_callers.get(cur, ()):
@@ -7139,8 +7165,8 @@ def get_interprocedural_active_modules(
                 walk_mods.add(caller_m)
                 w_queue.append(caller_m)
 
-    active_mods: Set[str] = set(walk_mods)
-    queue: List[str] = list(active_mods)
+    active_mods: set[str] = set(walk_mods)
+    queue: list[str] = list(active_mods)
     while queue:
         cur = queue.pop()
         for nxt in resolution.resolved_import_deps.get(cur, ()):
@@ -7154,9 +7180,9 @@ def analyze_python_project_interprocedural(
     resolution: _ProjectModuleResolution,
     acc_by_rel: Mapping[str, Any],
     *,
-    target_modules: Optional[Set[str]] = None,
+    target_modules: Optional[set[str]] = None,
     token_index_fn: TokenIndexFn = _get_token_index,
-    non_content_tokens: Set[str] = frozenset(),  # type: ignore[assignment]
+    non_content_tokens: set[str] = frozenset(),  # type: ignore[assignment]
 ) -> InterproceduralStats:
     """Run cross-module SCC-based interprocedural analysis over resolved project ASTs."""
     non_content = set(non_content_tokens)
@@ -7167,13 +7193,13 @@ def analyze_python_project_interprocedural(
     )
     walk_mods, active_mods = get_interprocedural_active_modules(resolution, target_mods)
 
-    shared_summaries: Dict[str, _FunctionSummary] = {}
-    shared_walkers: Dict[str, _PythonDataflowWalker] = {}
-    shared_module_consts: Dict[str, Dict[str, AbstractVal]] = {}
-    shared_called: Set[str] = set()
-    shared_emitted_functions: Set[str] = set()
-    shared_emitted_sinks: Set[Tuple[Any, ...]] = set()
-    accs_by_file: Dict[str, Any] = {
+    shared_summaries: dict[str, _FunctionSummary] = {}
+    shared_walkers: dict[str, _PythonDataflowWalker] = {}
+    shared_module_consts: dict[str, dict[str, AbstractVal]] = {}
+    shared_called: set[str] = set()
+    shared_emitted_functions: set[str] = set()
+    shared_emitted_sinks: set[tuple[Any, ...]] = set()
+    accs_by_file: dict[str, Any] = {
         resolution.modules_by_id[m].rel_path: acc_by_rel[resolution.modules_by_id[m].rel_path]
         for m in target_mods
         if m in resolution.modules_by_id and resolution.modules_by_id[m].rel_path in acc_by_rel
@@ -7217,8 +7243,8 @@ def analyze_python_project_interprocedural(
         shared_walkers[mid] = walker
 
     # Resolve immutable module constants bottom-up in topological dependency order
-    topo_consts: List[str] = []
-    seen_t: Set[str] = set()
+    topo_consts: list[str] = []
+    seen_t: set[str] = set()
 
     def _visit_const_mod(m: str) -> None:
         if m in seen_t or m not in active_mods:
@@ -7234,9 +7260,9 @@ def analyze_python_project_interprocedural(
 
     if topo_consts:
         max_const_passes = max(3, len(topo_consts) + 1)
-        changed_mods: Set[str] = set(topo_consts)
+        changed_mods: set[str] = set(topo_consts)
         for p_idx in range(max_const_passes):
-            next_changed: Set[str] = set()
+            next_changed: set[str] = set()
             for mid in topo_consts:
                 if p_idx > 0 and not any(
                     d in changed_mods for d in resolution.resolved_import_deps.get(mid, ())
@@ -7309,16 +7335,17 @@ def analyze_python_project_interprocedural(
                     iteration=it,
                 )
                 shared_summaries[ckey] = new_sum
-                if is_rec_scc:
-                    if not _same_semantic_value(prev.return_val, new_sum.return_val):
-                        changed = True
-                    elif len(prev.param_sinks) != len(new_sum.param_sinks) or any(
+                if is_rec_scc and (
+                    not _same_semantic_value(prev.return_val, new_sum.return_val)
+                    or len(prev.param_sinks) != len(new_sum.param_sinks)
+                    or any(
                         ps.opcode != ns.opcode
                         or ps.loc != ns.loc
                         or not _same_semantic_value(ps.arg_val, ns.arg_val)
                         for ps, ns in zip(prev.param_sinks, new_sum.param_sinks)
-                    ):
-                        changed = True
+                    )
+                ):
+                    changed = True
             if is_rec_scc and not changed:
                 converged = True
                 break
@@ -7335,7 +7362,7 @@ def analyze_python_project_interprocedural(
                 )
                 if not converged and _depends_on_params(widen_ret):
                     widen_ret = _UnknownVal(reason=widen_reason, prov=extract_prov(widen_ret))
-                widen_sinks: List[_ParamSink] = []
+                widen_sinks: list[_ParamSink] = []
                 for s in cur_sum.param_sinks:
                     sval = (
                         _PythonDataflowWalker._widen_bottom(s.arg_val, widen_reason)
@@ -7380,7 +7407,7 @@ def analyze_python_project_interprocedural(
         walker._flow_prefixes = {}
         walker._in_module_top_level = True
         try:
-            env: Dict[str, AbstractVal] = {}
+            env: dict[str, AbstractVal] = {}
             walker._walk_stmts_flow(info.tree.body, env, return_vals=None, is_module_top=True)
         finally:
             walker._in_module_top_level = False
@@ -7395,8 +7422,8 @@ def analyze_python_project_interprocedural(
             summary = shared_summaries[ckey]
             fn_def = resolution.modules_by_id[mid].unique_fns[fname]
             fn_loc = _node_loc(walker.filename, fn_def, opcode=fname)
-            uncalled_args: List[AbstractVal] = []
-            uncalled_provs: List[Optional[ExplanationStep]] = []
+            uncalled_args: list[AbstractVal] = []
+            uncalled_provs: list[Optional[ExplanationStep]] = []
             for idx, pname in enumerate(summary.param_names):
                 default_v = summary.default_vals[idx] if idx < len(summary.default_vals) else None
                 if default_v is not None:
@@ -7431,7 +7458,7 @@ def analyze_python_project_interprocedural(
                         skip_add_content_on_match=sink.is_direct_lookup,
                     )
 
-    node_names: Set[str] = set(cg.functions) | set(cg.modules)
+    node_names: set[str] = set(cg.functions) | set(cg.modules)
     for edge in cg.edges:
         node_names.add(edge.caller)
         node_names.add(edge.callee)
@@ -7478,18 +7505,18 @@ def analyze_mlog_with_dataflow(
     acc: Any,
     *,
     token_index_fn: TokenIndexFn = _get_token_index,
-    non_content_tokens: Set[str] = frozenset(),  # type: ignore[assignment]
+    non_content_tokens: set[str] = frozenset(),  # type: ignore[assignment]
 ) -> None:
     """Run flow-sensitive `.mlog` content analysis with jump/loop awareness and provenance."""
     instructions = parse_mlog(source, filename=filename)
     if not instructions:
         return
 
-    written_at: Dict[int, Set[str]] = {}
+    written_at: dict[int, set[str]] = {}
     for instr in instructions:
         written_at[instr.address] = set(get_instruction_dest_vars(instr))
 
-    loop_kills: Dict[int, Tuple[Set[str], ContentReferenceLocation]] = {}
+    loop_kills: dict[int, tuple[set[str], ContentReferenceLocation]] = {}
     for instr in instructions:
         if instr.opcode == "jump" and instr.args:
             try:
@@ -7527,7 +7554,7 @@ def analyze_mlog_with_dataflow(
 
     def _classify_token(
         token: str,
-        allowed: Optional[Tuple[ContentType, ...]],
+        allowed: Optional[tuple[ContentType, ...]],
         loc: ContentReferenceLocation,
     ) -> None:
         if token in non_content_tokens:
@@ -7572,7 +7599,7 @@ def analyze_mlog_with_dataflow(
 
     def _eval_mlog_arg(
         arg: str,
-        cur_env: Dict[str, AbstractVal],
+        cur_env: dict[str, AbstractVal],
         loc: ContentReferenceLocation,
     ) -> AbstractVal:
         if arg.startswith("@"):
@@ -7596,8 +7623,8 @@ def analyze_mlog_with_dataflow(
             return _ScalarVal(arg[1:-1])
         return cur_env.get(arg, UNKNOWN_VAL)
 
-    env: Dict[str, AbstractVal] = {}
-    pending_joins: Dict[int, List[Dict[str, AbstractVal]]] = {}
+    env: dict[str, AbstractVal] = {}
+    pending_joins: dict[int, list[dict[str, AbstractVal]]] = {}
     fallthrough_active = True
 
     for instr in instructions:
@@ -7922,6 +7949,7 @@ def analyze_mlog_with_dataflow(
 
 
 __all__ = [
+    "UNKNOWN_VAL",
     "AbstractVal",
     "AnalysisOptions",
     "CallEdge",
@@ -7932,7 +7960,6 @@ __all__ = [
     "InferenceStatus",
     "InterproceduralStats",
     "ProvenanceKind",
-    "UNKNOWN_VAL",
     "_AmbiguousVal",
     "_BottomVal",
     "_ContentVal",
@@ -7950,12 +7977,12 @@ __all__ = [
     "build_project_call_graph",
     "collect_assigned_and_mutated_names",
     "compute_project_dependency_fingerprints",
-    "resolve_project_modules",
     "eval_python_expr",
     "extract_prov",
     "join_envs",
     "join_values",
     "resolve_at_token_value",
     "resolve_lookup_by_id",
+    "resolve_project_modules",
     "scan_python_content_imports",
 ]

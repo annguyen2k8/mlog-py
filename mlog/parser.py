@@ -1,17 +1,17 @@
 """Python AST parser and validator for the controlled Mindustry Logic subset."""
 
 import ast
-from dataclasses import dataclass, field
 import difflib
 import re
-from typing import Dict, FrozenSet, Optional, Set, Tuple, Union
+from dataclasses import dataclass, field
+from typing import Optional, Union
 
 from .content import ContentDef, content as _mlog_content
 from .errors import CompileError, SourceLocation
 from .metadata import ALLOWED_INTRINSICS, MLOG_EXPORTS
 from .mlog_registry import BUILTIN_VARIABLES_DATA, ENUM_CLASS_TO_REGISTRY
 
-CONTENT_COLLECTION_NAMES: Tuple[str, ...] = (
+CONTENT_COLLECTION_NAMES: tuple[str, ...] = (
     "items",
     "liquids",
     "blocks",
@@ -25,7 +25,7 @@ CONTENT_COLLECTION_NAMES: Tuple[str, ...] = (
     "unit_stances",
 )
 
-CONTENT_MODULE_EXPORTS: Set[str] = {
+CONTENT_MODULE_EXPORTS: set[str] = {
     "content",
     *CONTENT_COLLECTION_NAMES,
     "ContentType",
@@ -36,10 +36,10 @@ CONTENT_MODULE_EXPORTS: Set[str] = {
 
 def resolve_content_attr_chain(
     node: ast.Attribute,
-    content_aliases: Set[str],
-    collection_aliases: Dict[str, str],
+    content_aliases: set[str],
+    collection_aliases: dict[str, str],
     filename: str = "<stdin>",
-) -> Optional[Tuple[str, str, Optional[ContentDef], Optional[str]]]:
+) -> Optional[tuple[str, str, Optional[ContentDef], Optional[str]]]:
     """Resolve a static ``mlog.content`` attribute chain.
 
     Returns ``(kind, collection_name, content_def, prop_name)`` where ``kind``
@@ -176,7 +176,7 @@ UNSUPPORTED_HINTS = {
     ast.Lambda: " (use named function definitions 'def func(...):' instead)",
 }
 
-_ALLOWED_NODE_TYPES: FrozenSet[type] = frozenset({
+_ALLOWED_NODE_TYPES: frozenset[type] = frozenset({
     ast.Module,
     ast.Assign,
     ast.AugAssign,
@@ -215,14 +215,14 @@ _ALLOWED_NODE_TYPES: FrozenSet[type] = frozenset({
     ast.Load, ast.Store,
 })
 
-_ALLOWED_NODE_TYPES_WITH_FUNCS: FrozenSet[type] = _ALLOWED_NODE_TYPES | frozenset({
+_ALLOWED_NODE_TYPES_WITH_FUNCS: frozenset[type] = _ALLOWED_NODE_TYPES | frozenset({
     ast.FunctionDef,
     ast.Return,
     ast.arguments,
     ast.arg,
 })
 
-_LEAF_NODE_TYPES: FrozenSet[type] = frozenset({
+_LEAF_NODE_TYPES: frozenset[type] = frozenset({
     ast.Break, ast.Continue, ast.Pass, ast.alias,
     ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod,
     ast.Pow, ast.LShift, ast.RShift, ast.BitOr, ast.BitAnd, ast.BitXor,
@@ -232,44 +232,44 @@ _LEAF_NODE_TYPES: FrozenSet[type] = frozenset({
     ast.Load, ast.Store,
 })
 
-_ALLOWED_AUGASSIGN_OPS: FrozenSet[type] = frozenset({
+_ALLOWED_AUGASSIGN_OPS: frozenset[type] = frozenset({
     ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod,
     ast.Pow, ast.LShift, ast.RShift, ast.BitOr, ast.BitAnd, ast.BitXor,
 })
-_ALLOWED_UNARYOP_TYPES: FrozenSet[type] = frozenset({
+_ALLOWED_UNARYOP_TYPES: frozenset[type] = frozenset({
     ast.USub, ast.UAdd, ast.Invert, ast.Not,
 })
-_ALLOWED_CMPOP_TYPES: FrozenSet[type] = frozenset({
+_ALLOWED_CMPOP_TYPES: frozenset[type] = frozenset({
     ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.Is, ast.IsNot,
 })
-_ALLOWED_BOOLOP_TYPES: FrozenSet[type] = frozenset({ast.And, ast.Or})
-_ALLOWED_CTX_TYPES: FrozenSet[type] = frozenset({ast.Load, ast.Store})
-_EXPR_DISPATCH_TYPES: FrozenSet[type] = frozenset({
+_ALLOWED_BOOLOP_TYPES: frozenset[type] = frozenset({ast.And, ast.Or})
+_ALLOWED_CTX_TYPES: frozenset[type] = frozenset({ast.Load, ast.Store})
+_EXPR_DISPATCH_TYPES: frozenset[type] = frozenset({
     ast.Name, ast.Constant, ast.BinOp, ast.Compare, ast.Call, ast.Attribute,
     ast.BoolOp, ast.UnaryOp, ast.Subscript, ast.IfExp, ast.JoinedStr, ast.FormattedValue,
 })
-_STMT_DISPATCH_TYPES: FrozenSet[type] = frozenset({
+_STMT_DISPATCH_TYPES: frozenset[type] = frozenset({
     ast.Assign, ast.If, ast.Expr, ast.AugAssign, ast.While, ast.For,
     ast.Return, ast.Break, ast.Continue, ast.Pass,
     ast.FunctionDef, ast.Import, ast.ImportFrom, ast.ClassDef,
 })
 
-_BETA_EXPORTS: FrozenSet[str] = frozenset({"LocalArray", "BlockArray", "Array"})
-_ARRAY_MEMBER_ATTRS: FrozenSet[str] = frozenset({"size", "capacity", "block", "fill", "dtype"})
-_DRAW_METHODS: FrozenSet[str] = frozenset({
+_BETA_EXPORTS: frozenset[str] = frozenset({"LocalArray", "BlockArray", "Array"})
+_ARRAY_MEMBER_ATTRS: frozenset[str] = frozenset({"size", "capacity", "block", "fill", "dtype"})
+_DRAW_METHODS: frozenset[str] = frozenset({
     "clear", "color", "col", "stroke", "line", "rect",
     "line_rect", "lineRect", "poly", "line_poly", "linePoly",
     "triangle", "image", "print", "translate", "scale", "rotate", "reset", "flush",
 })
-_CONTROL_METHODS: FrozenSet[str] = frozenset({"enabled", "shoot", "shootp", "config", "color"})
-_UCONTROL_METHODS: FrozenSet[str] = frozenset({
+_CONTROL_METHODS: frozenset[str] = frozenset({"enabled", "shoot", "shootp", "config", "color"})
+_UCONTROL_METHODS: frozenset[str] = frozenset({
     "idle", "stop", "move", "approach", "pathfind", "auto_pathfind", "autoPathfind",
     "boost", "target", "targetp", "item_drop", "itemDrop", "item_take", "itemTake",
     "pay_drop", "payDrop", "pay_take", "payTake", "pay_enter", "payEnter",
     "mine", "flag", "build", "deconstruct", "get_block", "getBlock", "within", "unbind",
 })
-_ULOCATE_METHODS: FrozenSet[str] = frozenset({"ore", "building", "spawn", "damaged"})
-_OP_METHODS: FrozenSet[str] = frozenset({
+_ULOCATE_METHODS: frozenset[str] = frozenset({"ore", "building", "spawn", "damaged"})
+_OP_METHODS: frozenset[str] = frozenset({
     "abs", "sign", "log", "log10", "log_10", "floor", "ceil",
     "round", "sqrt", "rand", "sin", "cos", "tan", "asin", "acos", "atan",
     "add", "sub", "mul", "div", "idiv", "mod", "emod", "pow",
@@ -280,12 +280,12 @@ _OP_METHODS: FrozenSet[str] = frozenset({
     "max", "min", "angle", "angle_diff", "angleDiff", "len", "length",
     "noise", "logn",
 })
-_CUTSCENE_METHODS: FrozenSet[str] = frozenset({
+_CUTSCENE_METHODS: frozenset[str] = frozenset({
     "active", "pan", "zoom", "stop", "shake", "get_hud", "getHud", "set_hud", "setHud",
 })
-_SOUND_METHODS: FrozenSet[str] = frozenset({"play", "play_at", "playAt"})
-_MUSIC_METHODS: FrozenSet[str] = frozenset({"play", "stop"})
-_MARKER_METHODS: FrozenSet[str] = frozenset({
+_SOUND_METHODS: frozenset[str] = frozenset({"play", "play_at", "playAt"})
+_MUSIC_METHODS: frozenset[str] = frozenset({"play", "stop"})
+_MARKER_METHODS: frozenset[str] = frozenset({
     "make", "remove", "world", "minimap", "light", "autoscale",
     "pos", "end_pos", "endPos", "draw_layer", "drawLayer", "color",
     "radius", "stroke", "outline", "rotation", "shape", "arc",
@@ -294,22 +294,22 @@ _MARKER_METHODS: FrozenSet[str] = frozenset({
     "line_align", "lineAlign", "label_flags", "labelFlags",
     "texture", "texture_size", "textureSize", "posi", "uvi", "colori",
 })
-_STATUS_METHODS: FrozenSet[str] = frozenset({"apply", "clear"})
-_FETCH_METHODS: FrozenSet[str] = frozenset({
+_STATUS_METHODS: frozenset[str] = frozenset({"apply", "clear"})
+_FETCH_METHODS: frozenset[str] = frozenset({
     "unit", "unit_count", "unitCount",
     "player", "player_count", "playerCount",
     "core", "core_count", "coreCount",
     "build", "build_count", "buildCount",
 })
-_LOOKUP_METHODS: FrozenSet[str] = frozenset({"item", "block", "unit", "liquid", "team"})
-_QUERY_METHODS: FrozenSet[str] = frozenset({"circle", "rect"})
-_MESSAGE_METHODS: FrozenSet[str] = frozenset({"announce", "notify", "toast"})
+_LOOKUP_METHODS: frozenset[str] = frozenset({"item", "block", "unit", "liquid", "team"})
+_QUERY_METHODS: frozenset[str] = frozenset({"circle", "rect"})
+_MESSAGE_METHODS: frozenset[str] = frozenset({"announce", "notify", "toast"})
 
-_CALLABLE_NAMESPACES: FrozenSet[str] = frozenset({
+_CALLABLE_NAMESPACES: frozenset[str] = frozenset({
     "draw", "control", "ucontrol", "ulocate", "op",
     "cutscene", "sound", "music", "marker", "status", "fetch", "lookup", "query", "message",
 })
-_NAMESPACE_METHOD_SETS: Dict[str, Tuple[FrozenSet[str], str, bool]] = {
+_NAMESPACE_METHOD_SETS: dict[str, tuple[frozenset[str], str, bool]] = {
     "draw": (_DRAW_METHODS, "draw", True),
     "control": (_CONTROL_METHODS, "control", True),
     "ucontrol": (_UCONTROL_METHODS, "ucontrol", True),
@@ -325,8 +325,8 @@ _NAMESPACE_METHOD_SETS: Dict[str, Tuple[FrozenSet[str], str, bool]] = {
     "query": (_QUERY_METHODS, "query", True),
     "message": (_MESSAGE_METHODS, "message", True),
 }
-_INTRINSICS_WITH_KEYWORDS: FrozenSet[str] = frozenset({"read", "sensor", "uradar"})
-_SUPPORTED_ATTR_NAMESPACES: FrozenSet[str] = frozenset({
+_INTRINSICS_WITH_KEYWORDS: frozenset[str] = frozenset({"read", "sensor", "uradar"})
+_SUPPORTED_ATTR_NAMESPACES: frozenset[str] = frozenset({
     "Vars", "draw", "control", "ucontrol", "ulocate",
     "cutscene", "sound", "music", "marker", "op", "status", "fetch", "lookup", "query", "message",
 }) | frozenset(ENUM_CLASS_TO_REGISTRY.keys())
@@ -337,28 +337,28 @@ _FSTRING_PLACEHOLDER_RE = re.compile(r"\{[0-9]\}")
 class ValidatedModuleMetadata:
     """Module-level constant and import alias metadata extracted during AST validation."""
     constant_registry: object
-    beta_array_symbols: Set[str] = field(default_factory=set)
-    beta_local_array_symbols: Set[str] = field(default_factory=set)
-    beta_block_array_symbols: Set[str] = field(default_factory=set)
-    legacy_array_symbols: Set[str] = field(default_factory=set)
-    beta_module_aliases: Set[str] = field(default_factory=lambda: {"beta"})
-    content_module_aliases: Set[str] = field(default_factory=set)
-    content_collection_aliases: Dict[str, str] = field(default_factory=dict)
+    beta_array_symbols: set[str] = field(default_factory=set)
+    beta_local_array_symbols: set[str] = field(default_factory=set)
+    beta_block_array_symbols: set[str] = field(default_factory=set)
+    legacy_array_symbols: set[str] = field(default_factory=set)
+    beta_module_aliases: set[str] = field(default_factory=lambda: {"beta"})
+    content_module_aliases: set[str] = field(default_factory=set)
+    content_collection_aliases: dict[str, str] = field(default_factory=dict)
 
 
 def scan_module_imports(
     body: list,
     *,
-    beta_array_symbols: Set[str],
-    beta_local_array_symbols: Set[str],
-    beta_block_array_symbols: Set[str],
-    legacy_array_symbols: Set[str],
-    beta_module_aliases: Set[str],
-    content_module_aliases: Set[str],
-    content_collection_aliases: Dict[str, str],
-    module_classes: Optional[Set[ast.ClassDef]] = None,
-    module_functions: Optional[Set[ast.FunctionDef]] = None,
-    defined_functions: Optional[Set[str]] = None,
+    beta_array_symbols: set[str],
+    beta_local_array_symbols: set[str],
+    beta_block_array_symbols: set[str],
+    legacy_array_symbols: set[str],
+    beta_module_aliases: set[str],
+    content_module_aliases: set[str],
+    content_collection_aliases: dict[str, str],
+    module_classes: Optional[set[ast.ClassDef]] = None,
+    module_functions: Optional[set[ast.FunctionDef]] = None,
+    defined_functions: Optional[set[str]] = None,
 ) -> None:
     """Scan top-level module statements for Array/content imports and optional class/func definitions."""
     for stmt in body:
@@ -454,21 +454,21 @@ class ASTValidator(ast.NodeVisitor):
     def __init__(self, filename: str, allow_functions: bool = False):
         self.filename = filename
         self.allow_functions = allow_functions
-        self.defined_functions: Set[str] = set()
+        self.defined_functions: set[str] = set()
         from .constants import NamedConstantRegistry
         self.constant_registry = NamedConstantRegistry()
         self._constant_namespaces = self.constant_registry._namespaces
-        self._module_classes: Set[ast.ClassDef] = set()
-        self._module_functions: Optional[Set[ast.FunctionDef]] = None
+        self._module_classes: set[ast.ClassDef] = set()
+        self._module_functions: Optional[set[ast.FunctionDef]] = None
         self._current_function_name: Optional[str] = None
-        self._current_param_names: Set[str] = set()
-        self.beta_array_symbols: Set[str] = set()
-        self.beta_local_array_symbols: Set[str] = set()
-        self.beta_block_array_symbols: Set[str] = set()
-        self.legacy_array_symbols: Set[str] = set()
-        self.beta_module_aliases: Set[str] = {"beta"}
-        self.content_module_aliases: Set[str] = set()
-        self.content_collection_aliases: Dict[str, str] = {}
+        self._current_param_names: set[str] = set()
+        self.beta_array_symbols: set[str] = set()
+        self.beta_local_array_symbols: set[str] = set()
+        self.beta_block_array_symbols: set[str] = set()
+        self.legacy_array_symbols: set[str] = set()
+        self.beta_module_aliases: set[str] = {"beta"}
+        self.content_module_aliases: set[str] = set()
+        self.content_collection_aliases: dict[str, str] = {}
 
     def error(self, msg: str, node: ast.AST):
         loc = get_loc(node, self.filename)
@@ -699,9 +699,10 @@ class ASTValidator(ast.NodeVisitor):
         # Check against explicitly known unsupported nodes
         node_type = type(node)
         if node_type in UNSUPPORTED_NAMES:
-            if self.allow_functions and (node_type is ast.FunctionDef or node_type is ast.Return):
-                pass
-            elif node_type is ast.ClassDef:
+            if (
+                self.allow_functions
+                and (node_type is ast.FunctionDef or node_type is ast.Return)
+            ) or node_type is ast.ClassDef:
                 pass
             else:
                 name = UNSUPPORTED_NAMES[node_type]
@@ -770,9 +771,12 @@ class ASTValidator(ast.NodeVisitor):
         for alias in node.names:
             if alias.name == "*":
                 continue
-            if alias.asname is not None and alias.asname != alias.name:
-                if alias.name != "Array":
-                    self.error(f"import aliasing ('as {alias.asname}') is not supported", node)
+            if (
+                alias.asname is not None
+                and alias.asname != alias.name
+                and alias.name != "Array"
+            ):
+                self.error(f"import aliasing ('as {alias.asname}') is not supported", node)
             if node.module in ("mlog", "src.mlog"):
                 if alias.name not in MLOG_EXPORTS:
                     matches = difflib.get_close_matches(alias.name, MLOG_EXPORTS, n=1)
@@ -791,11 +795,15 @@ class ASTValidator(ast.NodeVisitor):
             self.filename,
         ) is not None:
             return
-        if isinstance(node.value, ast.Attribute) and isinstance(node.value.value, ast.Name):
-            if node.value.value.id in ("mlog", "src.mlog") and node.value.attr == "beta":
-                if node.attr not in _BETA_EXPORTS:
-                    self.error(f"unknown beta feature: 'mlog.beta.{node.attr}'", node)
-                return
+        if (
+            isinstance(node.value, ast.Attribute)
+            and isinstance(node.value.value, ast.Name)
+            and node.value.value.id in ("mlog", "src.mlog")
+            and node.value.attr == "beta"
+        ):
+            if node.attr not in _BETA_EXPORTS:
+                self.error(f"unknown beta feature: 'mlog.beta.{node.attr}'", node)
+            return
         if isinstance(node.value, ast.Name):
             ns_name = node.value.id
             if ns_name in self.beta_module_aliases or ns_name == "beta":
@@ -1263,12 +1271,15 @@ class ASTValidator(ast.NodeVisitor):
             )
         if formatted_count > 0:
             for part in node.values:
-                if isinstance(part, ast.Constant) and isinstance(part.value, str):
-                    if _FSTRING_PLACEHOLDER_RE.search(part.value):
-                        self.error(
-                            "literal '{...}' matching placeholder syntax '{0}'-'{9}' is not supported inside f-strings in Mindustry Logic",
-                            part,
-                        )
+                if (
+                    isinstance(part, ast.Constant)
+                    and isinstance(part.value, str)
+                    and _FSTRING_PLACEHOLDER_RE.search(part.value)
+                ):
+                    self.error(
+                        "literal '{...}' matching placeholder syntax '{0}'-'{9}' is not supported inside f-strings in Mindustry Logic",
+                        part,
+                    )
         for v in node.values:
             self._validate_expr(v)
 

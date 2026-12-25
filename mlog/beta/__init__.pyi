@@ -1,14 +1,15 @@
-from typing import Any, Generic, Iterator, Optional, Type, TypeVar, Union, overload
+from collections.abc import Iterator
+from typing import Any, Generic, Optional, TypeVar, Union, overload
 
-T = TypeVar("T")
+_T = TypeVar("_T")
 
-class LocalArray(Generic[T]):
+class LocalArray(Generic[_T]):
     """Compile-time, in-register fixed-size array in mlog.beta."""
 
     def __init__(
         self,
         size: int,
-        default: Optional[T] = None,
+        default: Optional[_T] = None,
         dtype: Optional[Union[type, str]] = None,
     ) -> None: ...
     @property
@@ -18,13 +19,12 @@ class LocalArray(Generic[T]):
     @property
     def dtype(self) -> Optional[Union[type, str]]: ...
     def __len__(self) -> int: ...
-    def __getitem__(self, index: int) -> T: ...
-    def __setitem__(self, index: int, value: T) -> None: ...
-    def __iter__(self) -> Iterator[T]: ...
-    def fill(self, value: T) -> None: ...
-    def __repr__(self) -> str: ...
+    def __getitem__(self, index: int) -> _T: ...
+    def __setitem__(self, index: int, value: _T) -> None: ...
+    def __iter__(self) -> Iterator[_T]: ...
+    def fill(self, value: _T) -> None: ...
 
-class BlockArray(Generic[T]):
+class BlockArray(Generic[_T]):
     """Runtime array backed by a Mindustry Memory Cell (64) or Memory Bank (512)."""
 
     CELL_CAPACITY: int = 64
@@ -45,38 +45,37 @@ class BlockArray(Generic[T]):
     @property
     def dtype(self) -> Optional[Union[type, str]]: ...
     def __len__(self) -> int: ...
-    def __getitem__(self, index: int) -> T: ...
-    def __setitem__(self, index: int, value: T) -> None: ...
-    def __iter__(self) -> Iterator[T]: ...
-    def fill(self, value: T) -> None: ...
-    def __repr__(self) -> str: ...
+    def __getitem__(self, index: int) -> _T: ...
+    def __setitem__(self, index: int, value: _T) -> None: ...
+    def __iter__(self) -> Iterator[_T]: ...
+    def fill(self, value: _T) -> None: ...
 
-class _SpecializedArray(Generic[T]):
+class _SpecializedArray(Generic[_T]):
     """Specialized callable factory produced by ``Array[T]``."""
 
     @overload
     def __call__(
         self,
         size: int,
-        default: Optional[T] = None,
+        default: Optional[_T] = None,
         dtype: Optional[Union[type, str]] = None,
-    ) -> LocalArray[T]: ...
+    ) -> LocalArray[_T]: ...
     @overload
     def __call__(
         self,
         block: str,
         size: int,
         dtype: Optional[Union[type, str]] = None,
-    ) -> BlockArray[T]: ...
+    ) -> BlockArray[_T]: ...
     @overload
     def __call__(
         self,
         *,
         size: int,
         block: None = None,
-        default: Optional[T] = None,
+        default: Optional[_T] = None,
         dtype: Optional[Union[type, str]] = None,
-    ) -> LocalArray[T]: ...
+    ) -> LocalArray[_T]: ...
     @overload
     def __call__(
         self,
@@ -84,37 +83,37 @@ class _SpecializedArray(Generic[T]):
         size: int,
         block: str,
         dtype: Optional[Union[type, str]] = None,
-    ) -> BlockArray[T]: ...
+    ) -> BlockArray[_T]: ...
     @overload
     def __call__(
         self,
         *,
         size: int,
         block: Optional[str] = None,
-        default: Optional[T] = None,
+        default: Optional[_T] = None,
         dtype: Optional[Union[type, str]] = None,
-    ) -> Union[LocalArray[T], BlockArray[T]]: ...
+    ) -> Union[LocalArray[_T], BlockArray[_T]]: ...
 
 class _ArrayFactory:
     """Unified Array factory for mlog.beta."""
 
-    def __getitem__(self, item: Type[T]) -> _SpecializedArray[T]: ...
+    def __getitem__(self, item: type[_T]) -> _SpecializedArray[_T]: ...
     # Positional LocalArray
     @overload
     def __call__(
         self,
         size: int,
-        default: T,
+        default: _T,
         dtype: Optional[Union[type, str]] = None,
-    ) -> LocalArray[T]: ...
+    ) -> LocalArray[_T]: ...
     @overload
     def __call__(
         self,
         size: int,
         default: None = None,
         *,
-        dtype: Type[T],
-    ) -> LocalArray[T]: ...
+        dtype: type[_T],
+    ) -> LocalArray[_T]: ...
     @overload
     def __call__(
         self,
@@ -128,8 +127,8 @@ class _ArrayFactory:
         self,
         block: str,
         size: int,
-        dtype: Type[T],
-    ) -> BlockArray[T]: ...
+        dtype: type[_T],
+    ) -> BlockArray[_T]: ...
     @overload
     def __call__(
         self,
@@ -144,9 +143,9 @@ class _ArrayFactory:
         *,
         size: int,
         block: None = None,
-        default: T,
+        default: _T,
         dtype: Optional[Union[type, str]] = None,
-    ) -> LocalArray[T]: ...
+    ) -> LocalArray[_T]: ...
     @overload
     def __call__(
         self,
@@ -154,8 +153,8 @@ class _ArrayFactory:
         size: int,
         block: None = None,
         default: None = None,
-        dtype: Type[T],
-    ) -> LocalArray[T]: ...
+        dtype: type[_T],
+    ) -> LocalArray[_T]: ...
     @overload
     def __call__(
         self,
@@ -172,8 +171,8 @@ class _ArrayFactory:
         *,
         size: int,
         block: str,
-        dtype: Type[T],
-    ) -> BlockArray[T]: ...
+        dtype: type[_T],
+    ) -> BlockArray[_T]: ...
     @overload
     def __call__(
         self,
@@ -189,9 +188,9 @@ class _ArrayFactory:
         *,
         size: int,
         block: Optional[str] = None,
-        default: T,
+        default: _T,
         dtype: Optional[Union[type, str]] = None,
-    ) -> Union[LocalArray[T], BlockArray[T]]: ...
+    ) -> Union[LocalArray[_T], BlockArray[_T]]: ...
     @overload
     def __call__(
         self,
@@ -199,8 +198,8 @@ class _ArrayFactory:
         size: int,
         block: Optional[str] = None,
         default: None = None,
-        dtype: Type[T],
-    ) -> Union[LocalArray[T], BlockArray[T]]: ...
+        dtype: type[_T],
+    ) -> Union[LocalArray[_T], BlockArray[_T]]: ...
     @overload
     def __call__(
         self,
@@ -213,4 +212,4 @@ class _ArrayFactory:
 
 Array: _ArrayFactory
 
-__all__ = ["LocalArray", "BlockArray", "Array"]
+__all__ = ["Array", "BlockArray", "LocalArray"]

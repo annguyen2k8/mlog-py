@@ -5,17 +5,18 @@ from __future__ import annotations
 import ast
 import difflib
 import json
+from collections.abc import Iterable, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple, Union
+from typing import Any, Optional, Union
 
 from .content import (
+    MINDUSTRY_VERSION,
     BlockDef,
     ContentDef,
     ContentType,
-    MINDUSTRY_VERSION,
     SectorDef,
     StatusEffectDef,
     content as _content_db,
@@ -31,7 +32,6 @@ from .content_analyzer import (
     _get_non_content_builtin_tokens,
     _get_token_index,
     analyze_content,
-    analyze_project,
 )
 from .content_cache import (
     AnalysisCache,
@@ -40,14 +40,14 @@ from .content_cache import (
     resolve_cache_arg,
 )
 from .content_dataflow import (
+    UNKNOWN_VAL,
     AbstractVal,
     ContentInferenceRecord,
     InferenceStatus,
-    UNKNOWN_VAL,
-    _ContentVal,
-    _ScalarVal,
     _collect_match_pattern_names,
+    _ContentVal,
     _is_irrefutable_match_case,
+    _ScalarVal,
     assign_target,
     collect_assigned_and_mutated_names,
     eval_python_expr,
@@ -78,13 +78,13 @@ class DiagnosticSeverity(str, Enum):
     INFO = "info"
 
 
-_SEVERITY_ORDER: Dict[DiagnosticSeverity, int] = {
+_SEVERITY_ORDER: dict[DiagnosticSeverity, int] = {
     DiagnosticSeverity.ERROR: 0,
     DiagnosticSeverity.WARNING: 1,
     DiagnosticSeverity.INFO: 2,
 }
 
-_CONTENT_ENUM_CLASSES: Set[str] = {
+_CONTENT_ENUM_CLASSES: set[str] = {
     "Items",
     "Liquids",
     "Units",
@@ -109,9 +109,9 @@ class ContentDiagnostic:
     message: str
     file: str = "<stdin>"
     location: Optional[ContentReferenceLocation] = None
-    related_contents: Tuple[str, ...] = ()
+    related_contents: tuple[str, ...] = ()
     suggestion: Optional[str] = None
-    inference_records: Tuple[ContentInferenceRecord, ...] = ()
+    inference_records: tuple[ContentInferenceRecord, ...] = ()
 
     @property
     def line(self) -> Optional[int]:
@@ -123,7 +123,7 @@ class ContentDiagnostic:
         """0-based source column offset if a location is attached."""
         return self.location.column if self.location is not None else None
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable dictionary representation."""
         return {
             "code": self.code,
@@ -136,7 +136,7 @@ class ContentDiagnostic:
         }
 
 
-def _sort_diagnostics(diags: Iterable[ContentDiagnostic]) -> Tuple[ContentDiagnostic, ...]:
+def _sort_diagnostics(diags: Iterable[ContentDiagnostic]) -> tuple[ContentDiagnostic, ...]:
     return tuple(
         sorted(
             diags,
@@ -159,10 +159,10 @@ def _filter_diagnostics(
     min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
     code: Optional[str] = None,
     file: Optional[str] = None,
-) -> Tuple[ContentDiagnostic, ...]:
+) -> tuple[ContentDiagnostic, ...]:
     sev_exact = _coerce_severity(severity) if severity is not None else None
     sev_min = _coerce_severity(min_severity) if min_severity is not None else None
-    result: List[ContentDiagnostic] = []
+    result: list[ContentDiagnostic] = []
     for d in diagnostics:
         if sev_exact is not None and d.severity != sev_exact:
             continue
@@ -184,7 +184,7 @@ class ContentValidationReport:
     mindustry_version: str
     filename: str
     dependency_report: ContentDependencyReport
-    diagnostics: Tuple[ContentDiagnostic, ...]
+    diagnostics: tuple[ContentDiagnostic, ...]
 
     def filter(
         self,
@@ -192,7 +192,7 @@ class ContentValidationReport:
         severity: Optional[Union[DiagnosticSeverity, str]] = None,
         min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
         code: Optional[str] = None,
-    ) -> Tuple[ContentDiagnostic, ...]:
+    ) -> tuple[ContentDiagnostic, ...]:
         """Return diagnostics matching the given severity and/or code filters."""
         return _filter_diagnostics(
             self.diagnostics,
@@ -201,26 +201,26 @@ class ContentValidationReport:
             code=code,
         )
 
-    def by_severity(self, severity: Union[DiagnosticSeverity, str]) -> Tuple[ContentDiagnostic, ...]:
+    def by_severity(self, severity: Union[DiagnosticSeverity, str]) -> tuple[ContentDiagnostic, ...]:
         """Return diagnostics with the specified exact *severity*."""
         return self.filter(severity=severity)
 
-    def by_code(self, code: str) -> Tuple[ContentDiagnostic, ...]:
+    def by_code(self, code: str) -> tuple[ContentDiagnostic, ...]:
         """Return diagnostics with the specified diagnostic *code*."""
         return self.filter(code=code)
 
     @property
-    def errors(self) -> Tuple[ContentDiagnostic, ...]:
+    def errors(self) -> tuple[ContentDiagnostic, ...]:
         """Diagnostics with ``error`` severity."""
         return self.by_severity(DiagnosticSeverity.ERROR)
 
     @property
-    def warnings(self) -> Tuple[ContentDiagnostic, ...]:
+    def warnings(self) -> tuple[ContentDiagnostic, ...]:
         """Diagnostics with ``warning`` severity."""
         return self.by_severity(DiagnosticSeverity.WARNING)
 
     @property
-    def infos(self) -> Tuple[ContentDiagnostic, ...]:
+    def infos(self) -> tuple[ContentDiagnostic, ...]:
         """Diagnostics with ``info`` severity."""
         return self.by_severity(DiagnosticSeverity.INFO)
 
@@ -235,9 +235,9 @@ class ContentValidationReport:
         return not self.has_errors
 
     @property
-    def summary(self) -> Dict[str, Any]:
+    def summary(self) -> dict[str, Any]:
         """Summary counts by severity and diagnostic code."""
-        by_code: Dict[str, int] = {}
+        by_code: dict[str, int] = {}
         for d in self.diagnostics:
             by_code[d.code] = by_code.get(d.code, 0) + 1
         return {
@@ -266,10 +266,10 @@ class ContentValidationReport:
         min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
         code: Optional[str] = None,
         include_explanations: bool = False,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Return a JSON-serializable dictionary representation."""
         filtered = self.filter(min_severity=min_severity, code=code)
-        payload: Dict[str, Any] = {
+        payload: dict[str, Any] = {
             "summary": self.summary,
             "diagnostics": [d.to_dict() for d in filtered],
             "dependency_summary": self.dependency_report.summary,
@@ -307,7 +307,7 @@ class ContentValidationReport:
     ) -> str:
         """Format the validation report as a human-readable Markdown document."""
         filtered = self.filter(min_severity=min_severity, code=code)
-        lines: List[str] = [
+        lines: list[str] = [
             f"# Content Validation Report ({self.mindustry_version})",
             "",
             f"- **File**: `{self.filename}` (`{self.source_kind}`)",
@@ -341,8 +341,8 @@ class ProjectValidationReport:
     root: str
     mindustry_version: str
     project_report: ProjectContentReport
-    file_reports: Dict[str, ContentValidationReport]
-    diagnostics: Tuple[ContentDiagnostic, ...]
+    file_reports: dict[str, ContentValidationReport]
+    diagnostics: tuple[ContentDiagnostic, ...]
     cache_stats: Optional[CacheStats] = None
 
     def filter(
@@ -352,7 +352,7 @@ class ProjectValidationReport:
         min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
         code: Optional[str] = None,
         file: Optional[str] = None,
-    ) -> Tuple[ContentDiagnostic, ...]:
+    ) -> tuple[ContentDiagnostic, ...]:
         """Return diagnostics matching the given severity, code, and/or file filters."""
         return _filter_diagnostics(
             self.diagnostics,
@@ -362,30 +362,30 @@ class ProjectValidationReport:
             file=file,
         )
 
-    def by_severity(self, severity: Union[DiagnosticSeverity, str]) -> Tuple[ContentDiagnostic, ...]:
+    def by_severity(self, severity: Union[DiagnosticSeverity, str]) -> tuple[ContentDiagnostic, ...]:
         """Return diagnostics with the specified exact *severity*."""
         return self.filter(severity=severity)
 
-    def by_code(self, code: str) -> Tuple[ContentDiagnostic, ...]:
+    def by_code(self, code: str) -> tuple[ContentDiagnostic, ...]:
         """Return diagnostics with the specified diagnostic *code*."""
         return self.filter(code=code)
 
-    def for_file(self, path: Union[str, Path]) -> Tuple[ContentDiagnostic, ...]:
+    def for_file(self, path: Union[str, Path]) -> tuple[ContentDiagnostic, ...]:
         """Return diagnostics belonging to *path*."""
         return self.filter(file=str(path))
 
     @property
-    def errors(self) -> Tuple[ContentDiagnostic, ...]:
+    def errors(self) -> tuple[ContentDiagnostic, ...]:
         """Diagnostics with ``error`` severity."""
         return self.by_severity(DiagnosticSeverity.ERROR)
 
     @property
-    def warnings(self) -> Tuple[ContentDiagnostic, ...]:
+    def warnings(self) -> tuple[ContentDiagnostic, ...]:
         """Diagnostics with ``warning`` severity."""
         return self.by_severity(DiagnosticSeverity.WARNING)
 
     @property
-    def infos(self) -> Tuple[ContentDiagnostic, ...]:
+    def infos(self) -> tuple[ContentDiagnostic, ...]:
         """Diagnostics with ``info`` severity."""
         return self.by_severity(DiagnosticSeverity.INFO)
 
@@ -400,9 +400,9 @@ class ProjectValidationReport:
         return not self.has_errors
 
     @property
-    def summary(self) -> Dict[str, Any]:
+    def summary(self) -> dict[str, Any]:
         """Summary counts across files, severities, and diagnostic codes."""
-        by_code: Dict[str, int] = {}
+        by_code: dict[str, int] = {}
         for d in self.diagnostics:
             by_code[d.code] = by_code.get(d.code, 0) + 1
         return {
@@ -433,10 +433,10 @@ class ProjectValidationReport:
         code: Optional[str] = None,
         include_explanations: bool = False,
         include_cache_stats: bool = False,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Return a JSON-serializable dictionary representation."""
         filtered = self.filter(min_severity=min_severity, code=code)
-        payload: Dict[str, Any] = {
+        payload: dict[str, Any] = {
             "summary": self.summary,
             "diagnostics": [d.to_dict() for d in filtered],
             "project_summary": self.project_report.summary,
@@ -478,7 +478,7 @@ class ProjectValidationReport:
     ) -> str:
         """Format the project validation report as a human-readable Markdown document."""
         filtered = self.filter(min_severity=min_severity, code=code)
-        lines: List[str] = [
+        lines: list[str] = [
             f"# Project Content Validation Report ({self.mindustry_version})",
             "",
             f"- **Root**: `{self.root}`",
@@ -510,7 +510,7 @@ class ProjectValidationReport:
 
 
 def _append_markdown_diagnostic_sections(
-    lines: List[str],
+    lines: list[str],
     diagnostics: Sequence[ContentDiagnostic],
 ) -> None:
     sections = (
@@ -550,10 +550,10 @@ def _suggest_token(token: str) -> Optional[str]:
     return f"Token '{token}' is not in vanilla Mindustry {MINDUSTRY_VERSION}; verify it is provided by a mod."
 
 
-def _classify_unknown_reference(unk: UnknownContentReference, filename: str) -> List[ContentDiagnostic]:
+def _classify_unknown_reference(unk: UnknownContentReference, filename: str) -> list[ContentDiagnostic]:
     """Convert an analyzer UnknownContentReference into typed ContentDiagnostic(s)."""
-    results: List[ContentDiagnostic] = []
-    locs: Tuple[Optional[ContentReferenceLocation], ...] = (
+    results: list[ContentDiagnostic] = []
+    locs: tuple[Optional[ContentReferenceLocation], ...] = (
         unk.locations if unk.locations else (None,)
     )
     for loc in locs:
@@ -633,15 +633,15 @@ def _classify_unknown_reference(unk: UnknownContentReference, filename: str) -> 
 class _UsageContext:
     """Operation-specific usages extracted without executing user code."""
 
-    applied_statuses: List[Tuple[StatusEffectDef, ContentReferenceLocation]]
-    built_blocks: List[Tuple[BlockDef, ContentReferenceLocation]]
-    invalid_lookup_categories: List[Tuple[str, ContentReferenceLocation]]
+    applied_statuses: list[tuple[StatusEffectDef, ContentReferenceLocation]]
+    built_blocks: list[tuple[BlockDef, ContentReferenceLocation]]
+    invalid_lookup_categories: list[tuple[str, ContentReferenceLocation]]
 
 
 def _resolve_python_content_or_enum(
     node: ast.AST,
-    content_aliases: Set[str],
-    collection_aliases: Dict[str, str],
+    content_aliases: set[str],
+    collection_aliases: dict[str, str],
     filename: str,
 ) -> Optional[ContentDef]:
     if isinstance(node, ast.Attribute):
@@ -722,7 +722,7 @@ def _collect_python_usage_context(
                     )
         return ctx
 
-    def _scan_expr(node: ast.AST, env: Dict[str, AbstractVal]) -> None:
+    def _scan_expr(node: ast.AST, env: dict[str, AbstractVal]) -> None:
         for sub in ast.walk(node):
             if not isinstance(sub, ast.Call):
                 continue
@@ -765,7 +765,7 @@ def _collect_python_usage_context(
                         )
                     )
 
-    def _walk_stmts(stmts: Sequence[ast.stmt], env: Dict[str, AbstractVal]) -> None:
+    def _walk_stmts(stmts: Sequence[ast.stmt], env: dict[str, AbstractVal]) -> None:
         for stmt in stmts:
             if isinstance(stmt, ast.FunctionDef):
                 _walk_stmts(stmt.body, {})
@@ -826,10 +826,10 @@ def _collect_python_usage_context(
                 match_stmt: Any = stmt
                 _scan_expr(match_stmt.subject, env)
                 pre_env = dict(env)
-                branch_envs: List[Dict[str, AbstractVal]] = []
+                branch_envs: list[dict[str, AbstractVal]] = []
                 for case in match_stmt.cases:
                     c_env = dict(pre_env)
-                    pat_names: Set[str] = set()
+                    pat_names: set[str] = set()
                     _collect_match_pattern_names(case.pattern, pat_names)
                     for pname in pat_names:
                         c_env[pname] = UNKNOWN_VAL
@@ -866,7 +866,7 @@ def _collect_python_usage_context(
                 env.update(cur)
                 if try_stmt_v.finalbody:
                     _walk_stmts(try_stmt_v.finalbody, env)
-            elif isinstance(stmt, ast.Return) and stmt.value is not None:
+            elif isinstance(stmt, ast.Return) and stmt.value is not None:  # noqa: SIM114 - keep separate so mypy narrows Return.value to AST
                 _scan_expr(stmt.value, env)
             elif isinstance(stmt, ast.Expr):
                 _scan_expr(stmt.value, env)
@@ -885,7 +885,7 @@ def _collect_mlog_usage_context(
     instructions = parse_mlog(source, filename=filename)
     valid_lookup_types = {e.mlog_token for e in REG_LOOKUP_TYPES.entries}
 
-    loop_kills: Dict[int, Set[str]] = {}
+    loop_kills: dict[int, set[str]] = {}
     if dataflow and instructions:
         written_at = {instr.address: set(get_instruction_dest_vars(instr)) for instr in instructions}
         for instr in instructions:
@@ -899,8 +899,8 @@ def _collect_mlog_usage_context(
                     for addr in range(target, instr.address + 1):
                         killed.update(written_at.get(addr, ()))
 
-    env: Dict[str, AbstractVal] = {}
-    pending_joins: Dict[int, List[Dict[str, AbstractVal]]] = {}
+    env: dict[str, AbstractVal] = {}
+    pending_joins: dict[int, list[dict[str, AbstractVal]]] = {}
     fallthrough_active = True
 
     for instr in instructions:
@@ -1010,11 +1010,11 @@ def _collect_mlog_usage_context(
 
 def _planet_exclusivity_check(
     defs: Sequence[ContentDef],
-    first_loc_by_key: Dict[Tuple[ContentType, str], ContentReferenceLocation],
+    first_loc_by_key: dict[tuple[ContentType, str], ContentReferenceLocation],
     filename: str,
 ) -> Optional[ContentDiagnostic]:
     """Warn if resolved definitions require mutually exclusive Mindustry planets."""
-    planet_sets: List[Tuple[ContentDef, Set[str]]] = []
+    planet_sets: list[tuple[ContentDef, set[str]]] = []
     for cdef in defs:
         if isinstance(cdef, SectorDef):
             planet = _content_db.planet_of_sector(cdef)
@@ -1032,7 +1032,7 @@ def _planet_exclusivity_check(
     if common:
         return None
 
-    by_planet: Dict[str, List[str]] = {}
+    by_planet: dict[str, list[str]] = {}
     for cdef, pset in planet_sets:
         if len(pset) == 1:
             pname = next(iter(pset))
@@ -1069,13 +1069,13 @@ def _relationship_diagnostics_for_report(
     dep_report: ContentDependencyReport,
     usage: _UsageContext,
     filename: str,
-) -> List[ContentDiagnostic]:
+) -> list[ContentDiagnostic]:
     """Emit operation-aware and relationship-aware diagnostics from Content API metadata."""
-    diags: List[ContentDiagnostic] = []
-    deps_by_key: Dict[Tuple[ContentType, str], ContentDef] = {
+    diags: list[ContentDiagnostic] = []
+    deps_by_key: dict[tuple[ContentType, str], ContentDef] = {
         (d.category, d.name): d.content for d in dep_report.dependencies
     }
-    first_loc_by_key: Dict[Tuple[ContentType, str], ContentReferenceLocation] = {
+    first_loc_by_key: dict[tuple[ContentType, str], ContentReferenceLocation] = {
         (d.category, d.name): d.locations[0]
         for d in dep_report.dependencies
         if d.locations
@@ -1115,11 +1115,11 @@ def _relationship_diagnostics_for_report(
             )
 
     # 3. Opposite status effects both applied in the same file
-    applied_by_name: Dict[str, Tuple[StatusEffectDef, ContentReferenceLocation]] = {}
+    applied_by_name: dict[str, tuple[StatusEffectDef, ContentReferenceLocation]] = {}
     for st, loc in usage.applied_statuses:
         applied_by_name.setdefault(st.name, (st, loc))
 
-    seen_opp_pairs: Set[Tuple[str, str]] = set()
+    seen_opp_pairs: set[tuple[str, str]] = set()
     for st_name, (st_def, loc) in applied_by_name.items():
         for opp in _content_db.status_opposites(st_def):
             if opp.name in applied_by_name:
@@ -1168,7 +1168,7 @@ def _relationship_diagnostics_for_report(
     # 6. Relationship-aware informational observations
     # 6a. Status affinities
     status_deps = {d.name: d for d in dep_report.status_effects}
-    seen_aff_pairs: Set[Tuple[str, str]] = set()
+    seen_aff_pairs: set[tuple[str, str]] = set()
     for st_name, st_dep in status_deps.items():
         st_content = st_dep.content
         if isinstance(st_content, StatusEffectDef):
@@ -1245,7 +1245,7 @@ def _relationship_diagnostics_for_report(
 
     # 6d. Tech-tree parent/child links among referenced content
     referenced_names = {d.name for d in dep_report.dependencies}
-    seen_tech_edges: Set[Tuple[str, str]] = set()
+    seen_tech_edges: set[tuple[str, str]] = set()
     for dep in dep_report.dependencies:
         parent = _content_db.tech_parent(dep.content)
         if parent is not None and parent.name in referenced_names:
@@ -1319,10 +1319,10 @@ def _relationship_diagnostics_for_report(
 def _attach_inference_records(
     diags: Sequence[ContentDiagnostic],
     records: Sequence[ContentInferenceRecord],
-) -> List[ContentDiagnostic]:
+) -> list[ContentDiagnostic]:
     if not records:
         return list(diags)
-    attached: List[ContentDiagnostic] = []
+    attached: list[ContentDiagnostic] = []
     for d in diags:
         if d.inference_records:
             attached.append(d)
@@ -1354,7 +1354,7 @@ def _validate_from_dependency_report(
     filename: str,
     dataflow: bool,
 ) -> ContentValidationReport:
-    diags: List[ContentDiagnostic] = []
+    diags: list[ContentDiagnostic] = []
     for unk in dep_report.unknown_references:
         diags.extend(_classify_unknown_reference(unk, filename))
 
@@ -1437,7 +1437,7 @@ def validate_project(
     *,
     recursive: bool = True,
     exclude_dirs: Optional[Iterable[str]] = None,
-    extensions: Tuple[str, ...] = (".py", ".mlog"),
+    extensions: tuple[str, ...] = (".py", ".mlog"),
     dataflow: bool = False,
     options: Optional[AnalysisOptions] = None,
     cache: Optional[Union[bool, AnalysisCache, CacheOptions]] = None,
@@ -1472,8 +1472,8 @@ def validate_project(
             interprocedural=effective_interproc,
         )
 
-        file_reports: Dict[str, ContentValidationReport] = {}
-        all_diags: List[ContentDiagnostic] = []
+        file_reports: dict[str, ContentValidationReport] = {}
+        all_diags: list[ContentDiagnostic] = []
         val_hits = 0
         val_misses = 0
         reg_fp = cache_obj.current_registry_fingerprint() if cache_obj is not None else ""
@@ -1556,20 +1556,21 @@ def validate_project(
         proj_planet_diag = _planet_exclusivity_check(
             proj_defs, first_locs, project_report.root
         )
-        if proj_planet_diag is not None:
+        if proj_planet_diag is not None and not any(
+            d.code == "MLOG-C013" for d in all_diags
+        ):
             # Avoid duplicate warning if already reported on a single file
-            if not any(d.code == "MLOG-C013" for d in all_diags):
-                all_diags.append(
-                    ContentDiagnostic(
-                        code="MLOG-C015",
-                        severity=DiagnosticSeverity.WARNING,
-                        message=proj_planet_diag.message,
-                        file=project_report.root,
-                        location=proj_planet_diag.location,
-                        related_contents=proj_planet_diag.related_contents,
-                        suggestion=proj_planet_diag.suggestion,
-                    )
+            all_diags.append(
+                ContentDiagnostic(
+                    code="MLOG-C015",
+                    severity=DiagnosticSeverity.WARNING,
+                    message=proj_planet_diag.message,
+                    file=project_report.root,
+                    location=proj_planet_diag.location,
+                    related_contents=proj_planet_diag.related_contents,
+                    suggestion=proj_planet_diag.suggestion,
                 )
+            )
 
     combined_stats: Optional[CacheStats] = None
     if cache_obj is not None and project_report.cache_stats is not None:

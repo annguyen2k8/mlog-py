@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import threading
 import time
-from typing import Optional, Tuple
+from typing import Optional
 
 try:
     from .mindustry_discovery import MindustryDiscovery, discover as _discover_mindustry
@@ -57,7 +57,7 @@ class RunResult(tuple):
         cutscene_hide_hud: Optional[bool] = None,
         cutscene_zoom: Optional[float] = None,
         cutscene_speed: Optional[float] = None,
-        cutscene_pan: Optional[Tuple[float, float]] = None,
+        cutscene_pan: Optional[tuple[float, float]] = None,
         shake_intensity: Optional[float] = None,
         markers_total: Optional[int] = None,
         markers: Optional[dict] = None,
@@ -87,7 +87,7 @@ class RunResult(tuple):
         cutscene_hide_hud: Optional[bool] = None,
         cutscene_zoom: Optional[float] = None,
         cutscene_speed: Optional[float] = None,
-        cutscene_pan: Optional[Tuple[float, float]] = None,
+        cutscene_pan: Optional[tuple[float, float]] = None,
         shake_intensity: Optional[float] = None,
         markers_total: Optional[int] = None,
         markers: Optional[dict] = None,
@@ -182,7 +182,7 @@ def _java_command(java_bin: str, classpath: str, *args: str) -> list[str]:
     return command
 
 
-def _parse_validate_output(lines: list[str]) -> Tuple[bool, str, int]:
+def _parse_validate_output(lines: list[str]) -> tuple[bool, str, int]:
     for line in lines:
         if line.startswith("OK:"):
             try:
@@ -292,7 +292,7 @@ def _parse_run_output(lines: list[str]) -> RunResult:
             b64_str = line[16:].strip()
             try:
                 text_buffer = base64.b64decode(b64_str).decode("utf-8")
-            except Exception:
+            except ValueError:
                 text_buffer = ""
         elif line.startswith("TEXT_BUFFER_LEN:"):
             try:
@@ -302,22 +302,22 @@ def _parse_run_output(lines: list[str]) -> RunResult:
         elif line.startswith("ANNOUNCE_B64:"):
             try:
                 announce_text = base64.b64decode(line[13:].strip()).decode("utf-8")
-            except Exception:
+            except ValueError:  # ignore malformed optional base64 field
                 pass
         elif line.startswith("TOAST_B64:"):
             try:
                 toast_text = base64.b64decode(line[10:].strip()).decode("utf-8")
-            except Exception:
+            except ValueError:  # ignore malformed optional base64 field
                 pass
         elif line.startswith("NOTIFY_B64:"):
             try:
                 notify_text = base64.b64decode(line[11:].strip()).decode("utf-8")
-            except Exception:
+            except ValueError:  # ignore malformed optional base64 field
                 pass
         elif line.startswith("MISSION_B64:"):
             try:
                 mission_text = base64.b64decode(line[12:].strip()).decode("utf-8")
-            except Exception:
+            except ValueError:  # ignore malformed optional base64 field
                 pass
         elif line.startswith("CUTSCENE_ACTIVE:"):
             cutscene_active = line[16:].strip().lower() == "true"
@@ -380,7 +380,7 @@ def _parse_run_output(lines: list[str]) -> RunResult:
                 mname, mb64 = payload.split("=", 1)
                 try:
                     messages[mname.strip()] = base64.b64decode(mb64.strip()).decode("utf-8")
-                except Exception:
+                except ValueError:
                     messages[mname.strip()] = ""
         elif line.startswith("VAR:"):
             var_content = line[4:].strip()
@@ -428,13 +428,13 @@ def _parse_run_output(lines: list[str]) -> RunResult:
 
 def _parse_trace_output(
     lines: list[str],
-) -> Tuple[RunResult, list[Tuple[int, int, int, int]], list[Tuple[int, int, int, RunResult]]]:
+) -> tuple[RunResult, list[tuple[int, int, int, int]], list[tuple[int, int, int, RunResult]]]:
     """Parse TRACE output into (final_result, pc_steps, state_snapshots)."""
-    pc_steps: list[Tuple[int, int, int, int]] = []
-    snapshots: list[Tuple[int, int, int, RunResult]] = []
+    pc_steps: list[tuple[int, int, int, int]] = []
+    snapshots: list[tuple[int, int, int, RunResult]] = []
     final_lines: list[str] = []
     in_state = False
-    cur_meta: Tuple[int, int, int] = (0, 0, 0)
+    cur_meta: tuple[int, int, int] = (0, 0, 0)
     cur_block: list[str] = []
 
     for line in lines:
@@ -478,7 +478,7 @@ class _MindustryDaemonClient:
         self._failed = False
         self._leftover = b""
         self._reader: Optional[threading.Thread] = None
-        self._chunks: "queue.Queue[Optional[bytes]]" = queue.Queue()
+        self._chunks: queue.Queue[Optional[bytes]] = queue.Queue()
 
     def _ensure_started(self) -> bool:
         if os.environ.get("MLOG_DISABLE_DAEMON") == "1":
@@ -499,7 +499,7 @@ class _MindustryDaemonClient:
             try:
                 if self._proc.poll() is None:
                     return True
-            except Exception:
+            except OSError:  # treat dead/unpollable daemon as stopped
                 pass
             # The previous daemon exited unexpectedly.  Close its pipes before
             # replacing it so a crashed process cannot leak file descriptors.
@@ -553,7 +553,7 @@ class _MindustryDaemonClient:
             idx = buf.index(b"READY\n")
             self._leftover = buf[idx + len(b"READY\n"):]
             return True
-        except Exception:
+        except Exception:  # noqa: BLE001 - fall back to one-shot subprocess if daemon startup fails
             self._stop()
             self._failed = True
             return False
@@ -573,7 +573,7 @@ class _MindustryDaemonClient:
                 if not chunk:
                     break
                 chunks.put(chunk)
-        except Exception:
+        except OSError:  # pipe closed or daemon exited during background read
             pass
         finally:
             chunks.put(None)
@@ -588,23 +588,23 @@ class _MindustryDaemonClient:
         try:
             if proc.poll() is not None:
                 return
-        except Exception:
+        except OSError:  # best-effort daemon process teardown
             pass
 
         try:
             proc.terminate()
             proc.wait(timeout=1.0)
             return
-        except Exception:
+        except (OSError, subprocess.SubprocessError):  # escalate to kill on termination failure
             pass
 
         try:
             proc.kill()
-        except Exception:
+        except OSError:  # process may already have exited
             pass
         try:
             proc.wait(timeout=1.0)
-        except Exception:
+        except (OSError, subprocess.SubprocessError):  # best-effort reap during teardown
             pass
 
     def _stop(self):
@@ -617,18 +617,18 @@ class _MindustryDaemonClient:
                 try:
                     proc.stdin.write(b"EXIT\n")
                     proc.stdin.flush()
-                except Exception:
+                except (OSError, ValueError):  # best-effort graceful exit signal
                     pass
             self._terminate_process(proc)
             for stream in (proc.stdin, proc.stdout, proc.stderr):
                 if stream:
                     try:
                         stream.close()
-                    except Exception:
+                    except (OSError, ValueError):  # best-effort pipe cleanup
                         pass
             self._proc = None
 
-    def _read_response(self, timeout_sec: float) -> Tuple[Optional[list[str]], bool]:
+    def _read_response(self, timeout_sec: float) -> tuple[Optional[list[str]], bool]:
         deadline = time.time() + timeout_sec
         sentinel = b"<<<END_RESULT>>>\n"
         buf = self._leftover
@@ -657,13 +657,13 @@ class _MindustryDaemonClient:
             lines.pop()
         return lines, False
 
-    def validate(self, mlog_text: str, timeout_sec: float = 30.0) -> Optional[Tuple[bool, str, int]]:
+    def validate(self, mlog_text: str, timeout_sec: float = 30.0) -> Optional[tuple[bool, str, int]]:
         with self._lock:
             if not self._ensure_started():
                 return None
             try:
                 b64 = base64.b64encode(mlog_text.encode("utf-8")).decode("ascii")
-                cmd = f"VALIDATE logic {b64}\n".encode("utf-8")
+                cmd = f"VALIDATE logic {b64}\n".encode()
                 self._proc.stdin.write(cmd)
                 self._proc.stdin.flush()
                 lines, timed_out = self._read_response(timeout_sec)
@@ -672,7 +672,7 @@ class _MindustryDaemonClient:
                 if lines is None:
                     return None
                 return _parse_validate_output(lines)
-            except Exception:
+            except Exception:  # noqa: BLE001 - stop failed daemon and fall back to one-shot subprocess
                 self._stop()
                 return None
 
@@ -682,7 +682,7 @@ class _MindustryDaemonClient:
                 return None
             try:
                 b64 = base64.b64encode(mlog_text.encode("utf-8")).decode("ascii")
-                cmd = f"RUN {max_steps} logic {b64}\n".encode("utf-8")
+                cmd = f"RUN {max_steps} logic {b64}\n".encode()
                 self._proc.stdin.write(cmd)
                 self._proc.stdin.flush()
                 lines, timed_out = self._read_response(timeout_sec)
@@ -691,19 +691,19 @@ class _MindustryDaemonClient:
                 if lines is None:
                     return None
                 return _parse_run_output(lines)
-            except Exception:
+            except Exception:  # noqa: BLE001 - stop failed daemon and fall back to one-shot subprocess
                 self._stop()
                 return None
 
     def trace(
         self, mlog_text: str, max_steps: int = 1000, timeout_sec: float = 30.0
-    ) -> Optional[Tuple[RunResult, list[Tuple[int, int, int, int]], list[Tuple[int, int, int, RunResult]]]]:
+    ) -> Optional[tuple[RunResult, list[tuple[int, int, int, int]], list[tuple[int, int, int, RunResult]]]]:
         with self._lock:
             if not self._ensure_started():
                 return None
             try:
                 b64 = base64.b64encode(mlog_text.encode("utf-8")).decode("ascii")
-                cmd = f"TRACE {max_steps} logic {b64}\n".encode("utf-8")
+                cmd = f"TRACE {max_steps} logic {b64}\n".encode()
                 self._proc.stdin.write(cmd)
                 self._proc.stdin.flush()
                 lines, timed_out = self._read_response(timeout_sec)
@@ -716,7 +716,7 @@ class _MindustryDaemonClient:
                 if lines is None:
                     return None
                 return _parse_trace_output(lines)
-            except Exception:
+            except Exception:  # noqa: BLE001 - stop failed daemon and fall back to one-shot subprocess
                 self._stop()
                 return None
 
@@ -732,7 +732,7 @@ def stop_mindustry_daemon() -> None:
 
 def validate_with_mindustry(
     mlog_text: str, timeout_sec: float = 30.0
-) -> Tuple[bool, str, int]:
+) -> tuple[bool, str, int]:
     """Validate mlog text using Mindustry's actual LParser and LAssembler.
 
     Returns:
@@ -760,10 +760,11 @@ def validate_with_mindustry(
             text=True,
             capture_output=True,
             timeout=timeout_sec,
+            check=False,
         )
     except subprocess.TimeoutExpired:
         return False, f"Validation timed out after {timeout_sec}s", -1
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - preserve Subprocess error contract for one-shot fallback
         return False, f"Subprocess error: {e}", -1
 
     if proc.returncode == 0:
@@ -808,10 +809,11 @@ def run_with_mindustry(
             text=True,
             capture_output=True,
             timeout=timeout_sec,
+            check=False,
         )
     except subprocess.TimeoutExpired:
         return RunResult(False, {}, f"Execution timed out after {timeout_sec}s", text_buffer="", messages={})
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - preserve Subprocess error contract for one-shot fallback
         return RunResult(False, {}, f"Subprocess error: {e}", text_buffer="", messages={})
 
     if proc.returncode == 0:
@@ -825,7 +827,7 @@ def run_with_mindustry(
 
 def trace_with_mindustry(
     mlog_text: str, max_steps: int = 1000, timeout_sec: float = 30.0
-) -> Tuple[RunResult, list[Tuple[int, int, int, int]], list[Tuple[int, int, int, RunResult]]]:
+) -> tuple[RunResult, list[tuple[int, int, int, int]], list[tuple[int, int, int, RunResult]]]:
     """Execute mlog text on Mindustry LExecutor and collect observable execution trace."""
     reason = get_mindustry_unavailable_reason()
     if reason:
@@ -851,6 +853,7 @@ def trace_with_mindustry(
             text=True,
             capture_output=True,
             timeout=timeout_sec,
+            check=False,
         )
     except subprocess.TimeoutExpired:
         return (
@@ -858,7 +861,7 @@ def trace_with_mindustry(
             [],
             [],
         )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - preserve Subprocess error contract for one-shot fallback
         return RunResult(False, {}, f"Subprocess error: {e}", text_buffer="", messages={}), [], []
 
     if proc.returncode == 0:

@@ -6,67 +6,76 @@ import os
 import sys
 from dataclasses import dataclass
 from enum import IntEnum
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Optional
 
 _cli_print = builtins.print
 
+from . import beta, content
+from .comments import transform_comments_to_print
 from .compiler import Compiler
+from .content_analyzer import (
+    AnalysisOptions,
+    CallEdge,
+    CallGraph,
+    ContentDependency,
+    ContentDependencyReport,
+    ContentInferenceRecord,
+    ContentReferenceLocation,
+    ExplanationStep,
+    InferenceStatus,
+    InterproceduralStats,
+    ProjectContentDependency,
+    ProjectContentReport,
+    ProjectDependencyGraph,
+    ProvenanceKind,
+    SkippedFile,
+    UnknownContentReference,
+    analyze_content,
+    analyze_project,
+    build_call_graph,
+    build_project_call_graph,
+)
+from .content_cache import (
+    AnalysisCache,
+    CacheOptions,
+    CacheStats,
+)
+from .content_explain import (
+    AnalysisTrace,
+    DiagnosticExplanation,
+    InferenceExplanation,
+    build_analysis_trace,
+    explain_diagnostic,
+    explain_inference,
+)
+from .content_validator import (
+    ContentDiagnostic,
+    ContentValidationReport,
+    DiagnosticSeverity,
+    ProjectValidationReport,
+    validate_content,
+    validate_project,
+)
+from .decompiler import decompile, decompile_with_source_map
 from .emitter import Emitter
 from .errors import CompileError
 from .ir import IRNode
-from .mlog_registry import (
-    Align,
-    Condition,
-    ControlProperty,
-    DrawType,
-    Items,
-    Liquids,
-    LogicOp,
-    LookupType,
-    RadarSort,
-    RadarTarget,
-    SensorProperty,
-    Teams,
-    UnitControl,
-    Units,
-    TileLayer,
-    QueryShape,
-    QueryType,
-    StatusEffects,
-    FetchType,
-    LogicRules,
-    Weathers,
-    Fx,
-    MessageType,
-    CutsceneAction,
-    MarkerType,
-    MarkerControl,
-    Vars,
-    BuiltinVarToken,
-)
 from .metadata import (
+    MLOG_EXPORTS,
     Array,
     ColorChannels,
     LocateResult,
-    MLOG_EXPORTS,
     OreLocateResult,
     _ControlCallable,
     _CutsceneCallable,
     _DrawCallable,
-    _OpCallable,
-    _UnitControlCallable,
-    _UnitLocateCallable,
-    _SoundCallable,
-    _MusicCallable,
-    _MarkerCallable,
-    _StatusCallable,
     _FetchCallable,
     _LookupCallable,
-    _QueryCallable,
+    _MarkerCallable,
     _MessageCallable,
-    sound,
-    music,
-    marker,
+    _MusicCallable,
+    _OpCallable,
+    _QueryCallable,
     _rt_bullet as bullet,
     _rt_clientdata as clientdata,
     _rt_control as control,
@@ -123,57 +132,47 @@ from .metadata import (
     _rt_weathersense as weathersense,
     _rt_weatherset as weatherset,
     _rt_write as write,
+    _SoundCallable,
+    _StatusCallable,
+    _UnitControlCallable,
+    _UnitLocateCallable,
+    marker,
+    music,
+    sound,
+)
+from .mlog_registry import (
+    Align,
+    BuiltinVarToken,
+    Condition,
+    ControlProperty,
+    CutsceneAction,
+    DrawType,
+    FetchType,
+    Fx,
+    Items,
+    Liquids,
+    LogicOp,
+    LogicRules,
+    LookupType,
+    MarkerControl,
+    MarkerType,
+    MessageType,
+    QueryShape,
+    QueryType,
+    RadarSort,
+    RadarTarget,
+    SensorProperty,
+    StatusEffects,
+    Teams,
+    TileLayer,
+    UnitControl,
+    Units,
+    Vars,
+    Weathers,
 )
 from .optimizer import IROptimizerPipeline, PassThroughOptimizer
 from .parser import parse_and_validate
 from .validator import MlogValidator, ValidationError
-from .comments import transform_comments_to_print
-from . import beta
-from . import content
-from .content_analyzer import (
-    AnalysisOptions,
-    CallEdge,
-    CallGraph,
-    ContentDependency,
-    ContentDependencyReport,
-    ContentInferenceRecord,
-    ContentReferenceLocation,
-    ExplanationStep,
-    InferenceStatus,
-    InterproceduralStats,
-    ProjectContentDependency,
-    ProjectContentReport,
-    ProjectDependencyGraph,
-    ProvenanceKind,
-    SkippedFile,
-    UnknownContentReference,
-    analyze_content,
-    analyze_project,
-    build_call_graph,
-    build_project_call_graph,
-)
-from .content_cache import (
-    AnalysisCache,
-    CacheOptions,
-    CacheStats,
-)
-from .content_explain import (
-    AnalysisTrace,
-    DiagnosticExplanation,
-    InferenceExplanation,
-    build_analysis_trace,
-    explain_diagnostic,
-    explain_inference,
-)
-from .content_validator import (
-    ContentDiagnostic,
-    ContentValidationReport,
-    DiagnosticSeverity,
-    ProjectValidationReport,
-    validate_content,
-    validate_project,
-)
-from .decompiler import decompile, decompile_with_source_map
 
 # Null constant representing null in Mindustry Logic
 
@@ -190,11 +189,11 @@ def _get_version() -> str:
                     line = line.strip()
                     if line.startswith("version ="):
                         return line.split("=", 1)[1].strip().strip('"').strip("'")
-    except Exception:
+    except (OSError, UnicodeDecodeError):  # fall through to importlib.metadata lookup
         pass
 
     try:
-        from importlib.metadata import version, PackageNotFoundError
+        from importlib.metadata import PackageNotFoundError, version
         try:
             return version("mlog-py")
         except PackageNotFoundError:
@@ -207,7 +206,7 @@ def _get_version() -> str:
 
 __version__: str = _get_version()
 
-__all__ = sorted(list(MLOG_EXPORTS))
+__all__ = sorted(MLOG_EXPORTS)
 
 
 
@@ -215,8 +214,8 @@ __all__ = sorted(list(MLOG_EXPORTS))
 class CompileResult:
     """Result of compilation containing final mlog text, IR, and label table."""
     mlog: str
-    ir: List[IRNode]
-    label_table: Dict[str, int]
+    ir: list[IRNode]
+    label_table: dict[str, int]
 
 
 def compile_py(
@@ -289,7 +288,7 @@ def _cli_compile(args: argparse.Namespace) -> int:
                 f"[mlog-py] Finish input with EOF ({eof_key}) or type 'EOF' on an empty line:",
                 file=sys.stderr,
             )
-            lines: List[str] = []
+            lines: list[str] = []
             try:
                 while True:
                     line = sys.stdin.readline()
@@ -355,7 +354,7 @@ def _cli_compile(args: argparse.Namespace) -> int:
             _cli_print("Error: Mindustry engine or Java not available for validation", file=sys.stderr)
             return 1
         try:
-            ok, msg, count = validate_with_mindustry(result.mlog)
+            ok, msg, _count = validate_with_mindustry(result.mlog)
         except KeyboardInterrupt:
             _cli_print("\n[mlog-py] Compilation aborted by user.", file=sys.stderr)
             return 130
@@ -439,7 +438,6 @@ def _read_interactive_line(prompt: str) -> str:
     _cli_print(prompt, file=sys.stderr, end="", flush=True)
 
     # 1. Testing hook takes priority if configured
-    global _interactive_prompt_hook
     if _interactive_prompt_hook is not None:
         return _interactive_prompt_hook(prompt)
 
@@ -455,18 +453,17 @@ def _read_interactive_line(prompt: str) -> str:
             return line.strip() if line else ""
     except (KeyboardInterrupt, EOFError):
         raise
-    except Exception:
+    except (OSError, ValueError):
         # Fallback to sys.stdin if terminal device cannot be opened
         try:
             line = sys.stdin.readline()
             return line.strip() if line else ""
-        except Exception:
+        except (OSError, ValueError, AttributeError):
             return ""
 
 
 def _cli_decompile(args: argparse.Namespace) -> int:
     """Handle decompile subcommand: MLog -> Python DSL."""
-    from .decompiler import decompile
     from .decompiler.errors import DecompileError
 
     input_source = args.input_file
@@ -482,7 +479,7 @@ def _cli_decompile(args: argparse.Namespace) -> int:
                 f"[mlog-py] Finish input with EOF ({eof_key}) or type 'EOF' on an empty line:",
                 file=sys.stderr,
             )
-            lines: List[str] = []
+            lines: list[str] = []
             try:
                 while True:
                     line = sys.stdin.readline()
@@ -1029,7 +1026,7 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: Optional[list[str]] = None) -> int:
     """CLI entry point for Python-to-mlog compiler and mlog-to-Python decompiler."""
     parser = _build_cli_parser()
 

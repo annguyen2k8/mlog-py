@@ -13,7 +13,7 @@ Inspects the official Mindustry source tree to extract exact definitions for:
 
 import os
 import re
-from typing import Dict, List, Optional, Tuple
+from typing import Optional
 
 
 def strip_java_comments(text: str) -> str:
@@ -26,7 +26,7 @@ def strip_java_comments(text: str) -> str:
     return re.sub(pattern, replace, text, flags=re.DOTALL)
 
 
-def parse_enum_constants(text: str, enum_name: str) -> List[Tuple[str, Optional[str]]]:
+def parse_enum_constants(text: str, enum_name: str) -> list[tuple[str, Optional[str]]]:
     """Parse enum constants before the first ';' honoring nested parentheses."""
     text = strip_java_comments(text)
     pattern = rf'enum\s+{enum_name}\s*\{{'
@@ -72,7 +72,7 @@ def parse_enum_constants(text: str, enum_name: str) -> List[Tuple[str, Optional[
     return results
 
 
-def extract_laccess(java_dir: str) -> Tuple[List[str], List[str], List[str], List[str]]:
+def extract_laccess(java_dir: str) -> tuple[list[str], list[str], list[str], list[str]]:
     """Extract senseable, privileged-senseable, controllable, and all LAccess properties."""
     path = os.path.join(java_dir, "logic", "LAccess.java")
     with open(path, "r", encoding="utf-8") as f:
@@ -103,7 +103,7 @@ def extract_laccess(java_dir: str) -> Tuple[List[str], List[str], List[str], Lis
     return all_props, senseable, senseable_privileged, controls
 
 
-def extract_unit_control(java_dir: str) -> List[str]:
+def extract_unit_control(java_dir: str) -> list[str]:
     """Extract LUnitControl action names."""
     path = os.path.join(java_dir, "logic", "LUnitControl.java")
     with open(path, "r", encoding="utf-8") as f:
@@ -111,7 +111,7 @@ def extract_unit_control(java_dir: str) -> List[str]:
     return [name for name, _ in constants]
 
 
-def extract_logic_ops(java_dir: str) -> List[str]:
+def extract_logic_ops(java_dir: str) -> list[str]:
     """Extract LogicOp operation names."""
     path = os.path.join(java_dir, "logic", "LogicOp.java")
     with open(path, "r", encoding="utf-8") as f:
@@ -119,7 +119,7 @@ def extract_logic_ops(java_dir: str) -> List[str]:
     return [name for name, _ in constants]
 
 
-def extract_condition_ops(java_dir: str) -> List[str]:
+def extract_condition_ops(java_dir: str) -> list[str]:
     """Extract ConditionOp condition names."""
     path = os.path.join(java_dir, "logic", "ConditionOp.java")
     with open(path, "r", encoding="utf-8") as f:
@@ -127,7 +127,7 @@ def extract_condition_ops(java_dir: str) -> List[str]:
     return [name for name, _ in constants]
 
 
-def extract_graphics_types(java_dir: str) -> List[str]:
+def extract_graphics_types(java_dir: str) -> list[str]:
     """Extract GraphicsType draw commands from LogicDisplay.java."""
     path = os.path.join(java_dir, "world", "blocks", "logic", "LogicDisplay.java")
     with open(path, "r", encoding="utf-8") as f:
@@ -135,7 +135,7 @@ def extract_graphics_types(java_dir: str) -> List[str]:
     return [name for name, _ in constants]
 
 
-def extract_radar_enums(java_dir: str) -> Tuple[List[str], List[str]]:
+def extract_radar_enums(java_dir: str) -> tuple[list[str], list[str]]:
     """Extract RadarTarget and RadarSort enums."""
     with open(os.path.join(java_dir, "logic", "RadarTarget.java"), "r", encoding="utf-8") as f:
         target_constants = parse_enum_constants(f.read(), "RadarTarget")
@@ -148,7 +148,7 @@ def extract_radar_enums(java_dir: str) -> Tuple[List[str], List[str]]:
     return targets, sorts
 
 
-def extract_items(java_dir: str) -> List[str]:
+def extract_items(java_dir: str) -> list[str]:
     """Extract item names from Items.java."""
     path = os.path.join(java_dir, "content", "Items.java")
     with open(path, "r", encoding="utf-8") as f:
@@ -157,7 +157,7 @@ def extract_items(java_dir: str) -> List[str]:
     return sorted(set(items))
 
 
-def extract_liquids(java_dir: str) -> List[str]:
+def extract_liquids(java_dir: str) -> list[str]:
     """Extract liquid names from Liquids.java."""
     path = os.path.join(java_dir, "content", "Liquids.java")
     with open(path, "r", encoding="utf-8") as f:
@@ -166,7 +166,7 @@ def extract_liquids(java_dir: str) -> List[str]:
     return sorted(set(liquids))
 
 
-def extract_units(java_dir: str) -> List[str]:
+def extract_units(java_dir: str) -> list[str]:
     """Extract unit names from UnitTypes.java."""
     path = os.path.join(java_dir, "content", "UnitTypes.java")
     with open(path, "r", encoding="utf-8") as f:
@@ -176,12 +176,12 @@ def extract_units(java_dir: str) -> List[str]:
     return sorted(set(valid_units))
 
 
-def extract_teams() -> List[str]:
+def extract_teams() -> list[str]:
     """Base teams supported in Mindustry."""
     return ["derelict", "sharded", "crux", "malis", "green", "blue", "neoplastic"]
 
 
-BUILTIN_VARS_SPEC: List[Dict[str, object]] = [
+BUILTIN_VARS_SPEC: list[dict[str, object]] = [
     # Processor (7)
     {"name": "this", "token": "@this", "readonly": True, "category": "Processor", "type": "Any", "doc": "The logic block executing the code"},
     {"name": "thisx", "token": "@thisx", "readonly": True, "category": "Processor", "type": "float", "doc": "X coordinate of block executing the code"},
@@ -226,12 +226,12 @@ BUILTIN_VARS_SPEC: List[Dict[str, object]] = [
 ]
 
 
-def extract_builtin_constants() -> List[str]:
+def extract_builtin_constants() -> list[str]:
     """Core built-in variables and constants defined in GlobalVars and LAssembler."""
     return [str(spec["token"]) for spec in BUILTIN_VARS_SPEC]
 
 
-def extract_all(mindustry_root: str) -> Dict[str, object]:
+def extract_all(mindustry_root: str) -> dict[str, object]:
     """Extract all Mindustry Logic constants and enums into a dictionary."""
     java_dir = os.path.join(mindustry_root, "core", "src", "mindustry")
     all_access, senseable, senseable_privileged, controls = extract_laccess(java_dir)
@@ -266,12 +266,11 @@ def extract_all(mindustry_root: str) -> Dict[str, object]:
     }
 
 
-def generate_registry_data_file(data: Dict[str, object], output_file: str):
+def generate_registry_data_file(data: dict[str, object], output_file: str):
     """Write extracted data to a standalone Python module."""
     with open(output_file, "w", encoding="utf-8") as f:
         f.write('"""Auto-generated registry data extracted from Mindustry source code."""\n\n')
-        for key, val in data.items():
-            f.write(f"{key.upper()} = {repr(val)}\n\n")
+        f.writelines(f"{key.upper()} = {val!r}\n\n" for key, val in data.items())
 
 
 if __name__ == "__main__":

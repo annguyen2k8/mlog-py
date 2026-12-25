@@ -9,37 +9,35 @@ import math
 import os
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Callable, Dict, List, NamedTuple, Optional, Set, Tuple, Union
+from typing import Any, Callable, NamedTuple, Optional, Union
 
 from .mlog_registry import (
     Align,
     Condition,
     ControlProperty,
+    CutsceneAction,
     DrawType,
+    FetchType,
+    Fx,
     Items,
     Liquids,
     LogicOp,
+    LogicRules,
     LookupType,
+    MarkerControl,
+    MarkerType,
+    MessageType,
+    QueryShape,
+    QueryType,
     RadarSort,
     RadarTarget,
     SensorProperty,
+    StatusEffects,
     Teams,
+    TileLayer,
     UnitControl,
     Units,
-    TileLayer,
-    QueryShape,
-    QueryType,
-    StatusEffects,
-    FetchType,
-    LogicRules,
     Weathers,
-    Fx,
-    MessageType,
-    CutsceneAction,
-    MarkerType,
-    MarkerControl,
-    Vars,
-    BuiltinVarToken,
 )
 from .mlog_registry_data import BUILTIN_VARS_SPEC
 
@@ -55,7 +53,7 @@ class IntrinsicParam:
 @dataclass(frozen=True)
 class IntrinsicSignature:
     """A typed calling signature for an intrinsic (used for IDE stub generation and doc)."""
-    params: List[IntrinsicParam]
+    params: list[IntrinsicParam]
     return_type: str
     docstring: str
 
@@ -68,8 +66,8 @@ class IntrinsicDef:
     docstring: str
     min_args: int
     max_args: int
-    valid_arg_counts: Tuple[int, ...]
-    signatures: List[IntrinsicSignature]
+    valid_arg_counts: tuple[int, ...]
+    signatures: list[IntrinsicSignature]
     runtime_fn: Callable[..., Any]
     has_assignment_form: bool = False
 
@@ -476,7 +474,7 @@ def _rt_drawflush(display: Any) -> None:
     return None
 
 MAX_TEXT_BUFFER: int = 400
-_rt_print_buffer: List[str] = []
+_rt_print_buffer: list[str] = []
 
 
 def _java_math_round(a: float) -> int:
@@ -574,7 +572,7 @@ def _rt_print(value: Any = "") -> None:
     current_text = "".join(_rt_print_buffer)
     current_len = _utf16_len(current_text)
     if current_len >= MAX_TEXT_BUFFER:
-        return None
+        return
 
     str_val = _rt_format_print_value(value)
     val_len = _utf16_len(str_val)
@@ -583,28 +581,26 @@ def _rt_print(value: Any = "") -> None:
         _rt_print_buffer.append(_utf16_slice(str_val, remaining))
     else:
         _rt_print_buffer.append(str_val)
-    return None
 
 
 def _rt_printchar(value: Any = 0) -> None:
     """Append a character to the processor print buffer matching LExecutor.PrintCharI."""
     current_text = "".join(_rt_print_buffer)
     if _utf16_len(current_text) >= MAX_TEXT_BUFFER:
-        return None
-    if hasattr(value, "emojiChar") and callable(getattr(value, "emojiChar")):
+        return
+    if hasattr(value, "emojiChar") and callable(value.emojiChar):
         char = chr(value.emojiChar())
     elif isinstance(value, (int, float)):
         if math.isnan(value) or math.isinf(value):
             char = "\0"
         else:
             try:
-                char = chr(int(math.floor(float(value))))
+                char = chr(math.floor(float(value)))
             except (ValueError, OverflowError):
                 char = "\0"
     else:
         char = "\0"
     _rt_print_buffer.append(char)
-    return None
 
 
 def _rt_format(value: Any, *values: Any) -> None:
@@ -634,7 +630,6 @@ def _rt_format(value: Any, *values: Any) -> None:
             new_buf = _utf16_slice(new_buf, MAX_TEXT_BUFFER)
         _rt_print_buffer.clear()
         _rt_print_buffer.append(new_buf)
-    return None
 
 
 def _rt_printflush(message: Any = None) -> None:
@@ -648,21 +643,20 @@ def _rt_printflush(message: Any = None) -> None:
     """
     text = "".join(_rt_print_buffer)
     is_printable = True
-    if hasattr(message, "printable") and callable(getattr(message, "printable")):
+    if hasattr(message, "printable") and callable(message.printable):
         is_printable = bool(message.printable())
     elif hasattr(message, "is_valid") and not message.is_valid:
         is_printable = False
 
     if is_printable:
-        if hasattr(message, "print") and callable(getattr(message, "print")):
+        if hasattr(message, "print") and callable(message.print):
             message.print(text)
         elif hasattr(message, "message"):
-            setattr(message, "message", text)
+            message.message = text
         elif isinstance(message, dict):
             message["message"] = text
 
     _rt_print_buffer.clear()
-    return None
 
 
 def get_print_buffer() -> str:
@@ -844,17 +838,17 @@ def _rt_select(*args: Any) -> Any:
         cond, a, b = args
         return a if (cond not in (0, False, None, "0", "false", "null")) else b
     elif len(args) == 4:
-        dest, cond, a, b = args
+        _dest, cond, a, b = args
         return a if (cond not in (0, False, None, "0", "false", "null")) else b
     elif len(args) == 5:
         cond_op, comp0, comp1, a, b = args
         return a if _eval_condition_op(cond_op, comp0, comp1) else b
     elif len(args) == 6:
-        dest, cond_op, comp0, comp1, a, b = args
+        _dest, cond_op, comp0, comp1, a, b = args
         return a if _eval_condition_op(cond_op, comp0, comp1) else b
     return 0
 
-def _parse_mindustry_val(val: Any) -> Tuple[bool, float, Any]:
+def _parse_mindustry_val(val: Any) -> tuple[bool, float, Any]:
     """Parse an operand into (is_num, numval, objval) matching Mindustry LVar/LAssembler."""
     if isinstance(val, bool):
         return True, 1.0 if val else 0.0, val
@@ -1324,7 +1318,7 @@ marker = _rt_marker
 # Canonical Intrinsic Definitions (Single Source of Truth)
 # ---------------------------------------------------------------------------
 
-INTRINSIC_DEFINITIONS: List[IntrinsicDef] = [
+INTRINSIC_DEFINITIONS: list[IntrinsicDef] = [
     IntrinsicDef(
         name="jump",
         summary="Conditionally or unconditionally jump to a label or instruction address",
@@ -3103,13 +3097,13 @@ INTRINSIC_DEFINITIONS: List[IntrinsicDef] = [
 ]
 
 # Map by intrinsic name
-INTRINSICS: Dict[str, IntrinsicDef] = {d.name: d for d in INTRINSIC_DEFINITIONS}
+INTRINSICS: dict[str, IntrinsicDef] = {d.name: d for d in INTRINSIC_DEFINITIONS}
 
 # Whitelist of allowed compiler intrinsic call names
-ALLOWED_INTRINSICS: Set[str] = set(INTRINSICS.keys())
+ALLOWED_INTRINSICS: set[str] = set(INTRINSICS.keys())
 
 # Registry Enums dictionary (Enum class objects)
-ALL_REGISTRY_ENUMS: Dict[str, type] = {
+ALL_REGISTRY_ENUMS: dict[str, type] = {
     "Align": Align,
     "SensorProperty": SensorProperty,
     "ControlProperty": ControlProperty,
@@ -3149,7 +3143,7 @@ class Array:
 
         if dtype in (int, "int"):
             self.dtype = int
-            self._data: List[Union[int, float, bool]] = [0] * size
+            self._data: list[Union[int, float, bool]] = [0] * size
         elif dtype in (float, "float"):
             self.dtype = float
             self._data = [0.0] * size
@@ -3204,14 +3198,14 @@ class Array:
 
 
 # Mindustry Built-in Variables (legacy aliases removed in favor of Vars API)
-BUILTIN_VARIABLES: Set[str] = set()
-BUILTIN_VARIABLE_TYPES: Dict[str, str] = {}
+BUILTIN_VARIABLES: set[str] = set()
+BUILTIN_VARIABLE_TYPES: dict[str, str] = {}
 
 
 # Valid DSL symbols that may be imported by decompiled Python DSL programs from `mlog`.
 # Excludes host/CLI/analyzer API exports (e.g. `main`, `compile_py`, `decompile`)
 # which remain in `MLOG_EXPORTS` for package users.
-DSL_SYMBOLS: Set[str] = (
+DSL_SYMBOLS: set[str] = (
     ALLOWED_INTRINSICS
     | set(ALL_REGISTRY_ENUMS.keys())
     | BUILTIN_VARIABLES
@@ -3231,7 +3225,7 @@ DSL_SYMBOLS: Set[str] = (
 
 
 # Complete set of symbols exported by the official `mlog` package
-MLOG_EXPORTS: Set[str] = (
+MLOG_EXPORTS: set[str] = (
     ALLOWED_INTRINSICS
     | set(ALL_REGISTRY_ENUMS.keys())
     | BUILTIN_VARIABLES
@@ -3321,7 +3315,7 @@ def generate_pyi() -> str:
     autocomplete documentation, and full Enum typing, completely synchronized
     with the compiler metadata single source of truth.
     """
-    lines: List[str] = []
+    lines: list[str] = []
     lines.append('"""Auto-generated IDE typing stub for Mindustry Logic (mlog) Python DSL.')
     lines.append("Single Source of Truth: src/metadata.py and src/mlog_registry.py.")
     lines.append('Do not edit directly; regenerated and verified via test suite.')
@@ -4111,7 +4105,7 @@ def generate_pyi() -> str:
     lines.append("")
 
     # Emit __all__
-    all_exports_sorted = sorted(list(MLOG_EXPORTS))
+    all_exports_sorted = sorted(MLOG_EXPORTS)
     lines.append("__all__ = [")
     for exp in all_exports_sorted:
         lines.append(f'    "{exp}",')
@@ -4123,7 +4117,7 @@ def generate_pyi() -> str:
 
 def generate_registry_pyi() -> str:
     """Generate typing stub for mlog.mlog_registry from runtime registry metadata."""
-    lines: List[str] = []
+    lines: list[str] = []
     lines.append('"""Auto-generated typing stub for mlog.mlog_registry.')
     lines.append("Single Source of Truth: src/metadata.py and src/mlog_registry.py.")
     lines.append('"""')
@@ -4274,13 +4268,11 @@ def generate_registry_pyi() -> str:
 def generate_content_pyi() -> str:
     """Generate mlog/content/__init__.pyi type stub from mlog.content."""
     from .content import (
-        BlockCategory,
-        UnitCategory,
         content as db,
         normalize_content_attr,
     )
 
-    lines: List[str] = [
+    lines: list[str] = [
         "# Auto-generated stub for mlog.content - do not edit manually.",
         "# Regenerate via: python -m mlog.metadata",
         "",
@@ -4504,11 +4496,11 @@ def generate_content_pyi() -> str:
         "",
     ]
 
-    def _emit_typed_collection(cls_name: str, elem_type: str, entries: Tuple[object, ...]) -> None:
+    def _emit_typed_collection(cls_name: str, elem_type: str, entries: tuple[object, ...]) -> None:
         lines.append(f"class {cls_name}(ContentCollection[{elem_type}]):")
         seen: set[str] = set()
         for entry in entries:
-            attr = normalize_content_attr(getattr(entry, "name"))
+            attr = normalize_content_attr(entry.name)
             if attr not in seen:
                 seen.add(attr)
                 lines.append(f"    {attr}: {elem_type}")
@@ -4581,7 +4573,7 @@ def generate_content_pyi() -> str:
     lines.append("")
 
     # Unit category sub-collections
-    unit_cats: List[Tuple[str, Tuple[object, ...]]] = [
+    unit_cats: list[tuple[str, tuple[object, ...]]] = [
         ("Ground", db.units.ground.all()),
         ("Air", db.units.air.all()),
         ("Naval", db.units.naval.all()),

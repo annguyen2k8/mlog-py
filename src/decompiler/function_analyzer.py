@@ -6,7 +6,7 @@ Guarantees semantic correctness and strict Zero Guessing.
 """
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Optional
 
 from .cfg import ControlFlowGraph, build_region_cfg
 from .dataflow import DataflowTransformer
@@ -25,11 +25,17 @@ from .semantics import (
     get_instruction_dest_vars,
     get_instruction_read_vars as sem_get_instruction_read_vars,
 )
-from .structured_ir import AssignNode, IfNode, StructuredNode, UnstructuredNode, WhileNode
+from .structured_ir import (
+    AssignNode,
+    IfNode,
+    StructuredNode,
+    UnstructuredNode,
+    WhileNode,
+)
 from .structurer import CFGStructurer
 
 
-def _has_unstructured_jumps(nodes: List[StructuredNode]) -> bool:
+def _has_unstructured_jumps(nodes: list[StructuredNode]) -> bool:
     """Return True if any UnstructuredNode in *nodes* contains a jump instruction."""
     for n in nodes:
         if isinstance(n, UnstructuredNode):
@@ -38,9 +44,8 @@ def _has_unstructured_jumps(nodes: List[StructuredNode]) -> bool:
         elif isinstance(n, IfNode):
             if _has_unstructured_jumps(n.then_body) or _has_unstructured_jumps(n.else_body):
                 return True
-        elif isinstance(n, WhileNode):
-            if _has_unstructured_jumps(n.body):
-                return True
+        elif isinstance(n, WhileNode) and _has_unstructured_jumps(n.body):
+            return True
     return False
 
 
@@ -53,8 +58,8 @@ class CallSiteInfo:
     return_var: Optional[str] = None
     retval_var: Optional[str] = None
     target_var: Optional[str] = None
-    parameter_set_addresses: List[int] = field(default_factory=list)
-    arg_values: Dict[str, str] = field(default_factory=dict)
+    parameter_set_addresses: list[int] = field(default_factory=list)
+    arg_values: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -65,10 +70,10 @@ class FunctionCandidate:
     end_address: int
     return_var: Optional[str] = None
     retval_var: Optional[str] = None
-    return_addresses: List[int] = field(default_factory=list)
-    call_sites: List[CallSiteInfo] = field(default_factory=list)
-    parameters: List[str] = field(default_factory=list)
-    body_instructions: List[MlogInstruction] = field(default_factory=list)
+    return_addresses: list[int] = field(default_factory=list)
+    call_sites: list[CallSiteInfo] = field(default_factory=list)
+    parameters: list[str] = field(default_factory=list)
+    body_instructions: list[MlogInstruction] = field(default_factory=list)
     has_return_value: bool = False
     convention: str = "counter"  # "counter", "direct", "terminal"
 
@@ -88,8 +93,8 @@ def is_special_register(var: str) -> bool:
 
 def get_instruction_read_vars(
     instr: MlogInstruction,
-    defined_variables: Optional[Set[str]] = None,
-) -> List[str]:
+    defined_variables: Optional[set[str]] = None,
+) -> list[str]:
     """Get all variable names read by an instruction."""
     return sem_get_instruction_read_vars(instr, defined_variables)
 
@@ -106,7 +111,7 @@ class FunctionAnalyzer:
     def __init__(self, cfg: ControlFlowGraph):
         self.cfg = cfg
         self.instructions = cfg.instructions
-        self.instr_by_addr: Dict[int, MlogInstruction] = {i.address: i for i in cfg.instructions}
+        self.instr_by_addr: dict[int, MlogInstruction] = {i.address: i for i in cfg.instructions}
         self.n_instructions = len(cfg.instructions)
         self.defined_variables = collect_program_defined_variables(cfg.instructions)
 
@@ -146,10 +151,10 @@ class FunctionAnalyzer:
             )
 
         # Step 3: Decompile and structure each function body
-        recovered_functions: List[FunctionDef] = []
-        fn_address_ranges: List[Tuple[int, int]] = []
+        recovered_functions: list[FunctionDef] = []
+        fn_address_ranges: list[tuple[int, int]] = []
         is_fully_structured = True
-        unstructured_reasons: List[str] = []
+        unstructured_reasons: list[str] = []
 
         for cand in candidates:
             fn_def, fn_structured, fn_reasons = self._reconstruct_function(cand)
@@ -216,15 +221,15 @@ class FunctionAnalyzer:
         self,
         preamble_jump_addr: Optional[int],
         global_start_addr: int,
-    ) -> List[FunctionCandidate]:
+    ) -> list[FunctionCandidate]:
         """Discover function candidates by matching call sites and return handshakes."""
-        candidates: List[FunctionCandidate] = []
-        discovered_entries: Set[int] = set()
+        candidates: list[FunctionCandidate] = []
+        discovered_entries: set[int] = set()
 
         # -------------------------------------------------------------------
         # Convention 1: Link Register Return (set @counter <ret_var>)
         # -------------------------------------------------------------------
-        counter_returns: List[Tuple[int, str]] = []  # (address, ret_var)
+        counter_returns: list[tuple[int, str]] = []  # (address, ret_var)
         for instr in self.instructions:
             if instr.opcode == "set" and len(instr.args) >= 2 and instr.args[0] == "@counter":
                 ret_v = instr.args[1]
@@ -281,8 +286,7 @@ class FunctionAnalyzer:
 
                     if ret_addr not in cand.return_addresses:
                         cand.return_addresses.append(ret_addr)
-                    if ret_addr > cand.end_address:
-                        cand.end_address = ret_addr
+                    cand.end_address = max(cand.end_address, ret_addr)
 
                     call_site = CallSiteInfo(
                         call_jump_address=call_jump_instr.address,
@@ -365,7 +369,7 @@ class FunctionAnalyzer:
             ]
 
         # Collect global variable reads (outside all function definitions)
-        global_reads: Set[str] = set()
+        global_reads: set[str] = set()
         for addr, instr in self.instr_by_addr.items():
             if not any(cand.entry_address <= addr <= cand.end_address for cand in candidates):
                 for rv in get_instruction_read_vars(instr, self.defined_variables):
@@ -387,18 +391,22 @@ class FunctionAnalyzer:
         return f"func_{entry_addr}"
 
     def _analyze_candidate_parameters_and_returns(
-        self, cand: FunctionCandidate, global_reads: Set[str]
+        self, cand: FunctionCandidate, global_reads: set[str]
     ):
         """Extract parameter names, argument values at call sites, and return values."""
-        defined_in_fn: Set[str] = set()
-        used_before_def: List[str] = []
+        defined_in_fn: set[str] = set()
+        used_before_def: list[str] = []
 
         for instr in cand.body_instructions:
             read_vars = get_instruction_read_vars(instr, self.defined_variables)
             for v in read_vars:
-                if v not in defined_in_fn and v not in used_before_def:
-                    if not is_special_register(v) and v != cand.return_var:
-                        used_before_def.append(v)
+                if (
+                    v not in defined_in_fn
+                    and v not in used_before_def
+                    and not is_special_register(v)
+                    and v != cand.return_var
+                ):
+                    used_before_def.append(v)
 
             dest = get_instruction_dest_var(instr)
             if dest:
@@ -406,12 +414,12 @@ class FunctionAnalyzer:
 
         # Variables that are read in global code are global variables, not local parameters
         potential_params = [v for v in used_before_def if v not in global_reads]
-        all_call_set_vars: Set[str] = set()
+        all_call_set_vars: set[str] = set()
 
         for cs in cand.call_sites:
             addr = cs.call_jump_address - 1
-            param_addrs: List[int] = []
-            arg_map: Dict[str, str] = {}
+            param_addrs: list[int] = []
+            arg_map: dict[str, str] = {}
 
             while addr >= 0 and addr >= cs.call_jump_address - 10:
                 if addr not in self.instr_by_addr:
@@ -457,9 +465,9 @@ class FunctionAnalyzer:
 
     @staticmethod
     def _fold_retval_returns(
-        nodes: List[StructuredNode],
+        nodes: list[StructuredNode],
         retval_var: Optional[str],
-    ) -> List[StructuredNode]:
+    ) -> list[StructuredNode]:
         """Fold adjacent ``__retval_fn = expr; return`` into ``return expr`` safely."""
         for node in nodes:
             if isinstance(node, IfNode):
@@ -471,7 +479,7 @@ class FunctionAnalyzer:
         if not retval_var:
             return nodes
 
-        folded: List[StructuredNode] = []
+        folded: list[StructuredNode] = []
         i = 0
         n = len(nodes)
         while i < n:
@@ -515,10 +523,10 @@ class FunctionAnalyzer:
             i += 1
         return folded
 
-    def _reconstruct_function(self, cand: FunctionCandidate) -> Tuple[FunctionDef, bool, List[str]]:
+    def _reconstruct_function(self, cand: FunctionCandidate) -> tuple[FunctionDef, bool, list[str]]:
         """Structure a candidate's body instructions into a FunctionDef using CFGStructurer."""
-        call_map: Dict[int, Tuple[FunctionCandidate, CallSiteInfo]] = {}
-        absorbed_addresses: Set[int] = set()
+        call_map: dict[int, tuple[FunctionCandidate, CallSiteInfo]] = {}
+        absorbed_addresses: set[int] = set()
 
         for target_cand in getattr(self, "candidates", [cand]):
             for cs in target_cand.call_sites:
@@ -528,7 +536,7 @@ class FunctionAnalyzer:
                     if cs.target_var is not None:
                         absorbed_addresses.add(cs.return_site_address)
 
-        return_addresses: Set[int] = set(cand.return_addresses)
+        return_addresses: set[int] = set(cand.return_addresses)
         for addr in range(cand.entry_address, cand.end_address + 1):
             instr = self.instr_by_addr.get(addr)
             if (
@@ -583,14 +591,14 @@ class FunctionAnalyzer:
 
     def _reconstruct_global_code(
         self,
-        candidates: List[FunctionCandidate],
+        candidates: list[FunctionCandidate],
         preamble_jump_addr: Optional[int],
         global_start_addr: int,
-        fn_ranges: List[Tuple[int, int]],
-    ) -> Tuple[List[StructuredNode], bool, List[str]]:
+        fn_ranges: list[tuple[int, int]],
+    ) -> tuple[list[StructuredNode], bool, list[str]]:
         """Structure global instructions outside function bodies using CFGStructurer."""
-        call_map: Dict[int, Tuple[FunctionCandidate, CallSiteInfo]] = {}
-        absorbed_addresses: Set[int] = set()
+        call_map: dict[int, tuple[FunctionCandidate, CallSiteInfo]] = {}
+        absorbed_addresses: set[int] = set()
 
         def _in_fn(addr: int) -> bool:
             return any(f_start <= addr <= f_end for f_start, f_end in fn_ranges)

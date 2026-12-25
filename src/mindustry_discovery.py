@@ -22,10 +22,10 @@ from __future__ import annotations
 import json
 import os
 import zipfile
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
-
+from typing import Optional
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -125,7 +125,7 @@ class MindustryDiscovery:
     """Validated locations needed to launch the Mindustry harness."""
 
     core_path: Optional[str]
-    arc_entries: Tuple[str, ...]
+    arc_entries: tuple[str, ...]
     harness_build: Optional[str]
     assets_path: Optional[str]
     error: Optional[str]
@@ -150,9 +150,9 @@ def _expand_path(value: str, base: Optional[Path] = None) -> str:
     return str(path.resolve())
 
 
-def _unique_paths(paths: Iterable[Path]) -> List[Path]:
+def _unique_paths(paths: Iterable[Path]) -> list[Path]:
     seen = set()
-    result: List[Path] = []
+    result: list[Path] = []
     for path in paths:
         key = os.path.normcase(os.path.abspath(str(path)))
         if key in seen:
@@ -184,10 +184,10 @@ def _entry_contains(entry: str, parts: Sequence[str]) -> bool:
 
 def _missing_classes(
     entry: str, required: Sequence[Sequence[str]]
-) -> List[str]:
+) -> list[str]:
     """Return required class paths absent from one directory or jar."""
     path = Path(entry)
-    missing: List[str] = []
+    missing: list[str] = []
     if path.is_dir():
         for parts in required:
             if not path.joinpath(*parts).is_file():
@@ -215,8 +215,8 @@ def _is_runtime_jar(path: Path) -> bool:
     return "-sources" not in name and "-javadoc" not in name
 
 
-def _config_candidates(repo_root: Path) -> List[str]:
-    candidates: List[str] = []
+def _config_candidates(repo_root: Path) -> list[str]:
+    candidates: list[str] = []
     explicit = os.environ.get("MLOG_MINDUSTRY_CONFIG")
     if explicit:
         candidates.append(_expand_path(explicit))
@@ -229,7 +229,7 @@ def _config_candidates(repo_root: Path) -> List[str]:
     return list(dict.fromkeys(candidates))
 
 
-def load_config(repo_root: Optional[Path] = None) -> Tuple[Dict[str, str], Optional[str]]:
+def load_config(repo_root: Optional[Path] = None) -> tuple[dict[str, str], Optional[str]]:
     """Load the first available Mindustry discovery config file.
 
     Relative paths are resolved against the config file's directory.  An
@@ -259,7 +259,7 @@ def load_config(repo_root: Optional[Path] = None) -> Tuple[Dict[str, str], Optio
             return {}, f"Invalid Mindustry discovery config {candidate}: expected a JSON object"
 
         base = Path(candidate).parent
-        resolved: Dict[str, str] = {}
+        resolved: dict[str, str] = {}
         for key in (
             "core_path",
             "arc_path",
@@ -274,7 +274,7 @@ def load_config(repo_root: Optional[Path] = None) -> Tuple[Dict[str, str], Optio
     return {}, None
 
 
-def _candidate_checkout_roots(repo_root: Path, name: str) -> List[Path]:
+def _candidate_checkout_roots(repo_root: Path, name: str) -> list[Path]:
     """Find likely Mindustry/Arc checkouts without machine-specific paths."""
     bases = [
         repo_root,
@@ -287,7 +287,7 @@ def _candidate_checkout_roots(repo_root: Path, name: str) -> List[Path]:
     for sub in ("src", "projects", "dev", "git", "repos"):
         bases.append(Path.home() / sub)
 
-    roots: List[Path] = []
+    roots: list[Path] = []
     for base in bases:
         if not base.is_dir():
             continue
@@ -307,14 +307,14 @@ def _candidate_checkout_roots(repo_root: Path, name: str) -> List[Path]:
     return _unique_paths(roots)
 
 
-def _gradle_artifact_jars(group: str) -> List[Path]:
+def _gradle_artifact_jars(group: str) -> list[Path]:
     root = Path.home() / ".gradle" / "caches" / "modules-2" / "files-2.1" / group
     if not root.is_dir():
         return []
     return [path for path in sorted(root.glob("**/*.jar")) if _is_runtime_jar(path)]
 
 
-def _maven_artifact_jars(group_path: Sequence[str]) -> List[Path]:
+def _maven_artifact_jars(group_path: Sequence[str]) -> list[Path]:
     root = Path.home() / ".m2" / "repository"
     for part in group_path:
         root = root / part
@@ -323,9 +323,9 @@ def _maven_artifact_jars(group_path: Sequence[str]) -> List[Path]:
     return [path for path in sorted(root.glob("**/*.jar")) if _is_runtime_jar(path)]
 
 
-def _core_candidates(root: Path) -> List[Path]:
+def _core_candidates(root: Path) -> list[Path]:
     """Yield possible compiled-core locations below a checkout/build root."""
-    candidates: List[Path] = []
+    candidates: list[Path] = []
     if root.is_file():
         if root.suffix.lower() == ".jar":
             candidates.append(root)
@@ -375,12 +375,12 @@ def _core_candidate_error(label: str, value: str, candidates: Sequence[Path]) ->
 
 def find_mindustry_core(
     repo_root: Optional[Path] = None,
-    config: Optional[Dict[str, str]] = None,
-) -> Tuple[Optional[str], Optional[str]]:
+    config: Optional[dict[str, str]] = None,
+) -> tuple[Optional[str], Optional[str]]:
     """Find compiled Mindustry core classes, validating all harness classes."""
     root = Path(repo_root or _REPO_ROOT)
     config = config or {}
-    errors: List[str] = []
+    errors: list[str] = []
 
     explicit = os.environ.get("MINDUSTRY_CORE_PATH")
     if explicit:
@@ -442,7 +442,7 @@ def _looks_like_arc_checkout(root: Path) -> bool:
     )
 
 
-def _arc_entries_from_root(root: Path) -> List[str]:
+def _arc_entries_from_root(root: Path) -> list[str]:
     if root.is_file():
         return [str(root)] if _is_runtime_jar(root) else []
     if not root.is_dir():
@@ -464,7 +464,7 @@ def _arc_entries_from_root(root: Path) -> List[str]:
         if jar_entries and not _missing_arc_classes(jar_entries):
             return jar_entries
 
-        class_dirs: List[Path] = []
+        class_dirs: list[Path] = []
         for relative in (
             ("arc-core", "build", "classes", "java", "main"),
             ("extensions", "g3d", "build", "classes", "java", "main"),
@@ -486,9 +486,9 @@ def _arc_entries_from_root(root: Path) -> List[str]:
     ]
 
 
-def _missing_arc_classes(entries: Sequence[str]) -> List[str]:
-    directories: List[Path] = []
-    archives: List[set[str]] = []
+def _missing_arc_classes(entries: Sequence[str]) -> list[str]:
+    directories: list[Path] = []
+    archives: list[set[str]] = []
     for entry in entries:
         path = Path(entry)
         if path.is_dir():
@@ -498,7 +498,7 @@ def _missing_arc_classes(entries: Sequence[str]) -> List[str]:
             if names is not None:
                 archives.append(names)
 
-    missing: List[str] = []
+    missing: list[str] = []
     for parts in _ARC_REQUIRED_CLASSES:
         name = "/".join(parts)
         if any(directory.joinpath(*parts).is_file() for directory in directories):
@@ -509,8 +509,8 @@ def _missing_arc_classes(entries: Sequence[str]) -> List[str]:
     return missing
 
 
-def _find_arc_from_value(value: str) -> Tuple[Tuple[str, ...], List[str]]:
-    entries: List[str] = []
+def _find_arc_from_value(value: str) -> tuple[tuple[str, ...], list[str]]:
+    entries: list[str] = []
     for part in value.split(os.pathsep):
         if not part.strip():
             continue
@@ -530,12 +530,12 @@ def _arc_value_error(label: str, value: str, missing: Sequence[str]) -> str:
 
 def find_arc_entries(
     repo_root: Optional[Path] = None,
-    config: Optional[Dict[str, str]] = None,
-) -> Tuple[Tuple[str, ...], Optional[str]]:
+    config: Optional[dict[str, str]] = None,
+) -> tuple[tuple[str, ...], Optional[str]]:
     """Find Arc jars/classes required by the Mindustry harness."""
     root = Path(repo_root or _REPO_ROOT)
     config = config or {}
-    errors: List[str] = []
+    errors: list[str] = []
 
     explicit = os.environ.get("ARC_JARS_PATH")
     if explicit:
@@ -576,12 +576,12 @@ def find_arc_entries(
 
 def find_harness_build(
     repo_root: Optional[Path] = None,
-    config: Optional[Dict[str, str]] = None,
-) -> Tuple[Optional[str], Optional[str]]:
+    config: Optional[dict[str, str]] = None,
+) -> tuple[Optional[str], Optional[str]]:
     """Find a compiled ``MindustryHarness`` output directory."""
     root = Path(repo_root or _REPO_ROOT)
     config = config or {}
-    errors: List[str] = []
+    errors: list[str] = []
 
     explicit = os.environ.get("MINDUSTRY_HARNESS_BUILD")
     if explicit:
@@ -642,12 +642,12 @@ def _core_checkout_root(core_path: Optional[str]) -> Optional[Path]:
     return None
 
 
-def _assets_candidates_from_core(core_path: Optional[str]) -> List[Path]:
+def _assets_candidates_from_core(core_path: Optional[str]) -> list[Path]:
     if not core_path:
         return []
     path = Path(core_path)
     start = path if path.is_dir() else path.parent
-    candidates: List[Path] = []
+    candidates: list[Path] = []
     for ancestor in (start, *start.parents):
         candidates.append(ancestor / "assets")
         candidates.append(ancestor / "core" / "assets")
@@ -675,12 +675,12 @@ def _assets_error(checked: Sequence[Path]) -> str:
 def find_assets(
     core_path: Optional[str] = None,
     repo_root: Optional[Path] = None,
-    config: Optional[Dict[str, str]] = None,
-) -> Tuple[Optional[str], Optional[str]]:
+    config: Optional[dict[str, str]] = None,
+) -> tuple[Optional[str], Optional[str]]:
     """Find the Mindustry core assets directory containing ``logicids.dat``."""
     root = Path(repo_root or _REPO_ROOT)
     config = config or {}
-    errors: List[str] = []
+    errors: list[str] = []
 
     explicit = os.environ.get("MINDUSTRY_ASSETS_PATH")
     if explicit:

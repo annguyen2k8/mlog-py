@@ -32,6 +32,8 @@ Phase 4 provides:
 - Seamless integration with Phase 3 expression and dataflow recovery
 """
 
+from typing import Union
+
 from .cfg import (
     BasicBlock,
     CFGBuilder,
@@ -46,8 +48,13 @@ from .dataflow import (
     is_compiler_temporary,
     substitute_variable,
 )
+from .dsl_symbols import (
+    collect_used_dsl_symbols,
+    extract_dsl_symbols_from_ast,
+    format_import_header,
+    get_required_dsl_imports,
+)
 from .errors import CFGError, DecompileError, MlogParseError
-from .naming import rename_reserved_temporaries
 from .expression import (
     BinaryExpr,
     CallExpr,
@@ -69,7 +76,23 @@ from .function_ir import (
     ReturnValue,
 )
 from .instruction import JumpType, MlogInstruction
+from .naming import rename_reserved_temporaries
 from .parser import MlogParser, parse_mlog
+from .semantics import (
+    ArgumentSemanticRole,
+    collect_program_defined_variables,
+    format_semantic_argument,
+    get_argument_semantic_role,
+    get_instruction_dest_vars,
+    get_instruction_read_vars,
+)
+from .sourcemap import (
+    MlogSourceLocation,
+    SourceMap,
+    SourceMapEmitter,
+    SourceMapping,
+    format_mlog_address_comment,
+)
 from .structured_ir import (
     AssignNode,
     BreakNode,
@@ -94,30 +117,6 @@ from .structurer import (
 )
 
 
-from .sourcemap import (
-    MlogSourceLocation,
-    SourceMap,
-    SourceMapEmitter,
-    SourceMapping,
-    format_mlog_address_comment,
-)
-from .semantics import (
-    ArgumentSemanticRole,
-    collect_program_defined_variables,
-    format_semantic_argument,
-    get_argument_semantic_role,
-    get_instruction_dest_vars,
-    get_instruction_read_vars,
-)
-from .dsl_symbols import (
-    collect_used_dsl_symbols,
-    extract_dsl_symbols_from_ast,
-    format_import_header,
-    get_required_dsl_imports,
-)
-from typing import Tuple, Union
-
-
 def decompile_program(mlog_text: str, filename: str = "<stdin>") -> FunctionProgram:
     """Full Phase 1-4 pipeline: parses mlog, builds CFG, analyzes functions & expressions."""
     cfg = build_cfg(mlog_text, filename=filename)
@@ -133,7 +132,7 @@ def decompile(
     debug: bool = False,
     return_source_map: bool = False,
     content_aware: bool = False,
-) -> Union[str, Tuple[str, SourceMap]]:
+) -> Union[str, tuple[str, SourceMap]]:
     """Decompile mlog text directly to Python DSL source code (full Phase 1-4.5 pipeline).
 
     Args:
@@ -155,13 +154,14 @@ def decompile_with_source_map(
     *,
     debug: bool = False,
     content_aware: bool = False,
-) -> Tuple[str, SourceMap]:
+) -> tuple[str, SourceMap]:
     """Decompile mlog text and return both Python DSL source code and bidirectional SourceMap."""
     program = decompile_program(mlog_text, filename=filename)
     return program.generate_source_map(debug=debug, content_aware=content_aware)
 
 
-__all__ = [
+# Preserves intentional phase/section order (each section is sorted internally).
+__all__ = [  # noqa: RUF022
     # Phase 1
     "BasicBlock",
     "CFGBuilder",

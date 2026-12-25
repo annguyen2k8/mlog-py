@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Optional, Tuple
+from typing import Optional
 
 
 class ContentType(str, Enum):
@@ -67,7 +67,7 @@ class ContentDef:
     mlog_token: Optional[str] = None
     logic_id: Optional[int] = None
     hidden: bool = False
-    planets: Tuple[str, ...] = ()
+    planets: tuple[str, ...] = ()
 
     @property
     def in_database(self) -> bool:
@@ -120,7 +120,7 @@ class BlockDef(ContentDef):
     solid: bool = False
     destructible: bool = False
     build_visibility: str = "shown"
-    requirements: Tuple[ItemStack, ...] = ()
+    requirements: tuple[ItemStack, ...] = ()
     has_items: bool = False
     item_capacity: int = 0
     has_liquids: bool = False
@@ -171,7 +171,7 @@ class UnitDef(ContentDef):
     payload_capacity: float = 0.0
     can_boost: bool = False
     is_internal: bool = False
-    weapons: Tuple[str, ...] = ()
+    weapons: tuple[str, ...] = ()
 
     @property
     def is_air(self) -> bool:
@@ -205,8 +205,8 @@ class StatusEffectDef(ContentDef):
     reactive: bool = False
     disarm: bool = False
     show: bool = True
-    opposites: Tuple[str, ...] = ()
-    affinities: Tuple[str, ...] = ()
+    opposites: tuple[str, ...] = ()
+    affinities: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

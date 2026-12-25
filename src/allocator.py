@@ -2,7 +2,7 @@
 
 import re
 from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from typing import Any, Optional
 
 from .errors import CompileError, SourceLocation
 
@@ -43,11 +43,11 @@ class MemoryBlockAllocator:
 
     def __init__(self):
         # canonical_block_name -> next available offset on this block
-        self.block_offsets: Dict[str, int] = {}
+        self.block_offsets: dict[str, int] = {}
         # array_name -> ArraySymbol
-        self.arrays: Dict[str, ArraySymbol] = {}
+        self.arrays: dict[str, ArraySymbol] = {}
         # array_name -> LocalArraySymbol
-        self.local_arrays: Dict[str, LocalArraySymbol] = {}
+        self.local_arrays: dict[str, LocalArraySymbol] = {}
 
     @classmethod
     def get_block_capacity(cls, block: str) -> Optional[int]:

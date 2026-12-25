@@ -6,19 +6,20 @@ SSOT: src.metadata.DSL_SYMBOLS and src.metadata.ALL_REGISTRY_ENUMS.
 """
 
 import ast
-from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Union
+from collections.abc import Iterable
+from typing import Any, Callable, Optional, Union
 
-from ..metadata import ALL_REGISTRY_ENUMS, DSL_SYMBOLS
+from ..metadata import DSL_SYMBOLS
 
 # Standard Python built-in functions that do not require importing from mlog
-PYTHON_BUILTIN_FUNCTIONS: Set[str] = {"min", "max"}
+PYTHON_BUILTIN_FUNCTIONS: set[str] = {"min", "max"}
 
 
 def _collect_expr_symbols(
     expr: Any,
-    symbols: Set[str],
-    defined_funcs: Optional[Set[str]] = None,
-    defined_vars: Optional[Set[str]] = None,
+    symbols: set[str],
+    defined_funcs: Optional[set[str]] = None,
+    defined_vars: Optional[set[str]] = None,
 ) -> None:
     """Recursively collect DSL symbols from an Expression IR node."""
     if expr is None:
@@ -55,11 +56,12 @@ def _collect_expr_symbols(
                 and (not defined_vars or root not in defined_vars)
             ):
                 symbols.add(root)
-        elif name == "null":
-            if (not defined_funcs or name not in defined_funcs) and (
-                not defined_vars or name not in defined_vars
-            ):
-                symbols.add(name)
+        elif (
+            name == "null"
+            and (not defined_funcs or name not in defined_funcs)
+            and (not defined_vars or name not in defined_vars)
+        ):
+            symbols.add(name)
 
     elif cls_name == "UnknownExpr":
         raw = getattr(expr, "raw_text", "")
@@ -82,7 +84,7 @@ def _collect_expr_symbols(
         _collect_expr_symbols(getattr(expr, "orelse", None), symbols, defined_funcs, defined_vars)
 
 
-def _collect_instruction_symbols(instr: Any, symbols: Set[str]) -> None:
+def _collect_instruction_symbols(instr: Any, symbols: set[str]) -> None:
     """Collect DSL symbols required by a single raw MlogInstruction."""
     if instr is None:
         return
@@ -131,7 +133,7 @@ def _collect_instruction_symbols(instr: Any, symbols: Set[str]) -> None:
         symbols.add(op)
 
 
-def _collect_scope_defined_vars(nodes: Iterable[Any], defined_vars: Set[str]) -> None:
+def _collect_scope_defined_vars(nodes: Iterable[Any], defined_vars: set[str]) -> None:
     """Collect user-defined names in the current IR scope without crossing FunctionDef boundaries."""
     for node in nodes:
         if node is None:
@@ -152,7 +154,7 @@ def _collect_scope_defined_vars(nodes: Iterable[Any], defined_vars: Set[str]) ->
             _collect_scope_defined_vars(getattr(node, "body", ()), defined_vars)
 
 
-def _collect_defined_vars(nodes: Iterable[Any], defined_vars: Set[str]) -> None:
+def _collect_defined_vars(nodes: Iterable[Any], defined_vars: set[str]) -> None:
     """Collect user-defined variable and parameter names from StructuredNodes."""
     for node in nodes:
         if node is None:
@@ -175,9 +177,9 @@ def _collect_defined_vars(nodes: Iterable[Any], defined_vars: Set[str]) -> None:
 
 def _collect_node_symbols(
     node: Any,
-    symbols: Set[str],
-    defined_funcs: Optional[Set[str]] = None,
-    defined_vars: Optional[Set[str]] = None,
+    symbols: set[str],
+    defined_funcs: Optional[set[str]] = None,
+    defined_vars: Optional[set[str]] = None,
 ) -> None:
     """Collect DSL symbols from a StructuredNode or FunctionDef using lexical scope bindings."""
     if node is None:
@@ -222,7 +224,7 @@ def _collect_node_symbols(
             _collect_node_symbols(child, symbols, defined_funcs, defined_vars)
 
     elif cls_name == "FunctionDef":
-        fn_bound: Set[str] = set(defined_vars or ())
+        fn_bound: set[str] = set(defined_vars or ())
         if defined_funcs:
             fn_bound.update(defined_funcs)
         for param in getattr(node, "param_names", ()):
@@ -241,11 +243,11 @@ def _collect_node_symbols(
             _collect_instruction_symbols(instr, symbols)
 
 
-def collect_used_dsl_symbols(program: Any) -> Set[str]:
+def collect_used_dsl_symbols(program: Any) -> set[str]:
     """Collect all DSL symbols referenced in a StructuredProgram or FunctionProgram IR."""
-    symbols: Set[str] = set()
+    symbols: set[str] = set()
     functions = getattr(program, "functions", ()) or ()
-    defined_funcs: Set[str] = {
+    defined_funcs: set[str] = {
         getattr(func, "name", "")
         for func in functions
         if getattr(func, "name", "")
@@ -255,9 +257,9 @@ def collect_used_dsl_symbols(program: Any) -> Set[str]:
     if stmts is None:
         stmts = getattr(program, "body", ()) or ()
 
-    module_defined_vars: Set[str] = set(getattr(program, "defined_variables", ()) or ())
+    module_defined_vars: set[str] = set(getattr(program, "defined_variables", ()) or ())
     _collect_scope_defined_vars(stmts, module_defined_vars)
-    module_bound: Set[str] = defined_funcs | module_defined_vars
+    module_bound: set[str] = defined_funcs | module_defined_vars
 
     for func in functions:
         _collect_node_symbols(func, symbols, defined_funcs, module_bound)
@@ -280,13 +282,13 @@ class _LexicalScope:
         self.is_module = is_module
         self.is_class = is_class
         self.is_comprehension = is_comprehension
-        self.param_names: Set[str] = set()
-        self.assigned_names: Set[str] = set()
-        self.assigned_so_far: Set[str] = set()
-        self.used_names: Set[str] = set()
-        self.global_names: Set[str] = set()
-        self.nonlocal_names: Set[str] = set()
-        self.children: List["_LexicalScope"] = []
+        self.param_names: set[str] = set()
+        self.assigned_names: set[str] = set()
+        self.assigned_so_far: set[str] = set()
+        self.used_names: set[str] = set()
+        self.global_names: set[str] = set()
+        self.nonlocal_names: set[str] = set()
+        self.children: list[_LexicalScope] = []
 
 
 def _propagate_globals(scope: _LexicalScope, module_scope: _LexicalScope) -> None:
@@ -304,7 +306,7 @@ class _DSLSymbolASTVisitor(ast.NodeVisitor):
 
     def __init__(self) -> None:
         self.module_scope = _LexicalScope(is_module=True)
-        self.scope_stack: List[_LexicalScope] = [self.module_scope]
+        self.scope_stack: list[_LexicalScope] = [self.module_scope]
 
     def visit(self, node: ast.AST) -> None:
         handler = _AST_DISPATCH.get(type(node))
@@ -590,7 +592,7 @@ class _DSLSymbolASTVisitor(ast.NodeVisitor):
             self.visit(stmt)
         success_assigned = set(scope.assigned_so_far)
 
-        handler_assigned: Set[str] = set()
+        handler_assigned: set[str] = set()
         for handler in node.handlers:
             scope.assigned_so_far = set(before)
             self.visit(handler)
@@ -694,7 +696,7 @@ class _DSLSymbolASTVisitor(ast.NodeVisitor):
         elif ctx is ast.Store or ctx is ast.Del:
             self._bind_name(node.id)
 
-    def collect_free_names(self) -> Set[str]:
+    def collect_free_names(self) -> set[str]:
         """Resolve and return all names referenced free across all lexical scopes."""
         _propagate_globals(self.module_scope, self.module_scope)
         module_bound = self.module_scope.param_names | (
@@ -702,9 +704,9 @@ class _DSLSymbolASTVisitor(ast.NodeVisitor):
             - self.module_scope.global_names
             - self.module_scope.nonlocal_names
         )
-        free: Set[str] = set()
+        free: set[str] = set()
 
-        def _resolve(scope: _LexicalScope, enclosing_bound: Set[str]) -> None:
+        def _resolve(scope: _LexicalScope, enclosing_bound: set[str]) -> None:
             local_bound = scope.param_names | (
                 scope.assigned_names - scope.global_names - scope.nonlocal_names
             )
@@ -730,7 +732,7 @@ class _DSLSymbolASTVisitor(ast.NodeVisitor):
         return free
 
 
-_AST_DISPATCH: Dict[type, Callable[[_DSLSymbolASTVisitor, Any], None]] = {
+_AST_DISPATCH: dict[type, Callable[[_DSLSymbolASTVisitor, Any], None]] = {
     ast.Constant: _DSLSymbolASTVisitor._visit_noop,
     ast.Name: _DSLSymbolASTVisitor.visit_Name,
     ast.Attribute: _DSLSymbolASTVisitor._visit_attribute,
@@ -793,11 +795,11 @@ if hasattr(ast, "TryStar"):
     _AST_DISPATCH[ast.TryStar] = _DSLSymbolASTVisitor.visit_TryStar
 
 
-def extract_dsl_symbols_from_ast(code: str) -> Set[str]:
+def extract_dsl_symbols_from_ast(code: str) -> set[str]:
     """Parse generated Python code and extract all free DSL symbols from AST."""
     try:
         tree = ast.parse(code)
-    except Exception:
+    except (SyntaxError, ValueError, RecursionError):
         return set()
 
     visitor = _DSLSymbolASTVisitor()
@@ -806,7 +808,7 @@ def extract_dsl_symbols_from_ast(code: str) -> Set[str]:
     return free_names
 
 
-def get_required_dsl_imports(program: Any, rendered_body: Optional[str] = None) -> Set[str]:
+def get_required_dsl_imports(program: Any, rendered_body: Optional[str] = None) -> set[str]:
     """Get complete, verified set of DSL symbols that need to be imported.
 
     Derives symbols from program IR and optionally verifies/augments via AST analysis

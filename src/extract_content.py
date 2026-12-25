@@ -14,8 +14,7 @@ from __future__ import annotations
 import os
 import re
 import struct
-from typing import Any, Dict, List, Optional, Tuple
-
+from typing import Any, Optional
 
 MIND_VERSION = "v160.7"
 
@@ -64,9 +63,9 @@ def _camel_to_kebab(name: str) -> str:
     return re.sub(r"([a-z0-9])([A-Z])", r"\1-\2", name).lower()
 
 
-def _load_bundle(bundle_path: str) -> Dict[str, str]:
+def _load_bundle(bundle_path: str) -> dict[str, str]:
     """Load Java .properties bundle file into a flat key->value dict."""
-    props: Dict[str, str] = {}
+    props: dict[str, str] = {}
     if not os.path.isfile(bundle_path):
         return props
     with open(bundle_path, "r", encoding="utf-8") as f:
@@ -79,16 +78,16 @@ def _load_bundle(bundle_path: str) -> Dict[str, str]:
     return props
 
 
-def _load_logic_ids(logicids_path: str) -> Dict[str, Dict[str, int]]:
+def _load_logic_ids(logicids_path: str) -> dict[str, dict[str, int]]:
     """Read Mindustry's binary logicids.dat mapping content names to logic IDs."""
     # Order matches GlobalVars.writableLookableContent: block, unit, item, liquid
-    result: Dict[str, Dict[str, int]] = {}
+    result: dict[str, dict[str, int]] = {}
     if not os.path.isfile(logicids_path):
         return result
     with open(logicids_path, "rb") as f:
         for ctype in ("block", "unit", "item", "liquid"):
             amount = struct.unpack(">h", f.read(2))[0]
-            mapping: Dict[str, int] = {}
+            mapping: dict[str, int] = {}
             for idx in range(amount):
                 slen = struct.unpack(">H", f.read(2))[0]
                 name = f.read(slen).decode("utf-8")
@@ -97,13 +96,13 @@ def _load_logic_ids(logicids_path: str) -> Dict[str, Dict[str, int]]:
     return result
 
 
-def _extract_brace_blocks(body: str) -> List[Tuple[Optional[str], str, str, str]]:
+def _extract_brace_blocks(body: str) -> list[tuple[Optional[str], str, str, str]]:
     """Extract top-level `field = new Class("name"...){...};` or `new Class("name"...){...};` entries.
 
     Returns list of (field_name, class_name, content_name, init_body).
     Only matches declarations at top-level statement indentation inside `load()`.
     """
-    entries: List[Tuple[Optional[str], str, str, str]] = []
+    entries: list[tuple[Optional[str], str, str, str]] = []
     # Match declarations starting at 8 spaces inside load() up to the opening '('
     pattern = re.compile(
         r'^[ ]{8}(?:([A-Za-z0-9_]+)\s*=\s*)?new\s+([A-Za-z0-9_]+)\s*\(\s*"([a-zA-Z0-9_\-]+)"',
@@ -210,9 +209,9 @@ def _parse_load_body(java_path: str) -> str:
 
 def extract_items(
     java_dir: str,
-    bundle: Dict[str, str],
-    logic_ids: Dict[str, int],
-) -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
+    bundle: dict[str, str],
+    logic_ids: dict[str, int],
+) -> tuple[list[dict[str, Any]], dict[str, str]]:
     """Extract Item definitions and field->name map."""
     body = _parse_load_body(os.path.join(java_dir, "content", "Items.java"))
     entries = _extract_brace_blocks(body)
@@ -226,12 +225,12 @@ def extract_items(
     if m_e:
         erekir_fields = {x.strip() for x in m_e.group(1).split(",") if x.strip()}
 
-    items: List[Dict[str, Any]] = []
-    field_to_name: Dict[str, str] = {}
+    items: list[dict[str, Any]] = []
+    field_to_name: dict[str, str] = {}
     for field_name, _cls, name, init in entries:
         if field_name:
             field_to_name[field_name] = name
-        planets: List[str] = []
+        planets: list[str] = []
         if field_name in serpulo_fields:
             planets.append("serpulo")
         if field_name in erekir_fields:
@@ -262,15 +261,15 @@ def extract_items(
 
 def extract_liquids(
     java_dir: str,
-    bundle: Dict[str, str],
-    logic_ids: Dict[str, int],
-    status_field_to_name: Dict[str, str],
-) -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
+    bundle: dict[str, str],
+    logic_ids: dict[str, int],
+    status_field_to_name: dict[str, str],
+) -> tuple[list[dict[str, Any]], dict[str, str]]:
     """Extract Liquid / CellLiquid definitions."""
     body = _parse_load_body(os.path.join(java_dir, "content", "Liquids.java"))
     entries = _extract_brace_blocks(body)
-    liquids: List[Dict[str, Any]] = []
-    field_to_name: Dict[str, str] = {}
+    liquids: list[dict[str, Any]] = []
+    field_to_name: dict[str, str] = {}
     for field_name, _cls, name, init in entries:
         if field_name:
             field_to_name[field_name] = name
@@ -301,26 +300,26 @@ def extract_liquids(
 
 def extract_status_effects(
     java_dir: str,
-    bundle: Dict[str, str],
-) -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
+    bundle: dict[str, str],
+) -> tuple[list[dict[str, Any]], dict[str, str]]:
     """Extract StatusEffect definitions."""
     body = _parse_load_body(os.path.join(java_dir, "content", "StatusEffects.java"))
     entries = _extract_brace_blocks(body)
-    field_to_name: Dict[str, str] = {}
+    field_to_name: dict[str, str] = {}
     for field_name, _cls, name, _init in entries:
         if field_name:
             field_to_name[field_name] = name
 
-    statuses: List[Dict[str, Any]] = []
+    statuses: list[dict[str, Any]] = []
     for field_name, _cls, name, init in entries:
-        opposites: List[str] = []
+        opposites: list[str] = []
         for m_opp in re.finditer(r"opposite\s*\(([^)]+)\)", init):
             for tok in m_opp.group(1).split(","):
                 t = tok.strip()
                 if t:
                     opposites.append(field_to_name.get(t, _camel_to_kebab(t)))
 
-        affinities: List[str] = []
+        affinities: list[str] = []
         for m_aff in re.finditer(r"affinity\s*\(\s*([A-Za-z0-9_]+)", init):
             t = m_aff.group(1).strip()
             affinities.append(field_to_name.get(t, _camel_to_kebab(t)))
@@ -354,14 +353,14 @@ def extract_status_effects(
 
 def extract_planets(
     java_dir: str,
-    bundle: Dict[str, str],
-) -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
+    bundle: dict[str, str],
+) -> tuple[list[dict[str, Any]], dict[str, str]]:
     """Extract Planet definitions."""
     body = _parse_load_body(os.path.join(java_dir, "content", "Planets.java"))
     # Handle both `new Planet("name", parent, radius)` and `makeAsteroid("name", parent, ...)`
     entries = _extract_brace_blocks(body)
-    planets: List[Dict[str, Any]] = []
-    field_to_name: Dict[str, str] = {}
+    planets: list[dict[str, Any]] = []
+    field_to_name: dict[str, str] = {}
 
     # Also match makeAsteroid("name", parent, ..., radius, ...)
     ast_pattern = re.compile(
@@ -437,14 +436,14 @@ def extract_planets(
 
 def extract_sectors(
     java_dir: str,
-    bundle: Dict[str, str],
-    planet_field_to_name: Dict[str, str],
-) -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
+    bundle: dict[str, str],
+    planet_field_to_name: dict[str, str],
+) -> tuple[list[dict[str, Any]], dict[str, str]]:
     """Extract SectorPreset definitions."""
     body = _parse_load_body(os.path.join(java_dir, "content", "SectorPresets.java"))
     entries = _extract_brace_blocks(body)
-    sectors: List[Dict[str, Any]] = []
-    field_to_name: Dict[str, str] = {}
+    sectors: list[dict[str, Any]] = []
+    field_to_name: dict[str, str] = {}
 
     for field_name, cls_name, name, init in entries:
         if cls_name != "SectorPreset":
@@ -484,13 +483,13 @@ def extract_sectors(
 
 def extract_weathers(
     java_dir: str,
-    bundle: Dict[str, str],
-    status_field_to_name: Dict[str, str],
-) -> List[Dict[str, Any]]:
+    bundle: dict[str, str],
+    status_field_to_name: dict[str, str],
+) -> list[dict[str, Any]]:
     """Extract Weather definitions."""
     body = _parse_load_body(os.path.join(java_dir, "content", "Weathers.java"))
     entries = _extract_brace_blocks(body)
-    weathers: List[Dict[str, Any]] = []
+    weathers: list[dict[str, Any]] = []
     for _field_name, cls_name, name, init in entries:
         dur = 0.0
         m_dur = re.search(r"\bduration\s*=\s*([0-9.]+f?)\s*\*\s*Time\.toMinutes", init)
@@ -513,12 +512,12 @@ def extract_weathers(
     return weathers
 
 
-def extract_teams(java_dir: str, bundle: Dict[str, str]) -> List[Dict[str, Any]]:
+def extract_teams(java_dir: str, bundle: dict[str, str]) -> list[dict[str, Any]]:
     """Extract base Team definitions from Team.java."""
     path = os.path.join(java_dir, "game", "Team.java")
     with open(path, "r", encoding="utf-8") as f:
         text = strip_java_comments(f.read())
-    teams: List[Dict[str, Any]] = []
+    teams: list[dict[str, Any]] = []
     pattern = re.compile(
         r'([a-zA-Z0-9_]+)\s*=\s*new\s+Team\s*\(\s*(\d+)\s*,\s*"([a-zA-Z0-9_\-]+)"\s*,\s*([^)]+)\)'
     )
@@ -543,12 +542,12 @@ def extract_teams(java_dir: str, bundle: Dict[str, str]) -> List[Dict[str, Any]]
     return teams
 
 
-def extract_unit_commands(java_dir: str, bundle: Dict[str, str]) -> List[Dict[str, Any]]:
+def extract_unit_commands(java_dir: str, bundle: dict[str, str]) -> list[dict[str, Any]]:
     """Extract UnitCommand definitions."""
     path = os.path.join(java_dir, "ai", "UnitCommand.java")
     with open(path, "r", encoding="utf-8") as f:
         text = strip_java_comments(f.read())
-    cmds: List[Dict[str, Any]] = []
+    cmds: list[dict[str, Any]] = []
     for m in re.finditer(r'new\s+UnitCommand\s*\(\s*"([a-zA-Z0-9_\-]+)"', text):
         name = m.group(1)
         cmds.append({
@@ -563,12 +562,12 @@ def extract_unit_commands(java_dir: str, bundle: Dict[str, str]) -> List[Dict[st
     return cmds
 
 
-def extract_unit_stances(java_dir: str, bundle: Dict[str, str]) -> List[Dict[str, Any]]:
+def extract_unit_stances(java_dir: str, bundle: dict[str, str]) -> list[dict[str, Any]]:
     """Extract UnitStance definitions."""
     path = os.path.join(java_dir, "ai", "UnitStance.java")
     with open(path, "r", encoding="utf-8") as f:
         text = strip_java_comments(f.read())
-    stances: List[Dict[str, Any]] = []
+    stances: list[dict[str, Any]] = []
     for m in re.finditer(r'new\s+UnitStance\s*\(\s*"([a-zA-Z0-9_\-]+)"', text):
         name = m.group(1)
         stances.append({
@@ -613,15 +612,15 @@ def _load_naval_unit_names(mindustry_root: str) -> set[str]:
 
 def extract_units(
     java_dir: str,
-    bundle: Dict[str, str],
-    logic_ids: Dict[str, int],
+    bundle: dict[str, str],
+    logic_ids: dict[str, int],
     naval_names: set[str],
-) -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
+) -> tuple[list[dict[str, Any]], dict[str, str]]:
     """Extract UnitType definitions."""
     body = _parse_load_body(os.path.join(java_dir, "content", "UnitTypes.java"))
     entries = _extract_brace_blocks(body)
-    units: List[Dict[str, Any]] = []
-    field_to_name: Dict[str, str] = {}
+    units: list[dict[str, Any]] = []
+    field_to_name: dict[str, str] = {}
 
     for field_name, cls_name, name, init in entries:
         if field_name:
@@ -688,10 +687,10 @@ def extract_units(
     return units, field_to_name
 
 
-def _parse_requirements(init: str, item_field_to_name: Dict[str, str]) -> Tuple[str, Tuple[Tuple[str, int], ...]]:
+def _parse_requirements(init: str, item_field_to_name: dict[str, str]) -> tuple[str, tuple[tuple[str, int], ...]]:
     """Parse `requirements(Category.cat, ... with(Items.copper, 50, ...))`."""
     cat = ""
-    reqs: List[Tuple[str, int]] = []
+    reqs: list[tuple[str, int]] = []
     m_cat = re.search(r"\brequirements\s*\(\s*Category\.([a-zA-Z0-9_]+)", init)
     if m_cat:
         cat = m_cat.group(1)
@@ -716,16 +715,16 @@ def _parse_requirements(init: str, item_field_to_name: Dict[str, str]) -> Tuple[
 
 def extract_blocks(
     java_dir: str,
-    bundle: Dict[str, str],
-    logic_ids: Dict[str, int],
-    item_field_to_name: Dict[str, str],
+    bundle: dict[str, str],
+    logic_ids: dict[str, int],
+    item_field_to_name: dict[str, str],
     item_names: set[str],
-) -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
+) -> tuple[list[dict[str, Any]], dict[str, str]]:
     """Extract Block definitions from Blocks.java."""
     body = _parse_load_body(os.path.join(java_dir, "content", "Blocks.java"))
     entries = _extract_brace_blocks(body)
-    blocks: List[Dict[str, Any]] = []
-    field_to_name: Dict[str, str] = {}
+    blocks: list[dict[str, Any]] = []
+    field_to_name: dict[str, str] = {}
 
     for field_name, cls_name, name, init in entries:
         if field_name:
@@ -759,7 +758,7 @@ def extract_blocks(
         hidden = is_env or is_legacy or build_vis == "hidden"
 
         # Determine planets from shownPlanets or item requirements
-        planets: List[str] = []
+        planets: list[str] = []
         sp_m = re.search(r"shownPlanets\.add(?:All)?\(([^)]+)\)", init)
         if sp_m:
             for tok in sp_m.group(1).split(","):
@@ -810,12 +809,12 @@ def extract_blocks(
 
 def extract_tech_tree(
     java_dir: str,
-    field_to_content: Dict[str, str],
-) -> Tuple[Dict[str, str], Dict[str, List[str]], Dict[str, set[str]]]:
+    field_to_content: dict[str, str],
+) -> tuple[dict[str, str], dict[str, list[str]], dict[str, set[str]]]:
     """Parse SerpuloTechTree and ErekirTechTree for parent/child relationships and planet membership."""
-    parent_map: Dict[str, str] = {}
-    children_map: Dict[str, List[str]] = {}
-    planet_map: Dict[str, set[str]] = {}
+    parent_map: dict[str, str] = {}
+    children_map: dict[str, list[str]] = {}
+    planet_map: dict[str, set[str]] = {}
 
     for planet_name, filename in (("serpulo", "SerpuloTechTree.java"), ("erekir", "ErekirTechTree.java")):
         path = os.path.join(java_dir, "content", filename)
@@ -826,10 +825,10 @@ def extract_tech_tree(
 
         # Tokenize nodeRoot(..., field, () -> { ... }) and node(field, ..., () -> { ... }) / node(field);
         # Simple recursive descent over braces for () -> { ... }
-        stack: List[Optional[str]] = []
+        stack: list[Optional[str]] = []
         i = 0
         n = len(text)
-        brace_stack: List[bool] = []  # True if brace belongs to a tech node lambda
+        brace_stack: list[bool] = []  # True if brace belongs to a tech node lambda
         while i < n:
             m = re.match(r"\b(nodeRoot|node)\s*\(", text[i:])
             if m:
@@ -874,16 +873,14 @@ def extract_tech_tree(
                 continue
             if text[i] == "{":
                 brace_stack.append(False)
-            elif text[i] == "}":
-                if brace_stack and brace_stack.pop():
-                    if stack:
-                        stack.pop()
+            elif text[i] == "}" and brace_stack and brace_stack.pop() and stack:
+                stack.pop()
             i += 1
 
     return parent_map, children_map, planet_map
 
 
-def extract_all_content(mindustry_root: str) -> Dict[str, Any]:
+def extract_all_content(mindustry_root: str) -> dict[str, Any]:
     """Extract all Mindustry v160.7 content datasets from the source tree."""
     java_dir = os.path.join(mindustry_root, "core", "src", "mindustry")
     bundle = _load_bundle(os.path.join(mindustry_root, "core", "assets", "bundles", "bundle.properties"))
@@ -904,7 +901,7 @@ def extract_all_content(mindustry_root: str) -> Dict[str, Any]:
     blocks, block_fields = extract_blocks(java_dir, bundle, logic_ids.get("block", {}), item_fields, item_names)
 
     # Combine field->content_name for TechTree resolution
-    all_fields: Dict[str, str] = {}
+    all_fields: dict[str, str] = {}
     all_fields.update(item_fields)
     all_fields.update(liquid_fields)
     all_fields.update(unit_fields)
@@ -936,7 +933,7 @@ def extract_all_content(mindustry_root: str) -> Dict[str, Any]:
     }
 
 
-def generate_content_data_file(data: Dict[str, Any], output_file: str) -> None:
+def generate_content_data_file(data: dict[str, Any], output_file: str) -> None:
     """Write extracted content data to a standalone Python module."""
     os.makedirs(os.path.dirname(output_file), exist_ok=True)
     with open(output_file, "w", encoding="utf-8") as f:
@@ -948,23 +945,25 @@ def generate_content_data_file(data: Dict[str, Any], output_file: str) -> None:
             '"""\n\n'
             'from typing import Any, Dict, List, Tuple\n\n'
         )
-        f.write(f'MINDUSTRY_VERSION: str = {repr(data["source_version"])}\n\n')
-        for key in (
-            "items",
-            "liquids",
-            "blocks",
-            "units",
-            "status_effects",
-            "sectors",
-            "planets",
-            "weathers",
-            "teams",
-            "unit_commands",
-            "unit_stances",
-        ):
-            f.write(f"{key.upper()}: List[Dict[str, Any]] = {repr(data[key])}\n\n")
-        f.write(f'TECH_PARENT: Dict[str, str] = {repr(data["tech_parent"])}\n\n')
-        f.write(f'TECH_CHILDREN: Dict[str, Tuple[str, ...]] = {repr(data["tech_children"])}\n\n')
+        f.write(f'MINDUSTRY_VERSION: str = {data["source_version"]!r}\n\n')
+        f.writelines(
+            f"{key.upper()}: List[Dict[str, Any]] = {data[key]!r}\n\n"
+            for key in (
+                "items",
+                "liquids",
+                "blocks",
+                "units",
+                "status_effects",
+                "sectors",
+                "planets",
+                "weathers",
+                "teams",
+                "unit_commands",
+                "unit_stances",
+            )
+        )
+        f.write(f'TECH_PARENT: Dict[str, str] = {data["tech_parent"]!r}\n\n')
+        f.write(f'TECH_CHILDREN: Dict[str, Tuple[str, ...]] = {data["tech_children"]!r}\n\n')
 
 
 def main() -> None:

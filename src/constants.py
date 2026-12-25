@@ -5,11 +5,10 @@ resolving user-defined IntEnums into literal values with zero runtime overhead.
 """
 
 import ast
-from typing import Dict, Optional, Set
+from typing import Optional
 
 from .errors import CompileError, SourceLocation
 from .parser import get_loc
-
 
 MIN_INT64 = -9223372036854775808
 MAX_INT64 = 9223372036854775807
@@ -24,12 +23,12 @@ class NamedConstantRegistry:
 
     def __init__(self):
         # namespace_name -> {member_name: value}
-        self._namespaces: Dict[str, Dict[str, int]] = {}
+        self._namespaces: dict[str, dict[str, int]] = {}
         # namespace_name -> SourceLocation
-        self._locations: Dict[str, SourceLocation] = {}
+        self._locations: dict[str, SourceLocation] = {}
 
     def register_namespace(
-        self, name: str, members: Dict[str, int], loc: Optional[SourceLocation] = None
+        self, name: str, members: dict[str, int], loc: Optional[SourceLocation] = None
     ) -> None:
         """Register a new named constant namespace with its members."""
         self._namespaces[name] = dict(members)
@@ -52,12 +51,12 @@ class NamedConstantRegistry:
             return None
         return ns.get(member)
 
-    def get_members(self, namespace: str) -> Dict[str, int]:
+    def get_members(self, namespace: str) -> dict[str, int]:
         """Get all members of a namespace."""
         return dict(self._namespaces.get(namespace, {}))
 
     @property
-    def namespaces(self) -> Set[str]:
+    def namespaces(self) -> set[str]:
         """Get the set of all registered namespace names."""
         return set(self._namespaces.keys())
 
@@ -68,7 +67,7 @@ class NamedConstantRegistry:
 
 def eval_const_int_expr(
     node: ast.AST,
-    known_members: Dict[str, int],
+    known_members: dict[str, int],
     filename: str,
 ) -> int:
     """Evaluate an AST expression as a compile-time static integer constant.
@@ -275,7 +274,7 @@ def extract_int_enums(
             )
 
         # 4. Member validation
-        members: Dict[str, int] = {}
+        members: dict[str, int] = {}
         for item in stmt.body:
             if isinstance(item, ast.Pass):
                 continue

@@ -13,8 +13,6 @@ Supports:
 import io
 import re
 import tokenize
-from typing import List, Tuple
-
 
 # Mindustry processor maxTextBuffer is strictly 400 characters
 MAX_MINDUSTRY_TEXT_BUFFER: int = 400
@@ -33,12 +31,11 @@ def has_comments_to_print_pragma(source: str) -> bool:
 def _clean_comment_text(raw_comment: str) -> str:
     """Extract clean comment text from a raw comment string starting with '#'."""
     text = raw_comment.lstrip("#")
-    if text.startswith(" "):
-        text = text[1:]
+    text = text.removeprefix(" ")
     return text.rstrip("\r\n")
 
 
-def _chunk_text(text: str, max_len: int = MAX_MINDUSTRY_TEXT_BUFFER) -> List[str]:
+def _chunk_text(text: str, max_len: int = MAX_MINDUSTRY_TEXT_BUFFER) -> list[str]:
     """Chunk text into slices of at most max_len characters."""
     if not text:
         return [""]
@@ -50,7 +47,7 @@ def _chunk_text(text: str, max_len: int = MAX_MINDUSTRY_TEXT_BUFFER) -> List[str
 def transform_comments_to_print(
     source: str,
     comments_to_print: bool = False,
-) -> Tuple[str, bool]:
+) -> tuple[str, bool]:
     """Transform Python comments into 'print(...)' statements when opt-in is enabled.
 
     Returns:
@@ -64,7 +61,7 @@ def transform_comments_to_print(
 
     try:
         tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
-    except Exception:
+    except (tokenize.TokenError, IndentationError):
         # If tokenization fails, fallback to raw source
         return source, is_active
 
@@ -77,7 +74,7 @@ def transform_comments_to_print(
             )
 
     lines = source.splitlines(keepends=True)
-    out_lines: List[str] = []
+    out_lines: list[str] = []
 
     i = 0
     while i < len(lines):
@@ -90,7 +87,7 @@ def transform_comments_to_print(
             continue
 
         line_comments = comments_by_line[line_num]
-        c_start, c_end, c_str = line_comments[0]
+        c_start, _c_end, c_str = line_comments[0]
         prefix = line[:c_start]
 
         if prefix.strip() == "":
@@ -109,14 +106,14 @@ def transform_comments_to_print(
 
             indent = prefix
             # Group contiguous standalone comments with the same indentation
-            block_comments: List[str] = []
+            block_comments: list[str] = []
             cur_idx = i
             while cur_idx < len(lines):
                 c_lineno = cur_idx + 1
                 if c_lineno not in comments_by_line:
                     break
                 c_list = comments_by_line[c_lineno]
-                c_s, c_e, c_text = c_list[0]
+                c_s, _c_e, c_text = c_list[0]
                 c_pfx = lines[cur_idx][:c_s]
                 if c_pfx != indent:
                     break
@@ -129,7 +126,7 @@ def transform_comments_to_print(
             chunks = _chunk_text(combined_text)
 
             for chunk in chunks:
-                out_lines.append(f"{indent}print({repr(chunk)})\n")
+                out_lines.append(f"{indent}print({chunk!r})\n")
 
             # Pad with empty lines to strictly preserve line count
             lines_consumed = len(block_comments)
@@ -151,13 +148,13 @@ def transform_comments_to_print(
             # If compound statement (e.g. 'if cond:', 'while cond:', 'def foo():')
             if code_prefix.endswith(":"):
                 for chunk in chunks:
-                    out_lines.append(f"{indent}print({repr(chunk)})\n")
+                    out_lines.append(f"{indent}print({chunk!r})\n")
                 out_lines.append(code_prefix + "\n")
             else:
                 # Simple statement: place print first via semicolon to preserve line number
                 # and ensure statement is also executed
                 unindented_code = code_prefix[len(indent) :]
-                print_stmts = "; ".join(f"print({repr(c)})" for c in chunks)
+                print_stmts = "; ".join(f"print({c!r})" for c in chunks)
                 out_lines.append(f"{indent}{print_stmts}; {unindented_code}\n")
 
             i += 1

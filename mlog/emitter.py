@@ -4,11 +4,9 @@ Pass 1: Computes instruction offsets and records label positions.
 Pass 2: Resolves label references in jumps to numeric instruction indices.
 """
 
-from typing import Dict, List, Tuple
 
 from .errors import CompileError
 from .ir import IRJump, IRLabel, IRNode, IROp, IRRaw, IRSet
-
 
 # Mindustry processor limits (from Mindustry source specifications)
 MAX_INSTRUCTIONS = 1000
@@ -18,12 +16,12 @@ MAX_JUMPS = 500
 class Emitter:
     """Emits vanilla mlog from IR with 2-pass label resolution."""
 
-    def __init__(self, ir_instructions: List[IRNode]):
+    def __init__(self, ir_instructions: list[IRNode]):
         self.ir_instructions = ir_instructions
-        self.label_table: Dict[str, int] = {}
-        self.emitted_lines: List[str] = []
+        self.label_table: dict[str, int] = {}
+        self.emitted_lines: list[str] = []
 
-    def pass1_build_labels(self) -> Dict[str, int]:
+    def pass1_build_labels(self) -> dict[str, int]:
         """Pass 1: Build the label table and verify no duplicate labels."""
         self.label_table.clear()
         address = 0
@@ -47,7 +45,7 @@ class Emitter:
                 address += 1
         return self.label_table
 
-    def pass2_emit(self) -> List[str]:
+    def pass2_emit(self) -> list[str]:
         """Pass 2: Resolve labels and emit canonical vanilla mlog lines."""
         self.emitted_lines.clear()
         emitted = self.emitted_lines
@@ -123,7 +121,7 @@ class Emitter:
         return self.emitted_lines
 
 
-    def emit(self) -> Tuple[str, Dict[str, int]]:
+    def emit(self) -> tuple[str, dict[str, int]]:
         """Run both passes and return (mlog_text, label_table)."""
         self.pass1_build_labels()
         lines = self.pass2_emit()

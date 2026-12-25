@@ -1,6 +1,7 @@
 """Exceptions for the Mindustry Logic (mlog) Decompiler."""
 
 from typing import Optional
+
 from ..errors import SourceLocation
 
 
@@ -16,9 +17,7 @@ class DecompileError(Exception):
 
 class MlogParseError(DecompileError):
     """Raised when mlog text fails lexical or grammar parsing."""
-    pass
 
 
 class CFGError(DecompileError):
     """Raised when Control Flow Graph reconstruction encounters invalid control flow."""
-    pass

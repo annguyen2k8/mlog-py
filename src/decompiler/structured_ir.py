@@ -4,12 +4,13 @@ Represents recovered structured program constructs (If, While, Break, Continue, 
 Instruction, Unstructured) independent of high-level expression synthesis or variable analysis.
 """
 
+import keyword
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Optional
 
 from .instruction import MlogInstruction
-import keyword
+
 
 def is_python_keyword(name: str) -> bool:
     """Check if name is a Python reserved keyword or literal that cannot be assigned to."""
@@ -24,7 +25,6 @@ from .semantics import (
     parse_mlog_float,
     quote_string_literal,
 )
-
 
 # Mapping of Mindustry logic comparison operators to Python operators
 CMP_TO_PY = {
@@ -54,9 +54,7 @@ def is_compiler_temporary(name: str) -> bool:
         return True
     if name.startswith("*tmp"):
         return True
-    if name.startswith("_tmp") and (len(name) <= 5 or name[4:].isdigit()):
-        return True
-    return False
+    return name.startswith("_tmp") and (len(name) <= 5 or name[4:].isdigit())
 
 
 def is_zero_operand(token: str) -> bool:
@@ -73,8 +71,8 @@ def is_canonical_zero_operand(token: str) -> bool:
 def format_control_operand(
     arg_idx: int,
     arg: str,
-    defined_variables: Optional[Set[str]],
-    args: Tuple[str, ...],
+    defined_variables: Optional[set[str]],
+    args: tuple[str, ...],
 ) -> str:
     """Format a generic control operand while preserving noncanonical zero spellings."""
     if arg_idx >= 2 and arg != "0" and is_zero_operand(arg):
@@ -134,7 +132,7 @@ def condition_to_python(cond: str, a: str, b: str, invert: bool = False) -> str:
     return f"{a_py} {py_op} {b_py}"
 
 
-ALIGN_TOKEN_TO_ENUM: Dict[str, str] = {
+ALIGN_TOKEN_TO_ENUM: dict[str, str] = {
     "@center": "Align.CENTER",
     "@top": "Align.TOP",
     "@bottom": "Align.BOTTOM",
@@ -158,7 +156,7 @@ ALIGN_TOKEN_TO_ENUM: Dict[str, str] = {
 
 def format_jump_arguments(
     instr: MlogInstruction,
-    defined_variables: Optional[Set[str]] = None,
+    defined_variables: Optional[set[str]] = None,
 ) -> str:
     """Render mlog jump operands as Python DSL arguments.
 
@@ -176,7 +174,7 @@ def format_jump_arguments(
 
 def instruction_to_python(
     instr: MlogInstruction,
-    defined_variables: Optional[Set[str]] = None,
+    defined_variables: Optional[set[str]] = None,
 ) -> str:
     """Convert an MlogInstruction into a Python DSL statement string without expression synthesis."""
     op = instr.opcode
@@ -626,15 +624,14 @@ class StructuredNode(ABC):
     @abstractmethod
     def to_python(self, indent: int = 0) -> str:
         """Render this node as Python source code with the given indentation level."""
-        pass
 
 
 @dataclass
 class InstructionNode(StructuredNode):
     """Wraps an mlog instruction executed linearly."""
     instruction: MlogInstruction
-    source_addresses: List[int] = field(default_factory=list)
-    defined_variables: Optional[Set[str]] = None
+    source_addresses: list[int] = field(default_factory=list)
+    defined_variables: Optional[set[str]] = None
 
     def __post_init__(self):
         if not self.source_addresses and self.instruction is not None:
@@ -648,7 +645,7 @@ class InstructionNode(StructuredNode):
 @dataclass
 class PassNode(StructuredNode):
     """Represents an empty branch ('pass')."""
-    source_addresses: List[int] = field(default_factory=list)
+    source_addresses: list[int] = field(default_factory=list)
 
     def to_python(self, indent: int = 0) -> str:
         prefix = "    " * indent
@@ -659,7 +656,7 @@ class PassNode(StructuredNode):
 class BreakNode(StructuredNode):
     """Represents a 'break' statement targeting the innermost loop."""
     loop_id: Optional[int] = None
-    source_addresses: List[int] = field(default_factory=list)
+    source_addresses: list[int] = field(default_factory=list)
 
     def to_python(self, indent: int = 0) -> str:
         prefix = "    " * indent
@@ -670,7 +667,7 @@ class BreakNode(StructuredNode):
 class ContinueNode(StructuredNode):
     """Represents a 'continue' statement targeting the innermost loop header."""
     loop_id: Optional[int] = None
-    source_addresses: List[int] = field(default_factory=list)
+    source_addresses: list[int] = field(default_factory=list)
 
     def to_python(self, indent: int = 0) -> str:
         prefix = "    " * indent
@@ -682,7 +679,7 @@ class AssignNode(StructuredNode):
     """Represents a variable assignment: target = value"""
     target: str
     value: Any  # Expr
-    source_addresses: List[int] = field(default_factory=list)
+    source_addresses: list[int] = field(default_factory=list)
 
     def to_python(self, indent: int = 0) -> str:
         prefix = "    " * indent
@@ -696,7 +693,7 @@ class AssignNode(StructuredNode):
 class ExprStmtNode(StructuredNode):
     """Represents an expression statement (e.g. function call)."""
     expr: Any  # Expr
-    source_addresses: List[int] = field(default_factory=list)
+    source_addresses: list[int] = field(default_factory=list)
 
     def to_python(self, indent: int = 0) -> str:
         prefix = "    " * indent
@@ -708,11 +705,11 @@ class ExprStmtNode(StructuredNode):
 class IfNode(StructuredNode):
     """Represents an if / elif / else statement."""
     condition_str: str
-    then_body: List[StructuredNode] = field(default_factory=list)
-    else_body: List[StructuredNode] = field(default_factory=list)
+    then_body: list[StructuredNode] = field(default_factory=list)
+    else_body: list[StructuredNode] = field(default_factory=list)
     is_elif: bool = False
     condition_expr: Optional[Any] = None
-    source_addresses: List[int] = field(default_factory=list)
+    source_addresses: list[int] = field(default_factory=list)
     # When this IfNode was created from a conditional jump inside an enclosing
     # then-body that targets the enclosing if's else entry, records that entry
     # address so the caller can merge the condition instead of dropping the edge.
@@ -756,10 +753,10 @@ class IfNode(StructuredNode):
 class WhileNode(StructuredNode):
     """Represents a while loop."""
     condition_str: str
-    body: List[StructuredNode] = field(default_factory=list)
+    body: list[StructuredNode] = field(default_factory=list)
     loop_id: Optional[int] = None
     condition_expr: Optional[Any] = None
-    source_addresses: List[int] = field(default_factory=list)
+    source_addresses: list[int] = field(default_factory=list)
 
     @property
     def condition_text(self) -> str:
@@ -787,9 +784,9 @@ class UnstructuredNode(StructuredNode):
     Preserves exact semantics through raw jumps / labels / comments without guessing.
     """
     reason: str
-    instructions: List[MlogInstruction] = field(default_factory=list)
-    source_addresses: List[int] = field(default_factory=list)
-    defined_variables: Optional[Set[str]] = None
+    instructions: list[MlogInstruction] = field(default_factory=list)
+    source_addresses: list[int] = field(default_factory=list)
+    defined_variables: Optional[set[str]] = None
 
     def __post_init__(self):
         if not self.source_addresses and self.instructions:
@@ -810,11 +807,11 @@ class UnstructuredNode(StructuredNode):
 @dataclass
 class StructuredProgram:
     """Represents the complete structured program."""
-    body: List[StructuredNode] = field(default_factory=list)
+    body: list[StructuredNode] = field(default_factory=list)
     is_fully_structured: bool = True
-    unstructured_reasons: List[str] = field(default_factory=list)
-    instruction_by_address: Dict[int, MlogInstruction] = field(default_factory=dict)
-    defined_variables: Optional[Set[str]] = None
+    unstructured_reasons: list[str] = field(default_factory=list)
+    instruction_by_address: dict[int, MlogInstruction] = field(default_factory=dict)
+    defined_variables: Optional[set[str]] = None
 
     def to_python(self, debug: bool = False, *, content_aware: bool = False) -> str:
         """Render the structured program into valid Python DSL code."""
@@ -848,7 +845,7 @@ class StructuredProgram:
         debug: bool = False,
         *,
         content_aware: bool = False,
-    ) -> Tuple[str, Any]:
+    ) -> tuple[str, Any]:
         """Render Python DSL code and return associated SourceMap."""
         from .sourcemap import SourceMapEmitter
         return SourceMapEmitter(

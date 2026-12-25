@@ -4,7 +4,6 @@ Parses canonical Mindustry Logic (mlog) source text into a strongly-typed sequen
 of MlogInstruction objects, enforcing processor limits and grammar rules.
 """
 
-from typing import List, Tuple
 
 from ..errors import SourceLocation
 from ..validator import (
@@ -20,13 +19,13 @@ from .instruction import MlogInstruction
 
 def tokenize_mlog_line_with_loc(
     line: str, line_no: int, filename: str = "<stdin>"
-) -> List[Tuple[str, int]]:
+) -> list[tuple[str, int]]:
     """Tokenize a single mlog line honoring string literals with escape sequences.
 
     Returns a list of (token_string, col_offset) tuples (1-indexed col).
     Raises MlogParseError on unterminated strings.
     """
-    tokens: List[Tuple[str, int]] = []
+    tokens: list[tuple[str, int]] = []
     i = 0
     n = len(line)
 
@@ -82,7 +81,7 @@ class MlogParser:
     def __init__(self, filename: str = "<stdin>"):
         self.filename = filename
 
-    def parse(self, text: str) -> List[MlogInstruction]:
+    def parse(self, text: str) -> list[MlogInstruction]:
         """Parse mlog text into a sequence of MlogInstruction objects.
 
         Raises MlogParseError on invalid opcodes, incorrect argument counts,
@@ -92,7 +91,7 @@ class MlogParser:
         normalized = text.replace("\r\n", "\n").replace("\r", "\n")
         lines = normalized.split("\n")
 
-        instructions: List[MlogInstruction] = []
+        instructions: list[MlogInstruction] = []
         jump_count = 0
 
         for line_no, line in enumerate(lines, start=1):
@@ -206,6 +205,6 @@ class MlogParser:
         return instructions
 
 
-def parse_mlog(text: str, filename: str = "<stdin>") -> List[MlogInstruction]:
+def parse_mlog(text: str, filename: str = "<stdin>") -> list[MlogInstruction]:
     """Convenience function to parse mlog text into MlogInstruction list."""
     return MlogParser(filename=filename).parse(text)

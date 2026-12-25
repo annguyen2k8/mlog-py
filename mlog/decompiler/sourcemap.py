@@ -5,14 +5,14 @@ MLog source -> MlogInstruction -> CFG -> Structured IR -> Expression IR -> Funct
 Provides bidirectional lookup (Python <-> MLog), debug mode formatting, and deterministic JSON export.
 """
 
-from dataclasses import dataclass, field
 import json
-from typing import Any, Dict, List, Optional, Set, Tuple
+from dataclasses import dataclass, field
+from typing import Any, Optional
 
 from .instruction import MlogInstruction
 
 
-def format_mlog_address_comment(addresses: List[int]) -> str:
+def format_mlog_address_comment(addresses: list[int]) -> str:
     """Format a list of mlog instruction addresses into a clean debug comment.
 
     Examples:
@@ -23,7 +23,7 @@ def format_mlog_address_comment(addresses: List[int]) -> str:
     if not addresses:
         return ""
     sorted_addrs = sorted(set(addresses))
-    ranges: List[str] = []
+    ranges: list[str] = []
     start = sorted_addrs[0]
     end = start
 
@@ -46,7 +46,7 @@ class MlogSourceLocation:
     column: int = 1
     raw_text: str = ""
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "address": self.address,
             "line": self.line,
@@ -61,31 +61,31 @@ class SourceMapping:
     python_line: int
     python_end_line: int
     node_type: str
-    mlog_addresses: List[int] = field(default_factory=list)
-    instructions: List[str] = field(default_factory=list)
-    source_lines: List[int] = field(default_factory=list)
+    mlog_addresses: list[int] = field(default_factory=list)
+    instructions: list[str] = field(default_factory=list)
+    source_lines: list[int] = field(default_factory=list)
     description: Optional[str] = None
     ir_node: Optional[Any] = None
     is_coarse: bool = False
 
     @property
-    def address_range(self) -> Optional[Tuple[int, int]]:
+    def address_range(self) -> Optional[tuple[int, int]]:
         """Return (min_addr, max_addr) if addresses exist, else None."""
         if not self.mlog_addresses:
             return None
         return (min(self.mlog_addresses), max(self.mlog_addresses))
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Convert mapping to JSON-serializable dictionary."""
-        res: Dict[str, Any] = {
+        res: dict[str, Any] = {
             "python_line": self.python_line,
             "python_end_line": self.python_end_line,
             "node_type": self.node_type,
-            "mlog_addresses": sorted(list(set(self.mlog_addresses))),
+            "mlog_addresses": sorted(set(self.mlog_addresses)),
             "instructions": list(self.instructions),
         }
         if self.source_lines:
-            res["source_lines"] = sorted(list(set(self.source_lines)))
+            res["source_lines"] = sorted(set(self.source_lines))
         if self.address_range is not None:
             res["address_range"] = [self.address_range[0], self.address_range[1]]
         if self.description:
@@ -99,16 +99,16 @@ class SourceMapping:
 class SourceMap:
     """Bidirectional provenance mapping between generated Python code and original MLog instructions."""
     version: str = "1.0"
-    mappings: List[SourceMapping] = field(default_factory=list)
-    instruction_by_address: Dict[int, MlogInstruction] = field(default_factory=dict)
+    mappings: list[SourceMapping] = field(default_factory=list)
+    instruction_by_address: dict[int, MlogInstruction] = field(default_factory=dict)
 
     def add_mapping(self, mapping: SourceMapping):
         """Register a new statement mapping."""
         self.mappings.append(mapping)
 
-    def python_to_mlog(self, python_line: int) -> List[int]:
+    def python_to_mlog(self, python_line: int) -> list[int]:
         """Return sorted unique mlog instruction addresses for the given Python line number."""
-        addrs: Set[int] = set()
+        addrs: set[int] = set()
         for m in self.mappings:
             if m.python_line <= python_line <= m.python_end_line:
                 addrs.update(m.mlog_addresses)
@@ -128,21 +128,21 @@ class SourceMap:
             return min(stmt_matching, key=lambda m: len(m.mlog_addresses)).python_line
         return min(matching, key=lambda m: len(m.mlog_addresses)).python_line
 
-    def mlog_to_python_lines(self, mlog_address: int) -> List[int]:
+    def mlog_to_python_lines(self, mlog_address: int) -> list[int]:
         """Return all Python line numbers associated with an mlog instruction address."""
-        lines: Set[int] = set()
+        lines: set[int] = set()
         for m in self.mappings:
             if mlog_address in m.mlog_addresses:
                 lines.add(m.python_line)
         return sorted(lines)
 
-    def mapped_addresses(self, include_coarse: bool = True) -> List[int]:
+    def mapped_addresses(self, include_coarse: bool = True) -> list[int]:
         """Return sorted mlog addresses with a provenance mapping.
 
         Set ``include_coarse`` to False to ignore container mappings such as
         ``FunctionDef`` ranges and the function-table preamble.
         """
-        addrs: Set[int] = set()
+        addrs: set[int] = set()
         for m in self.mappings:
             if include_coarse or not m.is_coarse:
                 addrs.update(m.mlog_addresses)
@@ -152,12 +152,12 @@ class SourceMap:
         self,
         total_instructions: int,
         include_coarse: bool = True,
-    ) -> List[int]:
+    ) -> list[int]:
         """Return addresses in ``[0, total_instructions)`` without a mapping."""
         mapped = set(self.mapped_addresses(include_coarse=include_coarse))
         return [addr for addr in range(total_instructions) if addr not in mapped]
 
-    def coverage_summary(self, total_instructions: int) -> Dict[str, Any]:
+    def coverage_summary(self, total_instructions: int) -> dict[str, Any]:
         """Report address-level and statement-level coverage separately."""
         address_mapped = len(self.mapped_addresses(include_coarse=True))
         statement_mapped = len(self.mapped_addresses(include_coarse=False))
@@ -183,20 +183,20 @@ class SourceMap:
                 return m
         return None
 
-    def get_mappings_by_mlog_address(self, mlog_address: int) -> List[SourceMapping]:
+    def get_mappings_by_mlog_address(self, mlog_address: int) -> list[SourceMapping]:
         """Get all mappings referencing the specified mlog instruction address."""
         return [m for m in self.mappings if mlog_address in m.mlog_addresses]
 
-    def get_instructions_for_python_line(self, python_line: int) -> List[MlogInstruction]:
+    def get_instructions_for_python_line(self, python_line: int) -> list[MlogInstruction]:
         """Get original MlogInstruction objects associated with a Python line."""
         addrs = self.python_to_mlog(python_line)
         return [self.instruction_by_address[a] for a in addrs if a in self.instruction_by_address]
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Export source map as deterministic, serializable dictionary."""
-        p_to_m: Dict[str, List[int]] = {}
-        p_to_m_sets: Dict[str, Set[int]] = {}
-        m_to_p: Dict[str, int] = {}
+        p_to_m: dict[str, list[int]] = {}
+        p_to_m_sets: dict[str, set[int]] = {}
+        m_to_p: dict[str, int] = {}
 
         # Sort mappings by python_line
         sorted_mappings = sorted(self.mappings, key=lambda m: (m.python_line, m.python_end_line))
@@ -229,8 +229,8 @@ class SourceMap:
     @classmethod
     def from_dict(
         cls,
-        data: Dict[str, Any],
-        instruction_by_address: Optional[Dict[int, MlogInstruction]] = None,
+        data: dict[str, Any],
+        instruction_by_address: Optional[dict[int, MlogInstruction]] = None,
     ) -> "SourceMap":
         """Reconstruct a SourceMap from a dictionary."""
         sm = cls(
@@ -255,7 +255,7 @@ class SourceMap:
     def from_json(
         cls,
         json_str: str,
-        instruction_by_address: Optional[Dict[int, MlogInstruction]] = None,
+        instruction_by_address: Optional[dict[int, MlogInstruction]] = None,
     ) -> "SourceMap":
         """Reconstruct a SourceMap from a JSON string."""
         data = json.loads(json_str)
@@ -267,15 +267,15 @@ class SourceMapEmitter:
 
     def __init__(
         self,
-        instruction_by_address: Optional[Dict[int, MlogInstruction]] = None,
+        instruction_by_address: Optional[dict[int, MlogInstruction]] = None,
         debug: bool = False,
         content_aware: bool = False,
     ):
         self.instruction_by_address = instruction_by_address or {}
         self.debug = debug
         self.content_aware = content_aware
-        self.lines: List[str] = []
-        self.mappings: List[SourceMapping] = []
+        self.lines: list[str] = []
+        self.mappings: list[SourceMapping] = []
 
     def current_line(self) -> int:
         return len(self.lines) + 1
@@ -283,15 +283,15 @@ class SourceMapEmitter:
     def emit_line(self, line: str):
         self.lines.append(line)
 
-    def _get_instructions_text(self, addrs: List[int]) -> List[str]:
+    def _get_instructions_text(self, addrs: list[int]) -> list[str]:
         return [
             self.instruction_by_address[a].raw_text
             for a in sorted(set(addrs))
             if a in self.instruction_by_address and hasattr(self.instruction_by_address[a], "raw_text")
         ]
 
-    def _get_source_lines(self, addrs: List[int]) -> List[int]:
-        res: List[int] = []
+    def _get_source_lines(self, addrs: list[int]) -> list[int]:
+        res: list[int] = []
         for a in sorted(set(addrs)):
             if a in self.instruction_by_address:
                 inst = self.instruction_by_address[a]
@@ -305,7 +305,7 @@ class SourceMapEmitter:
         end_line: int,
         node_type: str,
         node: Any,
-        explicit_addrs: Optional[List[int]] = None,
+        explicit_addrs: Optional[list[int]] = None,
         is_coarse: bool = False,
     ):
         addrs = explicit_addrs if explicit_addrs is not None else getattr(node, "source_addresses", [])
@@ -313,7 +313,7 @@ class SourceMapEmitter:
             python_line=start_line,
             python_end_line=end_line,
             node_type=node_type,
-            mlog_addresses=sorted(list(set(addrs))),
+            mlog_addresses=sorted(set(addrs)),
             instructions=self._get_instructions_text(addrs),
             source_lines=self._get_source_lines(addrs),
             ir_node=node,
@@ -323,6 +323,7 @@ class SourceMapEmitter:
 
     def emit_node(self, node: Any, indent: int = 0):
         prefix = "    " * indent
+        from .function_ir import CallNode, FunctionDef, ReturnNode
         from .structured_ir import (
             AssignNode,
             BreakNode,
@@ -336,7 +337,6 @@ class SourceMapEmitter:
             format_jump_arguments,
             instruction_to_python,
         )
-        from .function_ir import CallNode, FunctionDef, ReturnNode
 
         addrs = getattr(node, "source_addresses", [])
 
@@ -504,10 +504,10 @@ class SourceMapEmitter:
             if hasattr(node, "to_python"):
                 self.emit_line(node.to_python(indent))
             else:
-                self.emit_line(f"{prefix}{str(node)}")
+                self.emit_line(f"{prefix}{node!s}")
             self._record_mapping(line_no, line_no, node.__class__.__name__, node)
 
-    def emit_program(self, program: Any) -> Tuple[str, SourceMap]:
+    def emit_program(self, program: Any) -> tuple[str, SourceMap]:
         """Emit complete program with source mappings."""
         from .content_resolver import content_aware_render_context, is_content_shadowed
         from .dsl_symbols import (
@@ -540,7 +540,7 @@ class SourceMapEmitter:
         )
         return code, source_map
 
-    def _emit_program_body(self, program: Any, FunctionProgram: Any) -> Tuple[str, SourceMap]:
+    def _emit_program_body(self, program: Any, FunctionProgram: Any) -> tuple[str, SourceMap]:
         self._emit_body_nodes(program, FunctionProgram)
         code = "\n".join(self.lines) + "\n"
         source_map = SourceMap(

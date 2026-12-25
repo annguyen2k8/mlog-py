@@ -4,52 +4,49 @@ import ast
 import difflib
 import math
 import re
-from typing import Any, Callable, List, Optional, Set, Tuple, Union
+from typing import Any, Callable, Optional, Union
 
+from .allocator import MemoryBlockAllocator
+from .constants import NamedConstantRegistry
 from .content import ContentDef, ContentType
 from .errors import CompileError, SourceLocation
 from .ir import IRJump, IRLabel, IRNode, IROp, IRRaw, IRSet
 from .mlog_registry import (
-    BaseRegistry,
+    BUILTIN_VARIABLES_DATA,
     ENUM_CLASS_TO_REGISTRY,
     REG_ALIGN,
     REG_CONDITIONS,
     REG_CONTROL_PROPERTIES,
+    REG_CUTSCENE_ACTIONS,
     REG_DRAW_TYPES,
+    REG_FETCH_TYPES,
+    REG_LOGIC_FX,
     REG_LOGIC_OPS,
+    REG_LOGIC_RULES,
     REG_LOOKUP_TYPES,
+    REG_MARKER_CONTROLS,
+    REG_MARKER_TYPES,
+    REG_MESSAGE_TYPES,
+    REG_QUERY_SHAPES,
+    REG_QUERY_TYPES,
     REG_RADAR_SORTS,
     REG_RADAR_TARGETS,
     REG_SENSOR_PROPERTIES,
+    REG_STATUS_EFFECTS,
+    REG_TEAMS,
+    REG_TILE_LAYERS,
     REG_UNIT_CONTROL,
     REG_UNIT_TYPES,
-    REG_TILE_LAYERS,
-    REG_QUERY_SHAPES,
-    REG_QUERY_TYPES,
-    REG_STATUS_EFFECTS,
-    REG_FETCH_TYPES,
-    REG_LOGIC_RULES,
     REG_WEATHERS,
-    REG_LOGIC_FX,
-    REG_MESSAGE_TYPES,
-    REG_CUTSCENE_ACTIONS,
-    REG_MARKER_TYPES,
-    REG_MARKER_CONTROLS,
-    REG_TEAMS,
-    BUILTIN_VARIABLES_DATA,
+    BaseRegistry,
     to_snake,
 )
-from .allocator import MemoryBlockAllocator
-from .constants import NamedConstantRegistry
 from .parser import (
-    CONTENT_COLLECTION_NAMES,
     get_loc,
     parse_and_validate,
     resolve_content_attr_chain,
     scan_module_imports,
 )
-
-
 
 BIN_OP_MAP = {
     ast.Add: "add",
@@ -83,7 +80,7 @@ AUG_ASSIGN_OPS = {
 
 BITWISE_BIN_OPS = frozenset((ast.BitAnd, ast.BitOr, ast.BitXor, ast.LShift, ast.RShift))
 # Precomputed immutable temporary register names to avoid per-temp f-string allocations.
-_TMP_NAMES: Tuple[str, ...] = tuple(f"__tmp{i}" for i in range(512))
+_TMP_NAMES: tuple[str, ...] = tuple(f"__tmp{i}" for i in range(512))
 _STR_NEEDS_ESCAPE_SEARCH = re.compile(r'[\r\n\\"]').search
 _BASE_ARRAY_CTOR_NAMES = frozenset({"Array", "LocalArray", "BlockArray"})
 
@@ -94,7 +91,7 @@ MAX_SAFE_INT = (1 << 53) - 1  # 9007199254740991
 MIN_SAFE_INT = -MAX_SAFE_INT   # -9007199254740991
 
 
-def _extract_const_val(node: ast.AST) -> Tuple[bool, object]:
+def _extract_const_val(node: ast.AST) -> tuple[bool, object]:
     """Extract constant literal value from an AST node if it is a pure constant literal.
     Supports ast.Constant, as well as literal signed numbers (ast.UnaryOp with USub/UAdd).
     """
@@ -353,7 +350,7 @@ class RawValue:
         return self.val
 
 
-def _parse_array_call(compiler: "Compiler", call: ast.Call, loc: SourceLocation) -> Tuple[str, int, str]:
+def _parse_array_call(compiler: "Compiler", call: ast.Call, loc: SourceLocation) -> tuple[str, int, str]:
     """Parse and validate arguments to Array(block, size, dtype=...) or Array(block, size=..., dtype=...)."""
     block_node = None
     size_node = None
@@ -424,14 +421,12 @@ def _is_local_array_constructor(func_node: ast.AST) -> bool:
         func_node = func_node.value
     if isinstance(func_node, ast.Name) and func_node.id == "LocalArray":
         return True
-    if isinstance(func_node, ast.Attribute) and func_node.attr == "LocalArray":
-        return True
-    return False
+    return isinstance(func_node, ast.Attribute) and func_node.attr == "LocalArray"
 
 
 def _parse_local_array_call(
     compiler: "Compiler", call: ast.Call, loc: SourceLocation, caller_name: str = "LocalArray"
-) -> Tuple[int, str, Optional[ast.AST]]:
+) -> tuple[int, str, Optional[ast.AST]]:
     """Parse and validate arguments to LocalArray(size, default=..., dtype=...)."""
     size_node = None
     default_node = None
@@ -511,14 +506,12 @@ def _is_block_array_constructor(func_node: ast.AST) -> bool:
         func_node = func_node.value
     if isinstance(func_node, ast.Name) and func_node.id == "BlockArray":
         return True
-    if isinstance(func_node, ast.Attribute) and func_node.attr == "BlockArray":
-        return True
-    return False
+    return isinstance(func_node, ast.Attribute) and func_node.attr == "BlockArray"
 
 
 def _parse_block_array_call(
     compiler: "Compiler", call: ast.Call, loc: SourceLocation, caller_name: str = "BlockArray"
-) -> Tuple[str, int, str]:
+) -> tuple[str, int, str]:
     """Parse and validate arguments to BlockArray(block, size, dtype=...)."""
     block_node = None
     size_node = None
@@ -602,7 +595,7 @@ def _parse_block_array_call(
 
 def _parse_beta_array_call(
     compiler: "Compiler", call: ast.Call, loc: SourceLocation
-) -> Tuple[str, Any]:
+) -> tuple[str, Any]:
     """Parse and validate arguments to beta.Array(...), dispatching to either LocalArray or BlockArray."""
     valid_kwargs = {"block", "size", "dtype", "default"}
     for kw in call.keywords:
@@ -624,9 +617,9 @@ def _parse_beta_array_call(
             compiler.error(f"Array size must be a positive integer literal, got {first_arg.value!r}", first_arg)
         elif isinstance(first_arg, ast.Constant) and isinstance(first_arg.value, str):
             is_block = True
-        elif _get_literal_int(first_arg) is not None:
-            is_block = False
-        elif isinstance(first_arg, ast.UnaryOp) and isinstance(first_arg.op, ast.USub):
+        elif _get_literal_int(first_arg) is not None or (
+            isinstance(first_arg, ast.UnaryOp) and isinstance(first_arg.op, ast.USub)
+        ):
             is_block = False
         else:
             compiler.error("Array() first argument must be a string (block name) or integer (size)", first_arg)
@@ -704,7 +697,7 @@ class ConstantFolder(ast.NodeTransformer):
         self.filename = filename
         self.constant_registry = constant_registry
 
-    def _fold_stmts(self, stmts: List[ast.stmt]) -> None:
+    def _fold_stmts(self, stmts: list[ast.stmt]) -> None:
         for i, stmt in enumerate(stmts):
             folded = self._fold_stmt(stmt)
             if folded is not stmt:
@@ -818,8 +811,11 @@ class ConstantFolder(ast.NodeTransformer):
         return node
 
     def _fold_attribute(self, node: ast.Attribute) -> ast.expr:
-        if type(node.value) is ast.Name and self.constant_registry is not None:
-            if self.constant_registry.has_namespace(node.value.id):
+        if (
+            type(node.value) is ast.Name
+            and self.constant_registry is not None
+            and self.constant_registry.has_namespace(node.value.id)
+        ):
                 val = self.constant_registry.get_value(node.value.id, node.attr)
                 if val is not None:
                     return _make_const_node(val, node)
@@ -873,19 +869,25 @@ class ConstantFolder(ast.NodeTransformer):
             return node
 
         # Ensure safe integer ranges (IEEE-754 double precision in Mindustry runtime)
-        if isinstance(v1, int) and not isinstance(v1, bool):
-            if v1 < MIN_SAFE_INT or v1 > MAX_SAFE_INT:
-                return node
-        if isinstance(v2, int) and not isinstance(v2, bool):
-            if v2 < MIN_SAFE_INT or v2 > MAX_SAFE_INT:
-                return node
+        if (
+            isinstance(v1, int)
+            and not isinstance(v1, bool)
+            and (v1 < MIN_SAFE_INT or v1 > MAX_SAFE_INT)
+        ):
+            return node
+        if (
+            isinstance(v2, int)
+            and not isinstance(v2, bool)
+            and (v2 < MIN_SAFE_INT or v2 > MAX_SAFE_INT)
+        ):
+            return node
 
         res = None
         op_t = type(node.op)
 
         # Arithmetic & String
         if op_t is ast.Add:
-            if isinstance(v1, (int, float)) and isinstance(v2, (int, float)) and not isinstance(v1, bool) and not isinstance(v2, bool):
+            if isinstance(v1, (int, float)) and isinstance(v2, (int, float)) and not isinstance(v1, bool) and not isinstance(v2, bool):  # noqa: SIM114 - keep separate to preserve correlated mypy narrowing on v1 + v2
                 res = v1 + v2
             elif isinstance(v1, str) and isinstance(v2, str):
                 res = v1 + v2
@@ -896,17 +898,27 @@ class ConstantFolder(ast.NodeTransformer):
             if isinstance(v1, (int, float)) and isinstance(v2, (int, float)) and not isinstance(v1, bool) and not isinstance(v2, bool):
                 res = v1 * v2
         elif op_t is ast.Div:
-            if isinstance(v1, (int, float)) and isinstance(v2, (int, float)) and not isinstance(v1, bool) and not isinstance(v2, bool):
-                if v2 != 0:
-                    res = float(v1) / float(v2)
+            if (
+                isinstance(v1, (int, float))
+                and isinstance(v2, (int, float))
+                and not isinstance(v1, bool)
+                and not isinstance(v2, bool)
+                and v2 != 0
+            ):
+                res = float(v1) / float(v2)
         elif op_t is ast.FloorDiv:
-            if isinstance(v1, (int, float)) and isinstance(v2, (int, float)) and not isinstance(v1, bool) and not isinstance(v2, bool):
-                if v2 != 0:
-                    res = v1 // v2
-                    if isinstance(v1, int) and isinstance(v2, int):
-                        res = int(res)
-                    else:
-                        res = float(res)
+            if (
+                isinstance(v1, (int, float))
+                and isinstance(v2, (int, float))
+                and not isinstance(v1, bool)
+                and not isinstance(v2, bool)
+                and v2 != 0
+            ):
+                res = v1 // v2
+                if isinstance(v1, int) and isinstance(v2, int):
+                    res = int(res)
+                else:
+                    res = float(res)
         elif op_t is ast.Mod:
             if isinstance(v1, (int, float)) and isinstance(v2, (int, float)) and not isinstance(v1, bool) and not isinstance(v2, bool):
                 if v2 == 0:
@@ -937,17 +949,24 @@ class ConstantFolder(ast.NodeTransformer):
                 except ValueError:
                     return node
         elif op_t is ast.Pow:
-            if isinstance(v1, (int, float)) and isinstance(v2, (int, float)) and not isinstance(v1, bool) and not isinstance(v2, bool):
-                if not (v1 == 0 and v2 <= 0) and not (v1 < 0 and not isinstance(v2, int)) and abs(v2) <= 100:
-                    try:
-                        calc = v1 ** v2
-                        if not isinstance(calc, complex):
-                            if isinstance(v1, int) and isinstance(v2, int) and v2 >= 0:
-                                res = int(calc)
-                            else:
-                                res = float(calc)
-                    except Exception:
-                        pass
+            if (
+                isinstance(v1, (int, float))
+                and isinstance(v2, (int, float))
+                and not isinstance(v1, bool)
+                and not isinstance(v2, bool)
+                and not (v1 == 0 and v2 <= 0)
+                and not (v1 < 0 and not isinstance(v2, int))
+                and abs(v2) <= 100
+            ):
+                try:
+                    calc = v1 ** v2
+                    if not isinstance(calc, complex):
+                        if isinstance(v1, int) and isinstance(v2, int) and v2 >= 0:
+                            res = int(calc)
+                        else:
+                            res = float(calc)
+                except (OverflowError, ZeroDivisionError, ValueError):  # skip folding on numeric error
+                    pass
         elif op_t is ast.BitAnd:
             if isinstance(v1, int) and isinstance(v2, int):
                 res = v1 & v2
@@ -964,21 +983,33 @@ class ConstantFolder(ast.NodeTransformer):
                 if isinstance(v1, bool) and isinstance(v2, bool):
                     res = bool(res)
         elif op_t is ast.LShift:
-            if isinstance(v1, int) and isinstance(v2, int) and not isinstance(v1, bool) and not isinstance(v2, bool):
-                if 0 <= v2 < 64:
-                    res = v1 << v2
-        elif op_t is ast.RShift:
-            if isinstance(v1, int) and isinstance(v2, int) and not isinstance(v1, bool) and not isinstance(v2, bool):
-                if 0 <= v2 < 64:
-                    res = v1 >> v2
+            if (
+                isinstance(v1, int)
+                and isinstance(v2, int)
+                and not isinstance(v1, bool)
+                and not isinstance(v2, bool)
+                and 0 <= v2 < 64
+            ):
+                res = v1 << v2
+        elif (
+            op_t is ast.RShift
+            and isinstance(v1, int)
+            and isinstance(v2, int)
+            and not isinstance(v1, bool)
+            and not isinstance(v2, bool)
+            and 0 <= v2 < 64
+        ):
+            res = v1 >> v2
 
         if res is not None:
-            if isinstance(res, int) and not isinstance(res, bool):
-                if res < MIN_SAFE_INT or res > MAX_SAFE_INT:
-                    return node
-            if isinstance(res, float):
-                if math.isnan(res) or math.isinf(res):
-                    return node
+            if (
+                isinstance(res, int)
+                and not isinstance(res, bool)
+                and (res < MIN_SAFE_INT or res > MAX_SAFE_INT)
+            ):
+                return node
+            if isinstance(res, float) and (math.isnan(res) or math.isinf(res)):
+                return node
             return _make_const_node(res, node)
         return node
 
@@ -1024,7 +1055,7 @@ class ConstantFolder(ast.NodeTransformer):
         return self._fold_compare(node)
 
     def _fold_boolop(self, node: ast.BoolOp) -> ast.expr:
-        vals: List[object] = []
+        vals: list[object] = []
         for v in node.values:
             ok, val = _extract_const_val(v)
             if not ok:
@@ -1104,23 +1135,23 @@ class Compiler:
         self.allow_functions = allow_functions
         self.fold_constants = fold_constants
         self.comments_to_print = comments_to_print
-        self.instructions: List[IRNode] = []
+        self.instructions: list[IRNode] = []
 
         self._temp_counter = 0
         self._label_counter = 0
-        self._loop_stack: List[Tuple[str, str]] = []  # (start_label, end_label)
+        self._loop_stack: list[tuple[str, str]] = []  # (start_label, end_label)
         self.functions: dict = {}  # name -> ast.FunctionDef
         self._current_function: Optional[str] = None
-        self._current_param_names: Set[str] = set()
+        self._current_param_names: set[str] = set()
         self.allocator = MemoryBlockAllocator()
-        self._pre_allocated_arrays: Set[str] = set()
+        self._pre_allocated_arrays: set[str] = set()
         self.constant_registry = NamedConstantRegistry()
-        self.beta_array_symbols: Set[str] = set()
-        self.beta_local_array_symbols: Set[str] = set()
-        self.beta_block_array_symbols: Set[str] = set()
-        self.legacy_array_symbols: Set[str] = set()
-        self.beta_module_aliases: Set[str] = {"beta"}
-        self.content_module_aliases: Set[str] = set()
+        self.beta_array_symbols: set[str] = set()
+        self.beta_local_array_symbols: set[str] = set()
+        self.beta_block_array_symbols: set[str] = set()
+        self.legacy_array_symbols: set[str] = set()
+        self.beta_module_aliases: set[str] = {"beta"}
+        self.content_module_aliases: set[str] = set()
         self.content_collection_aliases: dict = {}
 
     def _array_constructor_kind(self, func_node: ast.AST) -> Optional[str]:
@@ -1197,7 +1228,7 @@ class Compiler:
         has_local_arrays = bool(self.allocator.local_arrays)
         allow_funcs = self.allow_functions
         functions = self.functions
-        stack: List[ast.AST] = [expr]
+        stack: list[ast.AST] = [expr]
         while stack:
             node = stack.pop()
             nt = type(node)
@@ -1497,7 +1528,7 @@ class Compiler:
                         return dest
                     vt = type(val)
                     if (
-                        (vt is int or (vt is float and not (math.isnan(val) or math.isinf(val))))
+                        vt is int or (vt is float and not (math.isnan(val) or math.isinf(val)))
                     ):
                         self.format_constant(val, None, is_negated=True, error_node=operand)
                         if target_dest is not None:
@@ -1845,7 +1876,7 @@ class Compiler:
         cdef: ContentDef,
         loc: SourceLocation,
         *,
-        allowed_types: Tuple[ContentType, ...],
+        allowed_types: tuple[ContentType, ...],
         context: str,
     ) -> str:
         """Validate a ContentDef's category and return its mlog token."""
@@ -1866,7 +1897,7 @@ class Compiler:
         self,
         node: ast.expr,
         *,
-        allowed_types: Tuple[ContentType, ...],
+        allowed_types: tuple[ContentType, ...],
         context: str,
         is_ident: bool = True,
     ) -> Union[str, RawValue]:
@@ -2232,7 +2263,7 @@ class Compiler:
                     f"function '{func_name}' takes {len(param_names)} arguments but {len(args)} were given",
                     call,
                 )
-            deferred_param_sets: List[Tuple[str, str]] = []
+            deferred_param_sets: list[tuple[str, str]] = []
             for idx, (param_name, arg_expr) in enumerate(zip(param_names, args)):
                 aliased_by_later = any(
                     self._expr_may_read_var(later_arg, param_name)
@@ -2644,9 +2675,22 @@ class Compiler:
             else:
                 unit_arg = self.format_intrinsic_arg(args[0], is_ident=True)
                 arg0 = args[0]
-                if isinstance(arg0, ast.Constant) or (isinstance(arg0, ast.Attribute) and isinstance(arg0.value, ast.Name) and arg0.value.id == "Units"):
-                    unit_str = self.validate_arg(unit_arg, REG_UNIT_TYPES, self.loc(args[0]))
-                elif isinstance(unit_arg, str) and (unit_arg.startswith("@") or unit_arg in REG_UNIT_TYPES.by_token or unit_arg.upper().replace("-", "_") in REG_UNIT_TYPES.by_source_name):
+                if (
+                    isinstance(arg0, ast.Constant)
+                    or (
+                        isinstance(arg0, ast.Attribute)
+                        and isinstance(arg0.value, ast.Name)
+                        and arg0.value.id == "Units"
+                    )
+                    or (
+                        isinstance(unit_arg, str)
+                        and (
+                            unit_arg.startswith("@")
+                            or unit_arg in REG_UNIT_TYPES.by_token
+                            or unit_arg.upper().replace("-", "_") in REG_UNIT_TYPES.by_source_name
+                        )
+                    )
+                ):
                     unit_str = self.validate_arg(unit_arg, REG_UNIT_TYPES, self.loc(args[0]))
                 else:
                     unit_str = str(unit_arg)
@@ -5808,18 +5852,17 @@ class Compiler:
             target_tmp = self.new_temp(loc) if isinstance(node.value, ast.Call) else None
             val = self.compile_expr(node.value, target_dest=target_tmp)
 
-            if arr.dtype == "bool":
+            if arr.dtype == "bool" and not (
+                (isinstance(node.value, ast.Constant) and isinstance(node.value.value, bool))
+                or isinstance(node.value, ast.Compare)
+                or (isinstance(node.value, ast.UnaryOp) and isinstance(node.value.op, ast.Not))
+            ):
                 # Normalize dynamic expressions to boolean (0 or 1) unless syntactically known to be boolean
-                if not (
-                    (isinstance(node.value, ast.Constant) and isinstance(node.value.value, bool))
-                    or isinstance(node.value, ast.Compare)
-                    or (isinstance(node.value, ast.UnaryOp) and isinstance(node.value.op, ast.Not))
-                ):
-                    bool_norm = self.new_temp(loc)
-                    self.instructions.append(
-                        IROp(op="notEqual", dest=bool_norm, a=val, b="0", loc=loc)
-                    )
-                    val = bool_norm
+                bool_norm = self.new_temp(loc)
+                self.instructions.append(
+                    IROp(op="notEqual", dest=bool_norm, a=val, b="0", loc=loc)
+                )
+                val = bool_norm
 
             # Check index type
             if _is_literal_float(target.slice):
@@ -6050,12 +6093,11 @@ class Compiler:
 
             arr_type_name = "BlockArray" if arr.is_block_array else "Array"
             literal_idx = _get_literal_int(target.slice)
-            if literal_idx is not None:
-                if literal_idx < 0 or literal_idx >= arr.size:
-                    self.error(
-                        f"array index out of bounds: index {literal_idx} is outside valid range [0, {arr.size}) for {arr_type_name} '{arr_name}'",
-                        target.slice,
-                    )
+            if literal_idx is not None and (literal_idx < 0 or literal_idx >= arr.size):
+                self.error(
+                    f"array index out of bounds: index {literal_idx} is outside valid range [0, {arr.size}) for {arr_type_name} '{arr_name}'",
+                    target.slice,
+                )
 
             # Type checking and semantic validation based on array dtype and operator
             if arr.dtype == "int":
@@ -6125,17 +6167,16 @@ class Compiler:
             target_tmp = self.new_temp(loc) if isinstance(node.value, ast.Call) else None
             val = self.compile_expr(node.value, target_dest=target_tmp)
 
-            if arr.dtype == "bool":
-                if not (
-                    (isinstance(node.value, ast.Constant) and isinstance(node.value.value, bool))
-                    or isinstance(node.value, ast.Compare)
-                    or (isinstance(node.value, ast.UnaryOp) and isinstance(node.value.op, ast.Not))
-                ):
-                    bool_norm = self.new_temp(loc)
-                    self.instructions.append(
-                        IROp(op="notEqual", dest=bool_norm, a=val, b="0", loc=loc)
-                    )
-                    val = bool_norm
+            if arr.dtype == "bool" and not (
+                (isinstance(node.value, ast.Constant) and isinstance(node.value.value, bool))
+                or isinstance(node.value, ast.Compare)
+                or (isinstance(node.value, ast.UnaryOp) and isinstance(node.value.op, ast.Not))
+            ):
+                bool_norm = self.new_temp(loc)
+                self.instructions.append(
+                    IROp(op="notEqual", dest=bool_norm, a=val, b="0", loc=loc)
+                )
+                val = bool_norm
 
             # Compute new value
             res = self.new_temp(loc)
@@ -6489,8 +6530,8 @@ class Compiler:
             if type(instructions[start_idx + idx]) is IRLabel
         }
 
-        visited: Set[int] = set()
-        worklist: List[int] = [0]
+        visited: set[int] = set()
+        worklist: list[int] = [0]
         while worklist:
             idx = worklist.pop()
             if idx == n:
@@ -6512,9 +6553,9 @@ class Compiler:
                     # Preserve downstream jumps after raw numeric jump(...) calls
                     # whose target addresses may depend on static layout.
                     return False
-            elif it is IRRaw and instr.opcode in ("stop", "end"):
-                continue
-            elif it is IRSet and instr.to == "@counter":
+            elif (it is IRRaw and instr.opcode in ("stop", "end")) or (
+                it is IRSet and instr.to == "@counter"
+            ):
                 continue
             else:
                 if it is IRSet and instr.from_ in local_labels:
@@ -6577,9 +6618,13 @@ class Compiler:
         if isinstance(node, ast.Name):
             return 0
         if isinstance(node, ast.UnaryOp):
-            if isinstance(node.op, (ast.USub, ast.UAdd)) and isinstance(node.operand, ast.Constant):
-                if isinstance(node.operand.value, (int, float)) and not isinstance(node.operand.value, bool):
-                    return 0
+            if (
+                isinstance(node.op, (ast.USub, ast.UAdd))
+                and isinstance(node.operand, ast.Constant)
+                and isinstance(node.operand.value, (int, float))
+                and not isinstance(node.operand.value, bool)
+            ):
+                return 0
             if isinstance(node.op, (ast.USub, ast.UAdd, ast.Invert)):
                 sub = self._pure_expr_cost(node.operand)
                 return None if sub is None else 1 + sub
@@ -6678,8 +6723,8 @@ class Compiler:
         *,
         loc: SourceLocation,
         prefix: str,
-        body: List[ast.stmt],
-        orelse: List[ast.stmt],
+        body: list[ast.stmt],
+        orelse: list[ast.stmt],
         emit_guard: Optional[Callable[[str, str], None]] = None,
         emit_latch_update: Optional[Callable[[], None]] = None,
         emit_latch_branch: Optional[Callable[[str, str], None]] = None,
@@ -7088,11 +7133,11 @@ class Compiler:
 
     def _collect_function_call_sites(
         self, fn: ast.FunctionDef
-    ) -> "List[ast.Call]":
+    ) -> "list[ast.Call]":
         """Return call sites inside ``fn`` that target another user function."""
-        calls: List[ast.Call] = []
+        calls: list[ast.Call] = []
         functions = self.functions
-        stack: List[ast.AST] = list(reversed(fn.body))
+        stack: list[ast.AST] = list(reversed(fn.body))
         while stack:
             node = stack.pop()
             nt = type(node)
@@ -7185,7 +7230,7 @@ class Compiler:
             stack.extend(ast.iter_child_nodes(node))
         return calls
 
-    def _reject_recursive_functions(self, functions: "List[ast.FunctionDef]") -> None:
+    def _reject_recursive_functions(self, functions: "list[ast.FunctionDef]") -> None:
         """Reject direct and indirect recursion with a diagnostic cycle path.
 
         mlog has a single scalar return-address register per function
@@ -7199,7 +7244,7 @@ class Compiler:
         }
         white, gray, black = 0, 1, 2
         state = {name: white for name in call_graph}
-        path: "List[str]" = []
+        path: list[str] = []
 
         def visit(name: str) -> None:
             state[name] = gray
@@ -7225,7 +7270,7 @@ class Compiler:
             if state[name] == white:
                 visit(name)
 
-    def compile(self, tree: ast.Module) -> List[IRNode]:
+    def compile(self, tree: ast.Module) -> list[IRNode]:
         """Compile an AST module into a list of IR nodes."""
         self.instructions.clear()
         self._temp_counter = 0
@@ -7352,7 +7397,7 @@ def compile_source_to_ir(
     filename: str = "<stdin>",
     allow_functions: bool = False,
     fold_constants: bool = True,
-) -> List[IRNode]:
+) -> list[IRNode]:
     """Parse, validate, and compile Python source code into IR."""
     tree = parse_and_validate(source, filename, allow_functions=allow_functions)
     compiler = Compiler(filename, allow_functions=allow_functions, fold_constants=fold_constants)

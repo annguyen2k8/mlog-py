@@ -8,12 +8,12 @@ Provides modular, conservative IR peephole and CFG optimization passes:
 - Pipeline: IROptimizerPipeline
 """
 
-from dataclasses import dataclass, field
 import math
 import sys
-from typing import Dict, FrozenSet, List, Optional, Set, Tuple, Union
+from dataclasses import dataclass, field
+from typing import Optional, Union
 
-_SLOTS_KWARGS: Dict[str, bool] = {"slots": True} if sys.version_info >= (3, 10) else {}
+_SLOTS_KWARGS: dict[str, bool] = {"slots": True} if sys.version_info >= (3, 10) else {}
 
 from .compiler import ConstantFolder, fold_constants
 from .ir import IRJump, IRLabel, IRNode, IROp, IRRaw, IRSet
@@ -21,20 +21,20 @@ from .mlog_registry import UNARY_LOGIC_OPS
 from .validator import OPCODE_ARG_COUNTS
 
 __all__ = [
-    "IROptimizer",
-    "PassThroughOptimizer",
+    "IRCFG",
+    "ConstantFolder",
     "FallthroughJumpEliminationPass",
+    "IRBasicBlock",
+    "IROptimizer",
+    "IROptimizerPipeline",
     "JumpThreadingPass",
+    "LivenessResult",
+    "PassThroughOptimizer",
     "SelfCopyEliminationPass",
     "SingleUseTempPropagationPass",
-    "IRBasicBlock",
-    "IRCFG",
-    "LivenessResult",
-    "build_ir_cfg",
-    "analyze_liveness",
     "TempRegisterReusePass",
-    "IROptimizerPipeline",
-    "ConstantFolder",
+    "analyze_liveness",
+    "build_ir_cfg",
     "fold_constants",
 ]
 
@@ -46,9 +46,9 @@ def _is_numeric_target(target: str) -> bool:
     return target.isdigit() or (target.startswith("-") and target[1:].isdigit())
 
 
-def _collect_label_names(instructions: List[IRNode]) -> Tuple[Set[str], bool]:
+def _collect_label_names(instructions: list[IRNode]) -> tuple[set[str], bool]:
     """Return (label_names, has_duplicates) for all IRLabel nodes."""
-    names: Set[str] = set()
+    names: set[str] = set()
     for instr in instructions:
         if type(instr) is IRLabel:
             if instr.name in names:
@@ -57,7 +57,7 @@ def _collect_label_names(instructions: List[IRNode]) -> Tuple[Set[str], bool]:
     return names, False
 
 
-def _check_safe_layout(instructions: List[IRNode]) -> Tuple[bool, Set[str]]:
+def _check_safe_layout(instructions: list[IRNode]) -> tuple[bool, set[str]]:
     """Return (is_unsafe, label_names) for IR layout-dependency checks.
 
     Conservatively marks IR unsafe when:
@@ -66,7 +66,7 @@ def _check_safe_layout(instructions: List[IRNode]) -> Tuple[bool, Set[str]]:
     - Any instruction reads or modifies '@counter' outside the compiler's
       structured '__ret_<fn>' call/return protocol.
     """
-    label_names: Set[str] = set()
+    label_names: set[str] = set()
     for instr in instructions:
         it = type(instr)
         if it is IRLabel:
@@ -77,9 +77,9 @@ def _check_safe_layout(instructions: List[IRNode]) -> Tuple[bool, Set[str]]:
             # Custom IRNode subclasses may have opaque effects or @counter writes
             return True, label_names
 
-    ret_vars_written_labels_only: Dict[str, bool] = {}
-    ret_vars_read_in_counter: Set[str] = set()
-    other_var_uses: Set[str] = set()
+    ret_vars_written_labels_only: dict[str, bool] = {}
+    ret_vars_read_in_counter: set[str] = set()
+    other_var_uses: set[str] = set()
 
     for instr in instructions:
         it = type(instr)
@@ -134,17 +134,17 @@ def _check_safe_layout(instructions: List[IRNode]) -> Tuple[bool, Set[str]]:
     return False, label_names
 
 
-def _has_unsafe_layout_dependencies(instructions: List[IRNode]) -> bool:
+def _has_unsafe_layout_dependencies(instructions: list[IRNode]) -> bool:
     """Return True if IR uses address-sensitive constructs outside compiler call protocol."""
     is_unsafe, _ = _check_safe_layout(instructions)
     return is_unsafe
 
 
-_TMP_NAMES: Tuple[str, ...] = tuple(f"__tmp{i}" for i in range(512))
-_KNOWN_TMP_NAMES: FrozenSet[str] = frozenset(_TMP_NAMES)
-_CONST_KEYWORDS: FrozenSet[str] = frozenset(("true", "false", "null"))
-_EMPTY_TUPLE: Tuple[str, ...] = ()
-_EMPTY_SET: FrozenSet[int] = frozenset()
+_TMP_NAMES: tuple[str, ...] = tuple(f"__tmp{i}" for i in range(512))
+_KNOWN_TMP_NAMES: frozenset[str] = frozenset(_TMP_NAMES)
+_CONST_KEYWORDS: frozenset[str] = frozenset(("true", "false", "null"))
+_EMPTY_TUPLE: tuple[str, ...] = ()
+_EMPTY_SET: frozenset[int] = frozenset()
 
 
 def _is_compiler_temp(name: str) -> bool:
@@ -154,7 +154,7 @@ def _is_compiler_temp(name: str) -> bool:
     return len(name) > 5 and name.startswith("__tmp") and name[5:].isdigit()
 
 
-def _is_literal_or_constant_token(token: str, label_names: Set[str]) -> bool:
+def _is_literal_or_constant_token(token: str, label_names: set[str]) -> bool:
     """Return True if token is a literal, built-in constant, or label (not a mutable var)."""
     if not token:
         return True
@@ -184,7 +184,7 @@ def _is_literal_or_constant_token(token: str, label_names: Set[str]) -> bool:
 
 
 # Single-destination IRRaw opcodes (opcode -> dest arg index) derived from metadata/validator specs.
-_SINGLE_DEST_RAW_OPCODES: Dict[str, int] = {
+_SINGLE_DEST_RAW_OPCODES: dict[str, int] = {
     "read": 0,
     "sensor": 0,
     "select": 0,
@@ -202,7 +202,7 @@ _SINGLE_DEST_RAW_OPCODES: Dict[str, int] = {
 
 # Keyword / enum argument indices on known IRRaw opcodes that must never be substituted as operands.
 # Derived strictly from Mindustry v160.7 LStatements.java field layouts.
-_RAW_KEYWORD_INDICES: Dict[str, Set[int]] = {
+_RAW_KEYWORD_INDICES: dict[str, set[int]] = {
     "control": {0},
     "draw": {0},
     "select": {1},
@@ -225,7 +225,7 @@ _RAW_KEYWORD_INDICES: Dict[str, Set[int]] = {
 }
 
 # Block/device reference indices on known IRRaw opcodes.
-_RAW_BLOCK_INDICES: Dict[str, Set[int]] = {
+_RAW_BLOCK_INDICES: dict[str, set[int]] = {
     "read": {1},
     "write": {1},
     "sensor": {1},
@@ -236,25 +236,25 @@ _RAW_BLOCK_INDICES: Dict[str, Set[int]] = {
 }
 
 
-_EMPTY_INT_TUPLE: Tuple[int, ...] = ()
-_EMPTY_FSET: FrozenSet[int] = frozenset()
-_RAW_BARRIER_OPS: FrozenSet[str] = frozenset(("sync", "set", "op", "jump"))
-_RAW_DYNAMIC_OPS: FrozenSet[str] = frozenset(("ucontrol", "message", "cutscene"))
-_RAW_KW_FSETS: Dict[str, FrozenSet[int]] = {
+_EMPTY_INT_TUPLE: tuple[int, ...] = ()
+_EMPTY_FSET: frozenset[int] = frozenset()
+_RAW_BARRIER_OPS: frozenset[str] = frozenset(("sync", "set", "op", "jump"))
+_RAW_DYNAMIC_OPS: frozenset[str] = frozenset(("ucontrol", "message", "cutscene"))
+_RAW_KW_FSETS: dict[str, frozenset[int]] = {
     k: frozenset(v) for k, v in _RAW_KEYWORD_INDICES.items()
 }
-_RAW_BLOCK_FSETS: Dict[str, FrozenSet[int]] = {
+_RAW_BLOCK_FSETS: dict[str, frozenset[int]] = {
     k: frozenset(v) for k, v in _RAW_BLOCK_INDICES.items()
 }
 # Precomputed immutable IRRaw metadata: opcode -> (expected_arity, def_tuple, def_fset, non_sub_fset)
-_RAW_STATIC_INFO: Dict[
-    str, Tuple[int, Tuple[int, ...], FrozenSet[int], FrozenSet[int]]
+_RAW_STATIC_INFO: dict[
+    str, tuple[int, tuple[int, ...], frozenset[int], frozenset[int]]
 ] = {}
 for _op, _arity in OPCODE_ARG_COUNTS.items():
     if _op in _RAW_BARRIER_OPS or _op in _RAW_DYNAMIC_OPS:
         continue
     if _op in _SINGLE_DEST_RAW_OPCODES:
-        _dt: Tuple[int, ...] = (_SINGLE_DEST_RAW_OPCODES[_op],)
+        _dt: tuple[int, ...] = (_SINGLE_DEST_RAW_OPCODES[_op],)
     elif _op == "uradar":
         _dt = (6,)
     elif _op == "unpackcolor":
@@ -271,7 +271,7 @@ del _op, _arity, _dt, _df, _ns
 
 def _classify_ir_raw_fast(
     instr: IRRaw,
-) -> Tuple[Tuple[int, ...], FrozenSet[int], FrozenSet[int], bool]:
+) -> tuple[tuple[int, ...], frozenset[int], frozenset[int], bool]:
     """Zero-allocation classification for static IRRaw opcodes.
 
     Returns (def_indices_tuple, def_indices_fset, non_substitutable_fset, is_known_safe).
@@ -289,7 +289,7 @@ def _classify_ir_raw_fast(
     if expected_arity is None or len(args) != expected_arity or op in _RAW_BARRIER_OPS:
         return _EMPTY_INT_TUPLE, _EMPTY_FSET, _EMPTY_FSET, False
 
-    def_list: List[int] = []
+    def_list: list[int] = []
     if op == "ucontrol":
         act = args[0] if args else ""
         if act == "getBlock":
@@ -299,9 +299,8 @@ def _classify_ir_raw_fast(
     elif op == "message":
         if len(args) >= 3 and args[2] != "@wait":
             def_list = [2]
-    elif op == "cutscene":
-        if args and args[0] in ("active", "getHud"):
-            def_list = [1]
+    elif op == "cutscene" and args and args[0] in ("active", "getHud"):
+        def_list = [1]
 
     def_tuple = tuple(def_list) if def_list else _EMPTY_INT_TUPLE
     def_fset = frozenset(def_tuple) if def_tuple else _EMPTY_FSET
@@ -315,7 +314,7 @@ def _classify_ir_raw_fast(
     return def_tuple, def_fset, frozenset(non_sub), True
 
 
-def _classify_ir_raw(instr: IRRaw) -> Tuple[List[int], Set[int], bool]:
+def _classify_ir_raw(instr: IRRaw) -> tuple[list[int], set[int], bool]:
     """Classify an IRRaw instruction using SSOT opcode arity and role tables.
 
     Returns (def_arg_indices, non_substitutable_read_indices, is_known_safe).
@@ -328,8 +327,8 @@ def _classify_ir_raw(instr: IRRaw) -> Tuple[List[int], Set[int], bool]:
 
 
 def _get_ir_defs_uses(
-    instr: IRNode, label_names: Set[str]
-) -> Tuple[List[str], List[str], bool]:
+    instr: IRNode, label_names: set[str]
+) -> tuple[list[str], list[str], bool]:
     """Return (defs, uses, is_opaque_barrier) for an IRNode."""
     it = type(instr)
     if it is IRLabel:
@@ -346,7 +345,7 @@ def _get_ir_defs_uses(
 
     if it is IROp:
         defs = [instr.dest] if not _is_literal_or_constant_token(instr.dest, label_names) else []
-        uses: List[str] = []
+        uses: list[str] = []
         if not _is_literal_or_constant_token(instr.a, label_names):
             uses.append(instr.a)
         if instr.op not in UNARY_LOGIC_OPS and not _is_literal_or_constant_token(instr.b, label_names):
@@ -390,9 +389,9 @@ def _get_ir_defs_uses(
     return [], [], True
 
 
-def _collect_referenced_labels(instructions: List[IRNode], label_names: Set[str]) -> Set[str]:
+def _collect_referenced_labels(instructions: list[IRNode], label_names: set[str]) -> set[str]:
     """Return all label names referenced by IRJump targets or IRSet label assignments."""
-    refs: Set[str] = set()
+    refs: set[str] = set()
     for instr in instructions:
         it = type(instr)
         if it is IRJump and instr.target in label_names:
@@ -402,7 +401,7 @@ def _collect_referenced_labels(instructions: List[IRNode], label_names: Set[str]
     return refs
 
 
-def _compute_basic_block_ids(instructions: List[IRNode], label_names: Set[str]) -> List[int]:
+def _compute_basic_block_ids(instructions: list[IRNode], label_names: set[str]) -> list[int]:
     """Assign each instruction index a basic-block ID for local scope analysis.
 
     Unreferenced IRLabels do not split straight-line blocks; referenced labels,
@@ -421,9 +420,7 @@ def _compute_basic_block_ids(instructions: List[IRNode], label_names: Set[str]) 
             continue
         bb_ids[idx] = curr_bb
         ends_block = False
-        if it is IRJump:
-            ends_block = True
-        elif it is IRSet and instr.to == "@counter":
+        if it is IRJump or (it is IRSet and instr.to == "@counter"):
             ends_block = True
         elif it is IRRaw:
             _, _, _, is_known = _classify_ir_raw_fast(instr)
@@ -437,7 +434,7 @@ def _compute_basic_block_ids(instructions: List[IRNode], label_names: Set[str]) 
 class IROptimizer:
     """Base interface for IR optimization passes."""
 
-    def optimize(self, instructions: List[IRNode]) -> List[IRNode]:
+    def optimize(self, instructions: list[IRNode]) -> list[IRNode]:
         """Perform optimization and return transformed IR instructions."""
         raise NotImplementedError
 
@@ -445,7 +442,7 @@ class IROptimizer:
 class PassThroughOptimizer(IROptimizer):
     """Null optimizer for Phase 1 (preserves exact instructions)."""
 
-    def optimize(self, instructions: List[IRNode]) -> List[IRNode]:
+    def optimize(self, instructions: list[IRNode]) -> list[IRNode]:
         return list(instructions)
 
 
@@ -458,7 +455,7 @@ class FallthroughJumpEliminationPass(IROptimizer):
     - Programs with numeric jump targets or non-protocol '@counter' accesses.
     """
 
-    def _optimize_impl(self, ir: List[IRNode]) -> Tuple[List[IRNode], bool]:
+    def _optimize_impl(self, ir: list[IRNode]) -> tuple[list[IRNode], bool]:
         has_always_jump = False
         for x in ir:
             if type(x) is IRJump and x.cond == "always":
@@ -473,7 +470,7 @@ class FallthroughJumpEliminationPass(IROptimizer):
         changed = True
         while changed:
             changed = False
-            kept: Optional[List[IRNode]] = None
+            kept: Optional[list[IRNode]] = None
             n = len(ir)
             for i, instr in enumerate(ir):
                 if type(instr) is IRJump and instr.cond == "always":
@@ -498,7 +495,7 @@ class FallthroughJumpEliminationPass(IROptimizer):
                 ir = kept
         return ir, any_changed
 
-    def optimize(self, instructions: List[IRNode]) -> List[IRNode]:
+    def optimize(self, instructions: list[IRNode]) -> list[IRNode]:
         ir = list(instructions)
         if not ir or _has_unsafe_layout_dependencies(ir):
             return ir
@@ -515,13 +512,13 @@ class JumpThreadingPass(IROptimizer):
     never crosses function entry labels, conditional jumps, or raw instructions.
     """
 
-    def _optimize_impl(self, ir: List[IRNode]) -> Tuple[List[IRNode], bool]:
+    def _optimize_impl(self, ir: list[IRNode]) -> tuple[list[IRNode], bool]:
         # Map each IRLabel name to the index of the first non-label instruction at or after it,
         # and collect jump indices in the same pass.
-        first_exec_idx: Dict[str, Optional[int]] = {}
-        pending_labels: List[str] = []
-        uncond_jumps: List[int] = []
-        cond_jumps: List[int] = []
+        first_exec_idx: dict[str, Optional[int]] = {}
+        pending_labels: list[str] = []
+        uncond_jumps: list[int] = []
+        cond_jumps: list[int] = []
         for idx, instr in enumerate(ir):
             it = type(instr)
             if it is IRLabel:
@@ -545,7 +542,7 @@ class JumpThreadingPass(IROptimizer):
         def resolve_chain(start_target: str) -> str:
             if start_target not in first_exec_idx:
                 return start_target
-            visited: Set[str] = {start_target}
+            visited: set[str] = {start_target}
             curr = start_target
             while True:
                 if curr.startswith("__fn_"):
@@ -566,7 +563,7 @@ class JumpThreadingPass(IROptimizer):
                 visited.add(nxt)
                 curr = nxt
 
-        result: List[IRNode] = list(ir)
+        result: list[IRNode] = list(ir)
         changed = False
         # Pass 1: thread unconditional jumps first.
         for idx in uncond_jumps:
@@ -598,7 +595,7 @@ class JumpThreadingPass(IROptimizer):
 
         return (result, True) if changed else (ir, False)
 
-    def optimize(self, instructions: List[IRNode]) -> List[IRNode]:
+    def optimize(self, instructions: list[IRNode]) -> list[IRNode]:
         ir = list(instructions)
         if not ir or _has_unsafe_layout_dependencies(ir):
             return ir
@@ -614,9 +611,9 @@ class SelfCopyEliminationPass(IROptimizer):
     """
 
     def _optimize_impl(
-        self, ir: List[IRNode], label_names: Set[str]
-    ) -> Tuple[List[IRNode], bool]:
-        kept: Optional[List[IRNode]] = None
+        self, ir: list[IRNode], label_names: set[str]
+    ) -> tuple[list[IRNode], bool]:
+        kept: Optional[list[IRNode]] = None
         for idx, instr in enumerate(ir):
             if (
                 type(instr) is IRSet
@@ -633,7 +630,7 @@ class SelfCopyEliminationPass(IROptimizer):
                 kept.append(instr)
         return (kept, True) if kept is not None else (ir, False)
 
-    def optimize(self, instructions: List[IRNode]) -> List[IRNode]:
+    def optimize(self, instructions: list[IRNode]) -> list[IRNode]:
         ir = list(instructions)
         if not ir:
             return ir
@@ -658,19 +655,19 @@ class SingleUseTempPropagationPass(IROptimizer):
     """
 
     def _optimize_impl(
-        self, ir_in: List[IRNode], label_names: Set[str]
-    ) -> Tuple[List[IRNode], bool]:
+        self, ir_in: list[IRNode], label_names: set[str]
+    ) -> tuple[list[IRNode], bool]:
         n = len(ir_in)
         if n == 0:
             return ir_in, False
 
-        def_sites: Dict[str, List[int]] = {}
-        use_sites: Dict[str, List[int]] = {}
-        untouchable_temps: Set[str] = set()
-        instr_defs: List[Union[Tuple[str, ...], List[str]]] = [_EMPTY_TUPLE] * n
-        instr_uses: List[Union[Tuple[str, ...], List[str]]] = [_EMPTY_TUPLE] * n
-        instr_barriers: List[bool] = [False] * n
-        const_cache: Dict[str, bool] = {}
+        def_sites: dict[str, list[int]] = {}
+        use_sites: dict[str, list[int]] = {}
+        untouchable_temps: set[str] = set()
+        instr_defs: list[Union[tuple[str, ...], list[str]]] = [_EMPTY_TUPLE] * n
+        instr_uses: list[Union[tuple[str, ...], list[str]]] = [_EMPTY_TUPLE] * n
+        instr_barriers: list[bool] = [False] * n
+        const_cache: dict[str, bool] = {}
         known_tmps = _KNOWN_TMP_NAMES
         unary_ops = UNARY_LOGIC_OPS
         is_lit_tok = _is_literal_or_constant_token
@@ -772,7 +769,7 @@ class SingleUseTempPropagationPass(IROptimizer):
                 args = instr.args
                 if not is_known:
                     instr_barriers[idx] = True
-                    tokens: List[str] = []
+                    tokens: list[str] = []
                     for a in args:
                         c_x = const_cache.get(a)
                         if c_x is None:
@@ -788,7 +785,7 @@ class SingleUseTempPropagationPass(IROptimizer):
                         instr_defs[idx] = tokens
                         instr_uses[idx] = tokens
                 else:
-                    defs: List[str] = []
+                    defs: list[str] = []
                     for d_idx in def_tuple:
                         if d_idx < len(args):
                             d_tok = args[d_idx]
@@ -801,7 +798,7 @@ class SingleUseTempPropagationPass(IROptimizer):
                                 if d_tok in known_tmps or (len(d_tok) > 5 and d_tok.startswith("__tmp") and d_tok[5:].isdigit()):
                                     def_setdefault(d_tok, []).append(idx)
                     kw_set = _RAW_KW_FSETS.get(instr.opcode, _EMPTY_FSET)
-                    uses: List[str] = []
+                    uses: list[str] = []
                     for a_idx, u_tok in enumerate(args):
                         if a_idx not in def_set and a_idx not in kw_set:
                             c_x = const_cache.get(u_tok)
@@ -841,8 +838,8 @@ class SingleUseTempPropagationPass(IROptimizer):
             return ir_in, False
 
         # Defer basic-block analysis and list copy until a candidate actually needs them.
-        bb_ids: Optional[List[int]] = None
-        ir: Optional[List[Optional[IRNode]]] = None
+        bb_ids: Optional[list[int]] = None
+        ir: Optional[list[Optional[IRNode]]] = None
         any_changed = False
         sweep_changed = True
         while sweep_changed:
@@ -868,9 +865,7 @@ class SingleUseTempPropagationPass(IROptimizer):
                     # 1. Dead pure temporary elimination
                     if len(uses_of_tmp) == 0:
                         is_pure_producer = False
-                        if it is IRSet and not instr.to.startswith("@"):
-                            is_pure_producer = True
-                        elif (
+                        if (it is IRSet and not instr.to.startswith("@")) or (
                             it is IROp
                             and instr.op != "rand"
                             and not instr.dest.startswith("@")
@@ -974,7 +969,7 @@ class SingleUseTempPropagationPass(IROptimizer):
                             if is_known:
                                 c_args = consumer.args
                                 replaced = False
-                                new_args: Optional[List[str]] = None
+                                new_args: Optional[list[str]] = None
                                 for arg_idx, arg_val in enumerate(c_args):
                                     if arg_val == tmp and arg_idx not in non_sub:
                                         if new_args is None:
@@ -992,7 +987,7 @@ class SingleUseTempPropagationPass(IROptimizer):
                             if ir is None:
                                 ir = list(ir_in)
                             ir[j] = new_consumer
-                            new_uses_j: List[str] = []
+                            new_uses_j: list[str] = []
                             for u in instr_uses[j]:
                                 if u == tmp:
                                     if val_is_var:
@@ -1020,10 +1015,9 @@ class SingleUseTempPropagationPass(IROptimizer):
                     x = consumer.to
                     if (
                         not x.isidentifier()
-                        or x.startswith("@")
+                        or x.startswith(("@", "__ret_"))
                         or x in _CONST_KEYWORDS
                         or x in label_names
-                        or x.startswith("__ret_")
                     ):
                         break
                     # Ensure x is not read or written by any intervening instruction in (i, j).
@@ -1100,7 +1094,7 @@ class SingleUseTempPropagationPass(IROptimizer):
             return ir_in, False
         return [node for node in ir if node is not None], True
 
-    def optimize(self, instructions: List[IRNode]) -> List[IRNode]:
+    def optimize(self, instructions: list[IRNode]) -> list[IRNode]:
         ir = list(instructions)
         if not ir:
             return ir
@@ -1118,22 +1112,22 @@ class IRBasicBlock:
     block_id: int
     start_idx: int
     end_idx: int
-    instr_indices: List[int] = field(default_factory=list)
-    succs: List[int] = field(default_factory=list)
-    preds: List[int] = field(default_factory=list)
-    use_set: Set[str] = field(default_factory=set)
-    def_set: Set[str] = field(default_factory=set)
-    live_in: Set[str] = field(default_factory=set)
-    live_out: Set[str] = field(default_factory=set)
+    instr_indices: list[int] = field(default_factory=list)
+    succs: list[int] = field(default_factory=list)
+    preds: list[int] = field(default_factory=list)
+    use_set: set[str] = field(default_factory=set)
+    def_set: set[str] = field(default_factory=set)
+    live_in: set[str] = field(default_factory=set)
+    live_out: set[str] = field(default_factory=set)
 
 
 @dataclass(**_SLOTS_KWARGS)
 class IRCFG:
     """Control Flow Graph constructed over symbolic IR."""
 
-    blocks: List[IRBasicBlock]
-    idx_to_block: Dict[int, int]
-    label_to_block: Dict[str, int]
+    blocks: list[IRBasicBlock]
+    idx_to_block: dict[int, int]
+    label_to_block: dict[str, int]
 
 
 @dataclass(**_SLOTS_KWARGS)
@@ -1141,13 +1135,13 @@ class LivenessResult:
     """Liveness and interference analysis result for compiler temporaries (__tmpN)."""
 
     cfg: IRCFG
-    interference: Dict[str, Set[str]]
-    pinned_temps: Set[str]
-    all_temps: List[str]
+    interference: dict[str, set[str]]
+    pinned_temps: set[str]
+    all_temps: list[str]
 
 
 def build_ir_cfg(
-    instructions: List[IRNode], label_names: Optional[Set[str]] = None
+    instructions: list[IRNode], label_names: Optional[set[str]] = None
 ) -> IRCFG:
     """Construct basic blocks and directed CFG edges over symbolic IR.
 
@@ -1161,9 +1155,9 @@ def build_ir_cfg(
     if n == 0:
         return IRCFG(blocks=[], idx_to_block={}, label_to_block={})
 
-    label_to_idx: Dict[str, int] = {}
-    ret_site_pairs: List[Tuple[str, str]] = []
-    leaders: Set[int] = {0}
+    label_to_idx: dict[str, int] = {}
+    ret_site_pairs: list[tuple[str, str]] = []
+    leaders: set[int] = {0}
 
     for i, instr in enumerate(instructions):
         it = type(instr)
@@ -1179,12 +1173,11 @@ def build_ir_cfg(
                     leaders.add(i + 1)
             elif instr.to.startswith("__ret_"):
                 ret_site_pairs.append((instr.to, instr.from_))
-        elif it is IRRaw and instr.opcode in ("stop", "end"):
-            if i + 1 < n:
-                leaders.add(i + 1)
+        elif it is IRRaw and instr.opcode in ("stop", "end") and i + 1 < n:
+            leaders.add(i + 1)
 
     # Map __ret_<fn> -> set of return-site label instruction indices
-    ret_sites: Dict[str, Set[int]] = {}
+    ret_sites: dict[str, set[int]] = {}
     for ret_var, target_lbl in ret_site_pairs:
         lbl_idx = label_to_idx.get(target_lbl)
         if lbl_idx is not None:
@@ -1192,8 +1185,8 @@ def build_ir_cfg(
 
     sorted_leaders = sorted(leaders)
     num_blocks = len(sorted_leaders)
-    blocks: List[IRBasicBlock] = []
-    idx_to_block: Dict[int, int] = {}
+    blocks: list[IRBasicBlock] = []
+    idx_to_block: dict[int, int] = {}
 
     for b_id, start in enumerate(sorted_leaders):
         end = (sorted_leaders[b_id + 1] - 1) if (b_id + 1 < num_blocks) else (n - 1)
@@ -1203,7 +1196,7 @@ def build_ir_cfg(
         for idx in indices:
             idx_to_block[idx] = b_id
 
-    label_to_block: Dict[str, int] = {
+    label_to_block: dict[str, int] = {
         lbl: idx_to_block[idx] for lbl, idx in label_to_idx.items()
     }
 
@@ -1251,7 +1244,7 @@ def build_ir_cfg(
 
 
 def analyze_liveness(
-    instructions: List[IRNode], label_names: Optional[Set[str]] = None
+    instructions: list[IRNode], label_names: Optional[set[str]] = None
 ) -> LivenessResult:
     """Compute backward liveness and interference graph for compiler temporaries (__tmpN)."""
     if label_names is None:
@@ -1260,9 +1253,9 @@ def analyze_liveness(
     if not instructions:
         return LivenessResult(cfg=cfg, interference={}, pinned_temps=set(), all_temps=[])
 
-    instr_t_info: List[Tuple[Union[Tuple[str, ...], List[str]], Union[Tuple[str, ...], List[str]], bool]] = []
-    all_temps: List[str] = []
-    seen_temps: Set[str] = set()
+    instr_t_info: list[tuple[Union[tuple[str, ...], list[str]], Union[tuple[str, ...], list[str]], bool]] = []
+    all_temps: list[str] = []
+    seen_temps: set[str] = set()
     unary_ops = UNARY_LOGIC_OPS
     known_tmps = _KNOWN_TMP_NAMES
     append_info = instr_t_info.append
@@ -1334,7 +1327,7 @@ def analyze_liveness(
             else:
                 kw_set = raw_kw_fsets.get(instr.opcode, empty_fs)
                 n_args = len(args)
-                t_defs_list: Optional[List[str]] = None
+                t_defs_list: Optional[list[str]] = None
                 for d_idx in def_tuple:
                     if d_idx < n_args:
                         tok = args[d_idx]
@@ -1343,14 +1336,20 @@ def analyze_liveness(
                                 t_defs_list = [tok]
                             else:
                                 t_defs_list.append(tok)
-                t_uses_list: Optional[List[str]] = None
+                t_uses_list: Optional[list[str]] = None
                 for a_idx, arg in enumerate(args):
-                    if a_idx not in def_set and a_idx not in kw_set:
-                        if arg in known_tmps or (len(arg) > 5 and arg.startswith("__tmp") and arg[5:].isdigit()):
-                            if t_uses_list is None:
-                                t_uses_list = [arg]
-                            else:
-                                t_uses_list.append(arg)
+                    if (
+                        a_idx not in def_set
+                        and a_idx not in kw_set
+                        and (
+                            arg in known_tmps
+                            or (len(arg) > 5 and arg.startswith("__tmp") and arg[5:].isdigit())
+                        )
+                    ):
+                        if t_uses_list is None:
+                            t_uses_list = [arg]
+                        else:
+                            t_uses_list.append(arg)
                 t_defs = t_defs_list if t_defs_list is not None else empty_t
                 t_uses = t_uses_list if t_uses_list is not None else empty_t
                 is_barrier = False
@@ -1404,7 +1403,7 @@ def analyze_liveness(
                     succ_in = blocks[succs[0]].live_in
                     if succ_in == blk.live_out:
                         continue
-                    new_out: Set[str] = set(succ_in)
+                    new_out: set[str] = set(succ_in)
                 else:
                     new_out = set()
                     for succ_id in succs:
@@ -1417,8 +1416,8 @@ def analyze_liveness(
                     blk.live_in = new_in
                 changed = True
 
-    interference: Dict[str, Set[str]] = {t: set() for t in all_temps}
-    pinned: Set[str] = set()
+    interference: dict[str, set[str]] = {t: set() for t in all_temps}
+    pinned: set[str] = set()
 
     # Any temporary live-in at program entry may be read before definition -> pin it
     if blocks and blocks[0].live_in:
@@ -1473,13 +1472,13 @@ def analyze_liveness(
 
 
 def _rewrite_ir_temps(
-    instructions: List[IRNode], mapping: Dict[str, str], label_names: Set[str]
-) -> List[IRNode]:
+    instructions: list[IRNode], mapping: dict[str, str], label_names: set[str]
+) -> list[IRNode]:
     """Rewrite compiler temporary register names in IR nodes according to mapping."""
     if not mapping:
         return list(instructions)
 
-    out: List[IRNode] = []
+    out: list[IRNode] = []
     out_append = out.append
     map_get = mapping.get
     unary_ops = UNARY_LOGIC_OPS
@@ -1536,7 +1535,7 @@ def _rewrite_ir_temps(
                 continue
             kw_set = raw_kw_fsets.get(instr.opcode, empty_fs)
             orig_args = instr.args
-            new_args: Optional[List[str]] = None
+            new_args: Optional[list[str]] = None
             for idx, arg in enumerate(orig_args):
                 if idx not in kw_set and arg in mapping:
                     if new_args is None:
@@ -1560,8 +1559,8 @@ class TempRegisterReusePass(IROptimizer):
     """
 
     def _optimize_impl(
-        self, ir: List[IRNode], label_names: Set[str]
-    ) -> Tuple[List[IRNode], bool]:
+        self, ir: list[IRNode], label_names: set[str]
+    ) -> tuple[list[IRNode], bool]:
         has_any_temp = False
         for instr in ir:
             it = type(instr)
@@ -1581,10 +1580,9 @@ class TempRegisterReusePass(IROptimizer):
                 ):
                     has_any_temp = True
                     break
-            elif it is IRRaw:
-                if any(_is_compiler_temp(a) for a in instr.args):
-                    has_any_temp = True
-                    break
+            elif it is IRRaw and any(_is_compiler_temp(a) for a in instr.args):
+                has_any_temp = True
+                break
         if not has_any_temp:
             return ir, False
 
@@ -1592,10 +1590,10 @@ class TempRegisterReusePass(IROptimizer):
         if not liveness.all_temps:
             return ir, False
 
-        reserved_colors: Set[int] = {
+        reserved_colors: set[int] = {
             int(t[5:]) for t in liveness.pinned_temps if _is_compiler_temp(t)
         }
-        assigned_color: Dict[str, int] = {}
+        assigned_color: dict[str, int] = {}
         interference = liveness.interference
         pinned = liveness.pinned_temps
 
@@ -1617,7 +1615,7 @@ class TempRegisterReusePass(IROptimizer):
                 color += 1
             assigned_color[tmp] = color
 
-        mapping: Dict[str, str] = {}
+        mapping: dict[str, str] = {}
         for tmp, color in assigned_color.items():
             new_name = _TMP_NAMES[color] if color < 512 else f"__tmp{color}"
             if new_name != tmp:
@@ -1627,7 +1625,7 @@ class TempRegisterReusePass(IROptimizer):
 
         return _rewrite_ir_temps(ir, mapping, label_names), True
 
-    def optimize(self, instructions: List[IRNode]) -> List[IRNode]:
+    def optimize(self, instructions: list[IRNode]) -> list[IRNode]:
         ir = list(instructions)
         if not ir:
             return ir
@@ -1651,9 +1649,9 @@ class IROptimizerPipeline(IROptimizer):
       6. TempRegisterReusePass
     """
 
-    def __init__(self, passes: Optional[List[IROptimizer]] = None, max_iterations: int = 8):
+    def __init__(self, passes: Optional[list[IROptimizer]] = None, max_iterations: int = 8):
         self._custom_passes = passes is not None
-        self.passes: List[IROptimizer] = (
+        self.passes: list[IROptimizer] = (
             list(passes)
             if passes is not None
             else [
@@ -1667,7 +1665,7 @@ class IROptimizerPipeline(IROptimizer):
         self.register_reuse_pass = TempRegisterReusePass()
         self.max_iterations = max_iterations
 
-    def optimize(self, instructions: List[IRNode]) -> List[IRNode]:
+    def optimize(self, instructions: list[IRNode]) -> list[IRNode]:
         ir = list(instructions)
         if not ir:
             return ir

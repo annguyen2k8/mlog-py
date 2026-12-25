@@ -4,13 +4,13 @@ IR instructions are independent of Python AST and maintain source location metad
 Labels are symbolic; jump destinations in IR refer to label names.
 """
 
-from dataclasses import dataclass, field
 import sys
-from typing import Dict, List, Optional
+from dataclasses import dataclass, field
+from typing import Optional
 
 from .errors import SourceLocation
 
-_SLOTS_KWARGS: Dict[str, bool] = {"slots": True} if sys.version_info >= (3, 10) else {}
+_SLOTS_KWARGS: dict[str, bool] = {"slots": True} if sys.version_info >= (3, 10) else {}
 
 
 @dataclass(**_SLOTS_KWARGS)
@@ -79,7 +79,7 @@ class IRJump(IRNode):
 class IRRaw(IRNode):
     """Generic raw instruction: <opcode> <arg1> <arg2> ..."""
     opcode: str = ""
-    args: List[str] = field(default_factory=list)
+    args: list[str] = field(default_factory=list)
 
     def emit_vanilla(self) -> str:
         if self.args:

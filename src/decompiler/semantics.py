@@ -17,18 +17,19 @@ Distinguishes between:
 import ast
 import keyword
 import math
+from collections.abc import Iterable
 from enum import Enum
-from typing import Dict, Iterable, List, Optional, Set, Tuple
+from typing import Optional
 
-from .parser import MlogInstruction
 from ..metadata import INTRINSIC_DEFINITIONS, IntrinsicDef
 from ..mlog_registry import (
     REG_ITEMS,
     REG_LIQUIDS,
     REG_UNIT_TYPES,
+    UNARY_LOGIC_OPS,
     to_snake,
 )
-
+from .parser import MlogInstruction
 
 RESERVED_PYTHON_KEYWORDS = frozenset(keyword.kwlist) | frozenset(keyword.softkwlist)
 
@@ -117,10 +118,10 @@ def quote_string_literal(val: str) -> str:
 
 
 # Fast lookup of intrinsic definition by opcode name
-_INTRINSIC_BY_NAME: Dict[str, IntrinsicDef] = {idef.name: idef for idef in INTRINSIC_DEFINITIONS}
+_INTRINSIC_BY_NAME: dict[str, IntrinsicDef] = {idef.name: idef for idef in INTRINSIC_DEFINITIONS}
 
 # Map parameter names from INTRINSIC_DEFINITIONS to default semantic roles
-_PARAM_ROLE_MAP: Dict[str, ArgumentSemanticRole] = {
+_PARAM_ROLE_MAP: dict[str, ArgumentSemanticRole] = {
     # Destination variables
     "dest": ArgumentSemanticRole.VARIABLE_DEF,
     "result": ArgumentSemanticRole.VARIABLE_DEF,
@@ -162,19 +163,10 @@ _PARAM_ROLE_MAP: Dict[str, ArgumentSemanticRole] = {
 }
 
 
-from ..mlog_registry import (
-    REG_ITEMS,
-    REG_LIQUIDS,
-    REG_UNIT_TYPES,
-    UNARY_LOGIC_OPS,
-    to_snake,
-)
-
-
 def get_argument_semantic_role(
     opcode: str,
     arg_idx: int,
-    args: Optional[Tuple[str, ...]] = None,
+    args: Optional[tuple[str, ...]] = None,
 ) -> ArgumentSemanticRole:
     """Determine the semantic role of an argument given opcode and argument index."""
     # Special polymorphic opcode: ucontrol
@@ -255,7 +247,7 @@ def get_argument_semantic_role(
     return _PARAM_ROLE_MAP.get(param_name, ArgumentSemanticRole.OPERAND)
 
 
-def get_instruction_dest_vars(instr: MlogInstruction) -> List[str]:
+def get_instruction_dest_vars(instr: MlogInstruction) -> list[str]:
     """Get list of variable names written (defined) by this instruction."""
     op = instr.opcode
     args = instr.args
@@ -292,9 +284,9 @@ def get_instruction_dest_vars(instr: MlogInstruction) -> List[str]:
     return []
 
 
-def collect_program_defined_variables(instructions: Iterable[MlogInstruction]) -> Set[str]:
+def collect_program_defined_variables(instructions: Iterable[MlogInstruction]) -> set[str]:
     """Scan all instructions in a program to collect all variable names defined (written to)."""
-    defined: Set[str] = set()
+    defined: set[str] = set()
     for instr in instructions:
         for var in get_instruction_dest_vars(instr):
             if (
@@ -311,12 +303,12 @@ def collect_program_defined_variables(instructions: Iterable[MlogInstruction]) -
 
 def get_instruction_read_vars(
     instr: MlogInstruction,
-    defined_variables: Optional[Set[str]] = None,
-) -> List[str]:
+    defined_variables: Optional[set[str]] = None,
+) -> list[str]:
     """Get all variable names read by an instruction, filtering out block devices and enums."""
     op = instr.opcode
     args = instr.args
-    reads: List[str] = []
+    reads: list[str] = []
 
     is_unary_op = (op == "op" and len(args) > 0 and args[0] in UNARY_LOGIC_OPS)
 
@@ -392,8 +384,8 @@ def format_semantic_argument(
     opcode: str,
     arg_idx: int,
     arg: str,
-    defined_variables: Optional[Set[str]] = None,
-    args: Optional[Tuple[str, ...]] = None,
+    defined_variables: Optional[set[str]] = None,
+    args: Optional[tuple[str, ...]] = None,
 ) -> str:
     """Format an argument into its proper Python DSL representation based on semantics and SSOT."""
     # Control operands need extra care to preserve object-vs-string semantics.
@@ -421,7 +413,10 @@ def format_semantic_argument(
 
     # Special handling for printchar and format content symbols (Items, Liquids, Units)
     if opcode in ("printchar", "format") and arg_idx == 0:
-        from .content_resolver import is_content_aware_render, resolve_content_token_expr
+        from .content_resolver import (
+            is_content_aware_render,
+            resolve_content_token_expr,
+        )
 
         if is_content_aware_render():
             resolved = resolve_content_token_expr(arg)

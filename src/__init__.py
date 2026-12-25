@@ -4,8 +4,8 @@ Deprecated: Import directly from `mlog` package instead of `src`.
 All attributes and submodules are forwarded to `mlog`.
 """
 
-import sys
 import importlib
+import sys
 
 import mlog
 

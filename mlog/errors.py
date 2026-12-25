@@ -1,10 +1,10 @@
 """Error definitions and source location tracking for Python-to-mlog compiler."""
 
-from dataclasses import dataclass
 import sys
-from typing import Dict, Optional
+from dataclasses import dataclass
+from typing import Optional
 
-_SLOTS_KWARGS: Dict[str, bool] = {"slots": True} if sys.version_info >= (3, 10) else {}
+_SLOTS_KWARGS: dict[str, bool] = {"slots": True} if sys.version_info >= (3, 10) else {}
 
 
 @dataclass(frozen=True, **_SLOTS_KWARGS)

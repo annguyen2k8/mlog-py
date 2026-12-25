@@ -71,7 +71,8 @@ planet_of_sector = content.planet_of_sector
 tech_parent = content.tech_parent
 tech_children = content.tech_children
 
-__all__ = [
+# Preserves intentional API-category order matching module bindings above.
+__all__ = [  # noqa: RUF022
     "MINDUSTRY_VERSION",
     "ContentType",
     "BlockCategory",

@@ -5,7 +5,8 @@ opcode signatures, valid numeric addresses in jumps, and line length limits.
 """
 
 import re
-from typing import Dict, List, Optional, Sequence
+from collections.abc import Sequence
+from typing import Optional
 
 from .ir import IRJump, IRLabel, IRNode, IROp, IRRaw, IRSet
 
@@ -95,9 +96,9 @@ MAX_JUMPS = 500
 MAX_LINE_TOKENS = 16
 
 
-def tokenize_mlog_line(line: str) -> List[str]:
+def tokenize_mlog_line(line: str) -> list[str]:
     """Tokenize a single mlog line honoring string literals with escape sequences."""
-    tokens: List[str] = []
+    tokens: list[str] = []
     i = 0
     n = len(line)
 
@@ -150,7 +151,7 @@ class MlogValidator:
     @classmethod
     def _validate_tokens(
         cls,
-        tokens: List[str],
+        tokens: list[str],
         line_idx: int,
         raw_line: str,
         jump_count: int,
@@ -247,7 +248,7 @@ class MlogValidator:
     def validate_ir(
         cls,
         ir: Sequence[IRNode],
-        label_table: Optional[Dict[str, int]] = None,
+        label_table: Optional[dict[str, int]] = None,
     ) -> None:
         """Validate compiler IR directly without re-tokenizing simple instruction lines.
 
@@ -493,7 +494,7 @@ class MlogValidator:
                 line_idx -= 1
                 continue
             if isinstance(node, IRJump):
-                addr = label_table[node.target] if node.target in label_table else node.target
+                addr = label_table.get(node.target, node.target)
                 raw_line = (
                     node.emit_with_address(addr)
                     if isinstance(addr, int)
@@ -513,8 +514,8 @@ class MlogValidator:
                     jump_count = cls._validate_tokens(tokens, line_idx, raw_line, jump_count)
 
     @staticmethod
-    def _emit_ir_text(ir: Sequence[IRNode], label_table: Dict[str, int]) -> str:
-        lines: List[str] = []
+    def _emit_ir_text(ir: Sequence[IRNode], label_table: dict[str, int]) -> str:
+        lines: list[str] = []
         for node in ir:
             nt = type(node)
             if nt is IRLabel:

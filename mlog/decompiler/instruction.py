@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Optional, Tuple
+from typing import Optional
 
 from ..errors import SourceLocation
 
@@ -18,7 +18,7 @@ class MlogInstruction:
     """Represents a single parsed vanilla Mindustry Logic instruction."""
     address: int
     opcode: str
-    args: Tuple[str, ...]
+    args: tuple[str, ...]
     loc: SourceLocation
     raw_text: str = ""
 
@@ -45,7 +45,7 @@ class MlogInstruction:
         return self.args[1]
 
     @property
-    def jump_operands(self) -> Optional[Tuple[str, str]]:
+    def jump_operands(self) -> Optional[tuple[str, str]]:
         """Operands (a, b) for comparison if this is a jump, else None."""
         if not self.is_jump or len(self.args) < 4:
             return None
@@ -108,9 +108,7 @@ class MlogInstruction:
         """True if execution can naturally fall through to address + 1."""
         if self.opcode in ("stop", "end"):
             return False
-        if self.is_unconditional_jump:
-            return False
-        return True
+        return not self.is_unconditional_jump
 
     def __str__(self) -> str:
         args_str = " " + " ".join(self.args) if self.args else ""

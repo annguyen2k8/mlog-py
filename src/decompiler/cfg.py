@@ -5,9 +5,10 @@ rules (entry point, jump targets, instructions immediately following jumps and
 terminal instructions), and establishes directed control-flow edges.
 """
 
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Collection, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Optional
 
 from .instruction import MlogInstruction
 from .parser import parse_mlog
@@ -27,7 +28,7 @@ class CFGEdge:
     target: "BasicBlock"
     edge_type: EdgeType
     condition: Optional[str] = None
-    operands: Optional[Tuple[str, str]] = None
+    operands: Optional[tuple[str, str]] = None
 
     @property
     def is_back_edge(self) -> bool:
@@ -56,11 +57,11 @@ class BasicBlock:
     name: str
     start_address: int
     end_address: int
-    instructions: List[MlogInstruction] = field(default_factory=list)
-    successors: List["BasicBlock"] = field(default_factory=list)
-    predecessors: List["BasicBlock"] = field(default_factory=list)
-    outgoing_edges: List[CFGEdge] = field(default_factory=list)
-    incoming_edges: List[CFGEdge] = field(default_factory=list)
+    instructions: list[MlogInstruction] = field(default_factory=list)
+    successors: list["BasicBlock"] = field(default_factory=list)
+    predecessors: list["BasicBlock"] = field(default_factory=list)
+    outgoing_edges: list[CFGEdge] = field(default_factory=list)
+    incoming_edges: list[CFGEdge] = field(default_factory=list)
 
     @property
     def is_entry(self) -> bool:
@@ -123,17 +124,17 @@ class ControlFlowGraph:
 
     def __init__(
         self,
-        blocks: List[BasicBlock],
-        instructions: List[MlogInstruction],
-        edges: List[CFGEdge],
+        blocks: list[BasicBlock],
+        instructions: list[MlogInstruction],
+        edges: list[CFGEdge],
     ):
         self.blocks = blocks
         self.instructions = instructions
         self.edges = edges
         self.entry_block: Optional[BasicBlock] = blocks[0] if blocks else None
 
-        self.block_by_id: Dict[int, BasicBlock] = {b.id: b for b in blocks}
-        self.block_by_address: Dict[int, BasicBlock] = {}
+        self.block_by_id: dict[int, BasicBlock] = {b.id: b for b in blocks}
+        self.block_by_address: dict[int, BasicBlock] = {}
         for b in blocks:
             for instr in b.instructions:
                 self.block_by_address[instr.address] = b
@@ -149,31 +150,31 @@ class ControlFlowGraph:
                 return b
         return None
 
-    def get_jump_targets(self) -> Set[int]:
+    def get_jump_targets(self) -> set[int]:
         """Return all instruction addresses targeted by jumps in this CFG."""
-        targets: Set[int] = set()
+        targets: set[int] = set()
         for instr in self.instructions:
             if instr.is_jump and instr.jump_target is not None:
                 targets.add(instr.jump_target)
         return targets
 
-    def get_back_edges(self) -> List[CFGEdge]:
+    def get_back_edges(self) -> list[CFGEdge]:
         """Return all back-edges (loop feedback edges) in the CFG."""
         return [e for e in self.edges if e.is_back_edge]
 
-    def get_forward_edges(self) -> List[CFGEdge]:
+    def get_forward_edges(self) -> list[CFGEdge]:
         """Return all forward edges in the CFG."""
         return [e for e in self.edges if e.is_forward_edge]
 
-    def get_terminal_blocks(self) -> List[BasicBlock]:
+    def get_terminal_blocks(self) -> list[BasicBlock]:
         """Return all basic blocks ending with terminal instructions or having no successors."""
         return [b for b in self.blocks if b.is_terminal or len(b.successors) == 0]
 
-    def get_unreachable_blocks(self) -> List[BasicBlock]:
+    def get_unreachable_blocks(self) -> list[BasicBlock]:
         """Return basic blocks that cannot be reached from the entry block (dead code)."""
         if not self.entry_block:
             return []
-        visited: Set[int] = set()
+        visited: set[int] = set()
         queue = [self.entry_block]
         while queue:
             curr = queue.pop(0)
@@ -221,11 +222,11 @@ class CFGBuilder:
 
     def build(
         self,
-        instructions: List[MlogInstruction],
+        instructions: list[MlogInstruction],
         *,
         entry_address: int = 0,
         stop_address: Optional[int] = None,
-        excluded_ranges: Sequence[Tuple[int, int]] = (),
+        excluded_ranges: Sequence[tuple[int, int]] = (),
         call_jump_addresses: Collection[int] = (),
         terminal_addresses: Collection[int] = (),
     ) -> ControlFlowGraph:
@@ -257,7 +258,7 @@ class CFGBuilder:
         # -------------------------------------------------------------------
         # Step 1: Identify Basic Block Leaders
         # -------------------------------------------------------------------
-        leaders: Set[int] = {active_addrs[0]}
+        leaders: set[int] = {active_addrs[0]}
 
         for idx, addr in enumerate(active_addrs):
             instr = instructions[addr]
@@ -274,9 +275,8 @@ class CFGBuilder:
                     leaders.add(target)
                 if addr + 1 in active_set:
                     leaders.add(addr + 1)
-            elif instr.is_terminal:
-                if addr + 1 in active_set:
-                    leaders.add(addr + 1)
+            elif instr.is_terminal and addr + 1 in active_set:
+                leaders.add(addr + 1)
 
             if addr + 1 not in active_set and idx + 1 < len(active_addrs):
                 leaders.add(active_addrs[idx + 1])
@@ -286,8 +286,8 @@ class CFGBuilder:
         # -------------------------------------------------------------------
         # Step 2: Form Basic Blocks from contiguous leader segments
         # -------------------------------------------------------------------
-        blocks: List[BasicBlock] = []
-        block_by_start: Dict[int, BasicBlock] = {}
+        blocks: list[BasicBlock] = []
+        block_by_start: dict[int, BasicBlock] = {}
 
         for i, start_addr in enumerate(sorted_leaders):
             next_leader = sorted_leaders[i + 1] if i + 1 < len(sorted_leaders) else end_bound
@@ -309,14 +309,14 @@ class CFGBuilder:
         # -------------------------------------------------------------------
         # Step 3: Connect Directed Edges
         # -------------------------------------------------------------------
-        edges: List[CFGEdge] = []
+        edges: list[CFGEdge] = []
 
         def add_edge(
             source: BasicBlock,
             target: BasicBlock,
             edge_type: EdgeType,
             cond: Optional[str] = None,
-            ops: Optional[Tuple[str, str]] = None,
+            ops: Optional[tuple[str, str]] = None,
         ):
             edge = CFGEdge(
                 source=source,
@@ -403,11 +403,11 @@ def build_cfg(mlog_text: str, filename: str = "<stdin>") -> ControlFlowGraph:
 
 
 def build_region_cfg(
-    instructions: List[MlogInstruction],
+    instructions: list[MlogInstruction],
     *,
     entry_address: int = 0,
     stop_address: Optional[int] = None,
-    excluded_ranges: Sequence[Tuple[int, int]] = (),
+    excluded_ranges: Sequence[tuple[int, int]] = (),
     call_jump_addresses: Collection[int] = (),
     terminal_addresses: Collection[int] = (),
 ) -> ControlFlowGraph:

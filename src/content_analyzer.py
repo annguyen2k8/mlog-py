@@ -5,12 +5,13 @@ from __future__ import annotations
 import ast
 import json
 import os
+from collections.abc import Iterable
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple, Union
+from typing import Any, Optional, Union
 
-from .content import ContentDef, ContentType, MINDUSTRY_VERSION
+from .content import MINDUSTRY_VERSION, ContentDef, ContentType
 from .content_cache import (
     AnalysisCache,
     CacheOptions,
@@ -63,7 +64,7 @@ from .mlog_registry import (
 )
 from .parser import CONTENT_COLLECTION_NAMES, resolve_content_attr_chain
 
-_CONTENT_ENUM_CLASSES: Set[str] = {
+_CONTENT_ENUM_CLASSES: set[str] = {
     "Items",
     "Liquids",
     "Units",
@@ -72,14 +73,14 @@ _CONTENT_ENUM_CLASSES: Set[str] = {
     "Weathers",
 }
 
-_NON_CONTENT_BUILTIN_TOKENS: Optional[Set[str]] = None
+_NON_CONTENT_BUILTIN_TOKENS: Optional[set[str]] = None
 
 
-def _get_non_content_builtin_tokens() -> Set[str]:
+def _get_non_content_builtin_tokens() -> set[str]:
     """Return cached set of built-in Mindustry '@' tokens that are not content."""
     global _NON_CONTENT_BUILTIN_TOKENS
     if _NON_CONTENT_BUILTIN_TOKENS is None:
-        tokens: Set[str] = set()
+        tokens: set[str] = set()
         for c in BUILTIN_CONSTANTS:
             if c.startswith("@"):
                 tokens.add(c)
@@ -103,10 +104,10 @@ class ContentDependency:
     name: str
     logic_id: Optional[int]
     token: Optional[str]
-    locations: Tuple[ContentReferenceLocation, ...]
+    locations: tuple[ContentReferenceLocation, ...]
     count: int
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable dictionary representation."""
         return {
             "category": self.category.value,
@@ -126,11 +127,11 @@ class UnknownContentReference:
     token: str
     reason: str
     message: str
-    locations: Tuple[ContentReferenceLocation, ...]
+    locations: tuple[ContentReferenceLocation, ...]
     count: int
-    candidates: Tuple[ContentDef, ...] = ()
+    candidates: tuple[ContentDef, ...] = ()
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable dictionary representation."""
         return {
             "token": self.token,
@@ -151,49 +152,49 @@ class ContentDependencyReport:
 
     source_kind: str
     mindustry_version: str
-    dependencies: Tuple[ContentDependency, ...]
-    unknown_references: Tuple[UnknownContentReference, ...]
-    inference_records: Tuple[ContentInferenceRecord, ...] = ()
+    dependencies: tuple[ContentDependency, ...]
+    unknown_references: tuple[UnknownContentReference, ...]
+    inference_records: tuple[ContentInferenceRecord, ...] = ()
     dataflow_enabled: bool = False
     interprocedural_stats: Optional[InterproceduralStats] = None
 
-    def by_category(self, category: Union[ContentType, str]) -> Tuple[ContentDependency, ...]:
+    def by_category(self, category: Union[ContentType, str]) -> tuple[ContentDependency, ...]:
         """Return dependencies belonging to *category*."""
         cat = category if isinstance(category, ContentType) else ContentType(category)
         return tuple(dep for dep in self.dependencies if dep.category == cat)
 
     @property
-    def items(self) -> Tuple[ContentDependency, ...]:
+    def items(self) -> tuple[ContentDependency, ...]:
         """Resolved item dependencies."""
         return self.by_category(ContentType.ITEM)
 
     @property
-    def blocks(self) -> Tuple[ContentDependency, ...]:
+    def blocks(self) -> tuple[ContentDependency, ...]:
         """Resolved block dependencies."""
         return self.by_category(ContentType.BLOCK)
 
     @property
-    def units(self) -> Tuple[ContentDependency, ...]:
+    def units(self) -> tuple[ContentDependency, ...]:
         """Resolved unit dependencies."""
         return self.by_category(ContentType.UNIT)
 
     @property
-    def liquids(self) -> Tuple[ContentDependency, ...]:
+    def liquids(self) -> tuple[ContentDependency, ...]:
         """Resolved liquid dependencies."""
         return self.by_category(ContentType.LIQUID)
 
     @property
-    def status_effects(self) -> Tuple[ContentDependency, ...]:
+    def status_effects(self) -> tuple[ContentDependency, ...]:
         """Resolved status effect dependencies."""
         return self.by_category(ContentType.STATUS_EFFECT)
 
     @property
-    def teams(self) -> Tuple[ContentDependency, ...]:
+    def teams(self) -> tuple[ContentDependency, ...]:
         """Resolved team dependencies."""
         return self.by_category(ContentType.TEAM)
 
     @property
-    def weathers(self) -> Tuple[ContentDependency, ...]:
+    def weathers(self) -> tuple[ContentDependency, ...]:
         """Resolved weather dependencies."""
         return self.by_category(ContentType.WEATHER)
 
@@ -213,17 +214,17 @@ class ContentDependencyReport:
         return len(self.unknown_references)
 
     @property
-    def resolved_inferences(self) -> Tuple[ContentInferenceRecord, ...]:
+    def resolved_inferences(self) -> tuple[ContentInferenceRecord, ...]:
         """Dataflow inference records that resolved to a single ContentDef."""
         return tuple(r for r in self.inference_records if r.status == InferenceStatus.RESOLVED)
 
     @property
-    def unresolved_references(self) -> Tuple[ContentInferenceRecord, ...]:
+    def unresolved_references(self) -> tuple[ContentInferenceRecord, ...]:
         """Dataflow inference records that could not be statically resolved."""
         return tuple(r for r in self.inference_records if r.status == InferenceStatus.UNRESOLVED)
 
     @property
-    def ambiguous_references(self) -> Tuple[ContentInferenceRecord, ...]:
+    def ambiguous_references(self) -> tuple[ContentInferenceRecord, ...]:
         """Dataflow inference records with multiple statically known candidates."""
         return tuple(r for r in self.inference_records if r.status == InferenceStatus.AMBIGUOUS)
 
@@ -238,9 +239,9 @@ class ContentDependencyReport:
         return len(self.ambiguous_references)
 
     @property
-    def summary(self) -> Dict[str, Any]:
+    def summary(self) -> dict[str, Any]:
         """Summary counts across categories and diagnostics."""
-        by_cat: Dict[str, int] = {}
+        by_cat: dict[str, int] = {}
         for dep in self.dependencies:
             key = dep.category.value
             by_cat[key] = by_cat.get(key, 0) + 1
@@ -264,9 +265,9 @@ class ContentDependencyReport:
         """Explain a single :class:`ContentInferenceRecord`."""
         return explain_inference(record)
 
-    def to_dict(self, *, include_explanations: bool = False) -> Dict[str, Any]:
+    def to_dict(self, *, include_explanations: bool = False) -> dict[str, Any]:
         """Return a JSON-serializable dictionary representation of the full report."""
-        payload: Dict[str, Any] = {
+        payload: dict[str, Any] = {
             "summary": self.summary,
             "dependencies": [dep.to_dict() for dep in self.dependencies],
             "unknown_references": [unk.to_dict() for unk in self.unknown_references],
@@ -285,7 +286,7 @@ class ContentDependencyReport:
 
     def to_markdown(self, *, include_explanations: bool = False) -> str:
         """Format the report as a human-readable Markdown document."""
-        lines: List[str] = [
+        lines: list[str] = [
             f"# Content Dependency Report ({self.mindustry_version})",
             "",
             f"- **Source kind**: `{self.source_kind}`",
@@ -368,12 +369,12 @@ class _ReportAccumulator:
     """Collects and deduplicates content and unknown references."""
 
     def __init__(self) -> None:
-        self._deps: Dict[Tuple[ContentType, str], Tuple[ContentDef, List[ContentReferenceLocation]]] = {}
-        self._unknowns: Dict[
-            Tuple[str, str],
-            Tuple[str, str, Tuple[ContentDef, ...], List[ContentReferenceLocation]],
+        self._deps: dict[tuple[ContentType, str], tuple[ContentDef, list[ContentReferenceLocation]]] = {}
+        self._unknowns: dict[
+            tuple[str, str],
+            tuple[str, str, tuple[ContentDef, ...], list[ContentReferenceLocation]],
         ] = {}
-        self._inferences: List[ContentInferenceRecord] = []
+        self._inferences: list[ContentInferenceRecord] = []
         self.interprocedural_stats: Optional[InterproceduralStats] = None
 
     def add_content(self, cdef: ContentDef, loc: ContentReferenceLocation) -> None:
@@ -388,7 +389,7 @@ class _ReportAccumulator:
         reason: str,
         message: str,
         loc: ContentReferenceLocation,
-        candidates: Tuple[ContentDef, ...] = (),
+        candidates: tuple[ContentDef, ...] = (),
     ) -> None:
         key = (token, reason)
         if key not in self._unknowns:
@@ -399,7 +400,7 @@ class _ReportAccumulator:
         self._inferences.append(record)
 
     @staticmethod
-    def _loc_sort_key(loc: ContentReferenceLocation) -> Tuple[Any, ...]:
+    def _loc_sort_key(loc: ContentReferenceLocation) -> tuple[Any, ...]:
         return (
             loc.filename,
             loc.line,
@@ -469,7 +470,7 @@ class _ReportAccumulator:
 def _classify_at_token(
     acc: _ReportAccumulator,
     token: str,
-    allowed: Optional[Tuple[ContentType, ...]],
+    allowed: Optional[tuple[ContentType, ...]],
     loc: ContentReferenceLocation,
 ) -> None:
     """Resolve an ``@...`` token and record it in *acc* (or skip if built-in)."""
@@ -547,8 +548,8 @@ class _PythonContentVisitor(ast.NodeVisitor):
     def __init__(self, filename: str, acc: _ReportAccumulator) -> None:
         self.filename = filename
         self.acc = acc
-        self.content_aliases: Set[str] = set()
-        self.collection_aliases: Dict[str, str] = {}
+        self.content_aliases: set[str] = set()
+        self.collection_aliases: dict[str, str] = {}
 
     def _scan_imports(self, tree: ast.Module) -> None:
         for stmt in tree.body:
@@ -586,7 +587,7 @@ class _PythonContentVisitor(ast.NodeVisitor):
     def _record_content_attr(
         self,
         node: ast.Attribute,
-        allowed: Optional[Tuple[ContentType, ...]] = None,
+        allowed: Optional[tuple[ContentType, ...]] = None,
         opcode: Optional[str] = None,
     ) -> bool:
         """Try resolving *node* as ``mlog.content`` chain; return True if handled."""
@@ -636,7 +637,7 @@ class _PythonContentVisitor(ast.NodeVisitor):
     def _record_registry_enum(
         self,
         node: ast.Attribute,
-        allowed: Optional[Tuple[ContentType, ...]] = None,
+        allowed: Optional[tuple[ContentType, ...]] = None,
         opcode: Optional[str] = None,
     ) -> bool:
         if not isinstance(node.value, ast.Name):
@@ -797,7 +798,7 @@ def analyze_content(
     return acc.build(source_kind=resolved_mode, dataflow_enabled=True)
 
 
-DEFAULT_EXCLUDE_DIRS: Tuple[str, ...] = (
+DEFAULT_EXCLUDE_DIRS: tuple[str, ...] = (
     ".git",
     ".hg",
     ".svn",
@@ -824,7 +825,7 @@ class SkippedFile:
     reason: str
     message: str
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable dictionary representation."""
         return {
             "path": self.path,
@@ -842,17 +843,17 @@ class ProjectContentDependency:
     name: str
     logic_id: Optional[int]
     token: Optional[str]
-    files: Tuple[str, ...]
+    files: tuple[str, ...]
     file_count: int
     total_count: int
-    locations: Tuple[ContentReferenceLocation, ...]
+    locations: tuple[ContentReferenceLocation, ...]
 
     @property
     def is_shared(self) -> bool:
         """True if this content is referenced by more than one file."""
         return self.file_count > 1
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable dictionary representation."""
         return {
             "category": self.category.value,
@@ -872,16 +873,16 @@ class ProjectContentDependency:
 class ProjectDependencyGraph:
     """Typed graph of file-to-content, file-to-unknown, and category-to-content edges."""
 
-    file_to_content: Dict[str, Tuple[ContentDef, ...]]
-    file_to_unknown: Dict[str, Tuple[UnknownContentReference, ...]]
-    category_to_content: Dict[ContentType, Tuple[ContentDef, ...]]
-    content_to_files: Dict[Tuple[ContentType, str], Tuple[str, ...]]
+    file_to_content: dict[str, tuple[ContentDef, ...]]
+    file_to_unknown: dict[str, tuple[UnknownContentReference, ...]]
+    category_to_content: dict[ContentType, tuple[ContentDef, ...]]
+    content_to_files: dict[tuple[ContentType, str], tuple[str, ...]]
 
     def files_for(
         self,
         item: Union[ContentDef, str],
         category: Optional[Union[ContentType, str]] = None,
-    ) -> Tuple[str, ...]:
+    ) -> tuple[str, ...]:
         """Return sorted file paths that reference *item* (ContentDef, name, or '@token')."""
         if isinstance(item, ContentDef):
             return self.content_to_files.get((item.content_type, item.name), ())
@@ -890,8 +891,8 @@ class ProjectDependencyGraph:
         if category is not None:
             cat_filter = category if isinstance(category, ContentType) else ContentType(category)
 
-        matched: List[str] = []
-        seen: Set[str] = set()
+        matched: list[str] = []
+        seen: set[str] = set()
         for (ct, name), files in self.content_to_files.items():
             if cat_filter is not None and ct != cat_filter:
                 continue
@@ -910,20 +911,20 @@ class ProjectDependencyGraph:
                         matched.append(f)
         return tuple(sorted(matched))
 
-    def contents_for_file(self, path: Union[str, Path]) -> Tuple[ContentDef, ...]:
+    def contents_for_file(self, path: Union[str, Path]) -> tuple[ContentDef, ...]:
         """Return content definitions referenced by *path*."""
         return self.file_to_content.get(str(path), ())
 
-    def unknowns_for_file(self, path: Union[str, Path]) -> Tuple[UnknownContentReference, ...]:
+    def unknowns_for_file(self, path: Union[str, Path]) -> tuple[UnknownContentReference, ...]:
         """Return unknown/incompatible references in *path*."""
         return self.file_to_unknown.get(str(path), ())
 
-    def contents_in_category(self, category: Union[ContentType, str]) -> Tuple[ContentDef, ...]:
+    def contents_in_category(self, category: Union[ContentType, str]) -> tuple[ContentDef, ...]:
         """Return all content definitions referenced in *category*."""
         cat = category if isinstance(category, ContentType) else ContentType(category)
         return self.category_to_content.get(cat, ())
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable dictionary representation."""
         return {
             "file_to_content": {
@@ -957,58 +958,58 @@ class ProjectContentReport:
 
     root: str
     mindustry_version: str
-    files: Tuple[str, ...]
-    file_reports: Dict[str, ContentDependencyReport]
-    dependencies: Tuple[ProjectContentDependency, ...]
-    unknown_by_file: Dict[str, Tuple[UnknownContentReference, ...]]
-    skipped_files: Tuple[SkippedFile, ...]
+    files: tuple[str, ...]
+    file_reports: dict[str, ContentDependencyReport]
+    dependencies: tuple[ProjectContentDependency, ...]
+    unknown_by_file: dict[str, tuple[UnknownContentReference, ...]]
+    skipped_files: tuple[SkippedFile, ...]
     graph: ProjectDependencyGraph
     cache_stats: Optional[CacheStats] = None
     call_graph: Optional[CallGraph] = None
     interprocedural_stats: Optional[InterproceduralStats] = None
 
-    def by_category(self, category: Union[ContentType, str]) -> Tuple[ProjectContentDependency, ...]:
+    def by_category(self, category: Union[ContentType, str]) -> tuple[ProjectContentDependency, ...]:
         """Return project dependencies belonging to *category*."""
         cat = category if isinstance(category, ContentType) else ContentType(category)
         return tuple(dep for dep in self.dependencies if dep.category == cat)
 
     @property
-    def items(self) -> Tuple[ProjectContentDependency, ...]:
+    def items(self) -> tuple[ProjectContentDependency, ...]:
         """Aggregated item dependencies."""
         return self.by_category(ContentType.ITEM)
 
     @property
-    def blocks(self) -> Tuple[ProjectContentDependency, ...]:
+    def blocks(self) -> tuple[ProjectContentDependency, ...]:
         """Aggregated block dependencies."""
         return self.by_category(ContentType.BLOCK)
 
     @property
-    def units(self) -> Tuple[ProjectContentDependency, ...]:
+    def units(self) -> tuple[ProjectContentDependency, ...]:
         """Aggregated unit dependencies."""
         return self.by_category(ContentType.UNIT)
 
     @property
-    def liquids(self) -> Tuple[ProjectContentDependency, ...]:
+    def liquids(self) -> tuple[ProjectContentDependency, ...]:
         """Aggregated liquid dependencies."""
         return self.by_category(ContentType.LIQUID)
 
     @property
-    def status_effects(self) -> Tuple[ProjectContentDependency, ...]:
+    def status_effects(self) -> tuple[ProjectContentDependency, ...]:
         """Aggregated status effect dependencies."""
         return self.by_category(ContentType.STATUS_EFFECT)
 
     @property
-    def teams(self) -> Tuple[ProjectContentDependency, ...]:
+    def teams(self) -> tuple[ProjectContentDependency, ...]:
         """Aggregated team dependencies."""
         return self.by_category(ContentType.TEAM)
 
     @property
-    def weathers(self) -> Tuple[ProjectContentDependency, ...]:
+    def weathers(self) -> tuple[ProjectContentDependency, ...]:
         """Aggregated weather dependencies."""
         return self.by_category(ContentType.WEATHER)
 
     @property
-    def shared_dependencies(self) -> Tuple[ProjectContentDependency, ...]:
+    def shared_dependencies(self) -> tuple[ProjectContentDependency, ...]:
         """Dependencies referenced by more than one file."""
         return tuple(dep for dep in self.dependencies if dep.is_shared)
 
@@ -1016,7 +1017,7 @@ class ProjectContentReport:
         self,
         item: Union[ContentDef, str],
         category: Optional[Union[ContentType, str]] = None,
-    ) -> Tuple[str, ...]:
+    ) -> tuple[str, ...]:
         """Return sorted file paths that reference *item*."""
         return self.graph.files_for(item, category=category)
 
@@ -1051,9 +1052,9 @@ class ProjectContentReport:
         return len(self.skipped_files)
 
     @property
-    def summary(self) -> Dict[str, Any]:
+    def summary(self) -> dict[str, Any]:
         """Summary counts across files, categories, shared content, and diagnostics."""
-        by_cat: Dict[str, int] = {}
+        by_cat: dict[str, int] = {}
         for dep in self.dependencies:
             key = dep.category.value
             by_cat[key] = by_cat.get(key, 0) + 1
@@ -1078,9 +1079,9 @@ class ProjectContentReport:
         *,
         include_explanations: bool = False,
         include_cache_stats: bool = False,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Return a JSON-serializable dictionary representation of the project report."""
-        payload: Dict[str, Any] = {
+        payload: dict[str, Any] = {
             "summary": self.summary,
             "dependencies": [dep.to_dict() for dep in self.dependencies],
             "shared_dependencies": [dep.name for dep in self.shared_dependencies],
@@ -1116,7 +1117,7 @@ class ProjectContentReport:
 
     def to_markdown(self, *, include_explanations: bool = False) -> str:
         """Format the project report as a human-readable Markdown document."""
-        lines: List[str] = [
+        lines: list[str] = [
             f"# Project Content Dependency Report ({self.mindustry_version})",
             "",
             f"- **Root**: `{self.root}`",
@@ -1181,7 +1182,7 @@ class ProjectContentReport:
         return "\n".join(lines)
 
 
-def _is_excluded_dir(name: str, exclude_set: Set[str]) -> bool:
+def _is_excluded_dir(name: str, exclude_set: set[str]) -> bool:
     return name in exclude_set or name.endswith(".egg-info")
 
 
@@ -1189,11 +1190,11 @@ def _discover_project_files(
     target: Union[str, Path, Iterable[Union[str, Path]]],
     *,
     recursive: bool,
-    exclude_dirs: Set[str],
-    extensions: Tuple[str, ...],
-) -> Tuple[str, List[Path], List[SkippedFile]]:
+    exclude_dirs: set[str],
+    extensions: tuple[str, ...],
+) -> tuple[str, list[Path], list[SkippedFile]]:
     """Resolve target directory or file collection into sorted candidate Paths."""
-    skipped: List[SkippedFile] = []
+    skipped: list[SkippedFile] = []
     norm_exts = tuple(ext.lower() for ext in extensions)
 
     if isinstance(target, (str, Path)):
@@ -1212,7 +1213,7 @@ def _discover_project_files(
                 return str(root_path), [], skipped
             return str(root_path), [root_path], skipped
 
-        discovered: List[Path] = []
+        discovered: list[Path] = []
         if recursive:
             for dirpath, dirnames, filenames in os.walk(root_path):
                 dirnames[:] = sorted(
@@ -1268,12 +1269,12 @@ def _analyze_project_internal(
     *,
     recursive: bool = True,
     exclude_dirs: Optional[Iterable[str]] = None,
-    extensions: Tuple[str, ...] = (".py", ".mlog"),
+    extensions: tuple[str, ...] = (".py", ".mlog"),
     dataflow: bool = False,
     options: Optional[AnalysisOptions] = None,
     cache: Optional[Union[bool, AnalysisCache, CacheOptions]] = None,
     interprocedural: bool = False,
-) -> Tuple[ProjectContentReport, Dict[str, Tuple[str, str, str, str]], Optional[Path], Optional[AnalysisCache]]:
+) -> tuple[ProjectContentReport, dict[str, tuple[str, str, str, str]], Optional[Path], Optional[AnalysisCache]]:
     effective_interproc = options.interprocedural if options is not None else interprocedural
     effective_dataflow = (
         (options.dataflow or options.explain or options.interprocedural)
@@ -1303,17 +1304,17 @@ def _analyze_project_internal(
         f"{','.join(extensions)}|{int(effective_dataflow)}|{int(effective_explain)}|{int(effective_interproc)}"
     )
 
-    file_reports: Dict[str, ContentDependencyReport] = {}
-    file_meta: Dict[str, Tuple[str, str, str, str]] = {}
-    curr_hashes: Dict[str, str] = {}
-    analyzed_files: List[str] = []
-    unknown_by_file: Dict[str, Tuple[UnknownContentReference, ...]] = {}
+    file_reports: dict[str, ContentDependencyReport] = {}
+    file_meta: dict[str, tuple[str, str, str, str]] = {}
+    curr_hashes: dict[str, str] = {}
+    analyzed_files: list[str] = []
+    unknown_by_file: dict[str, tuple[UnknownContentReference, ...]] = {}
 
-    agg_deps: Dict[Tuple[ContentType, str], Tuple[ContentDef, List[str], List[ContentReferenceLocation]]] = {}
-    file_to_content: Dict[str, Tuple[ContentDef, ...]] = {}
-    file_to_unknown: Dict[str, Tuple[UnknownContentReference, ...]] = {}
-    cat_buckets: Dict[ContentType, Dict[str, ContentDef]] = {}
-    content_to_files: Dict[Tuple[ContentType, str], List[str]] = {}
+    agg_deps: dict[tuple[ContentType, str], tuple[ContentDef, list[str], list[ContentReferenceLocation]]] = {}
+    file_to_content: dict[str, tuple[ContentDef, ...]] = {}
+    file_to_unknown: dict[str, tuple[UnknownContentReference, ...]] = {}
+    cat_buckets: dict[ContentType, dict[str, ContentDef]] = {}
+    content_to_files: dict[tuple[ContentType, str], list[str]] = {}
 
     cache_hits = 0
     cache_misses = 0
@@ -1332,14 +1333,14 @@ def _analyze_project_internal(
     )
     with batch_ctx:
         if effective_interproc:
-            raw_loaded: List[Tuple[Path, str, str, str, str]] = []
-            loaded_entries: List[Tuple[Path, str, str, str, str]] = []
-            parsed_py_trees: Dict[str, ast.Module] = {}
-            static_inputs: Dict[str, Any] = {}
-            hashes_by_rel: Dict[str, str] = {}
-            py_texts: Dict[str, str] = {}
-            py_abs_paths: List[Path] = []
-            py_rel_to_path: Dict[str, Path] = {}
+            raw_loaded: list[tuple[Path, str, str, str, str]] = []
+            loaded_entries: list[tuple[Path, str, str, str, str]] = []
+            parsed_py_trees: dict[str, ast.Module] = {}
+            static_inputs: dict[str, Any] = {}
+            hashes_by_rel: dict[str, str] = {}
+            py_texts: dict[str, str] = {}
+            py_abs_paths: list[Path] = []
+            py_rel_to_path: dict[str, Path] = {}
 
             for fpath in candidate_files:
                 if root_path is not None:
@@ -1371,7 +1372,7 @@ def _analyze_project_internal(
                     py_rel_to_path[display_path] = fpath
                 raw_loaded.append((fpath, display_path, text, mode, content_hash))
 
-            mod_path_aliases: Optional[Dict[str, str]] = None
+            mod_path_aliases: Optional[dict[str, str]] = None
             if root_path is None and py_abs_paths:
                 try:
                     if len(py_abs_paths) == 1:
@@ -1406,7 +1407,7 @@ def _analyze_project_internal(
                     else:
                         try:
                             tree = ast.parse(text, filename=display_path)
-                        except Exception as exc:
+                        except (SyntaxError, ValueError, RecursionError) as exc:
                             skipped.append(
                                 SkippedFile(
                                     path=display_path,
@@ -1435,10 +1436,10 @@ def _analyze_project_internal(
             else:
                 dep_fps = {}
 
-            acc_by_rel: Dict[str, _ReportAccumulator] = {}
-            pending_put_keys: Dict[str, Tuple[str, str]] = {}
-            missed_mod_ids: Set[str] = set()
-            py_meta_tmp: Dict[str, Tuple[str, str, str, str]] = {}
+            acc_by_rel: dict[str, _ReportAccumulator] = {}
+            pending_put_keys: dict[str, tuple[str, str]] = {}
+            missed_mod_ids: set[str] = set()
+            py_meta_tmp: dict[str, tuple[str, str, str, str]] = {}
 
             for fpath, display_path, text, mode, content_hash in loaded_entries:
                 ckey = ""
@@ -1499,7 +1500,7 @@ def _analyze_project_internal(
                                     options=options,
                                     interprocedural=True,
                                 )
-                            except Exception as exc:
+                            except Exception as exc:  # noqa: BLE001 - isolate per-file analysis failures as SkippedFile
                                 skipped.append(
                                     SkippedFile(
                                         path=display_path,
@@ -1520,7 +1521,7 @@ def _analyze_project_internal(
                                 options=options,
                                 interprocedural=True,
                             )
-                        except Exception as exc:
+                        except Exception as exc:  # noqa: BLE001 - isolate per-file analysis failures as SkippedFile
                             skipped.append(
                                 SkippedFile(
                                     path=display_path,
@@ -1560,7 +1561,7 @@ def _analyze_project_internal(
                             cache_obj.put_analysis(ckey_p, display_path, built_rep, default_root=default_cache_root)
                 else:
                     cg = resolution.call_graph
-                    node_names: Set[str] = set(cg.functions) | set(cg.modules)
+                    node_names: set[str] = set(cg.functions) | set(cg.modules)
                     for edge in cg.edges:
                         node_names.add(edge.caller)
                         node_names.add(edge.callee)
@@ -1658,7 +1659,7 @@ def _analyze_project_internal(
                                 options=options,
                                 interprocedural=effective_interproc,
                             )
-                        except Exception as exc:
+                        except Exception as exc:  # noqa: BLE001 - isolate per-file analysis failures as SkippedFile
                             skipped.append(
                                 SkippedFile(
                                     path=display_path,
@@ -1679,7 +1680,7 @@ def _analyze_project_internal(
                             options=options,
                             interprocedural=effective_interproc,
                         )
-                    except Exception as exc:
+                    except Exception as exc:  # noqa: BLE001 - isolate per-file analysis failures as SkippedFile
                         skipped.append(
                             SkippedFile(
                                 path=display_path,
@@ -1708,7 +1709,7 @@ def _analyze_project_internal(
                     cat_buckets.setdefault(dep.category, {})[dep.name] = dep.content
                     content_to_files.setdefault(key, []).append(display_path)
 
-        prev_snapshot: Dict[str, str] = {}
+        prev_snapshot: dict[str, str] = {}
         if cache_obj is not None:
             prev_snapshot = cache_obj.get_snapshot(
                 scope_key,
@@ -1793,7 +1794,7 @@ def analyze_project(
     *,
     recursive: bool = True,
     exclude_dirs: Optional[Iterable[str]] = None,
-    extensions: Tuple[str, ...] = (".py", ".mlog"),
+    extensions: tuple[str, ...] = (".py", ".mlog"),
     dataflow: bool = False,
     options: Optional[AnalysisOptions] = None,
     cache: Optional[Union[bool, AnalysisCache, CacheOptions]] = None,
@@ -1814,6 +1815,7 @@ def analyze_project(
 
 
 __all__ = [
+    "DEFAULT_EXCLUDE_DIRS",
     "AnalysisOptions",
     "CallEdge",
     "CallGraph",
@@ -1821,7 +1823,6 @@ __all__ = [
     "ContentDependencyReport",
     "ContentInferenceRecord",
     "ContentReferenceLocation",
-    "DEFAULT_EXCLUDE_DIRS",
     "ExplanationStep",
     "InferenceStatus",
     "InterproceduralStats",

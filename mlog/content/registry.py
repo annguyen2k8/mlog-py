@@ -3,16 +3,12 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator, Sequence
 from typing import (
     Any,
     Callable,
-    Dict,
     Generic,
-    Iterator,
-    List,
     Optional,
-    Sequence,
-    Tuple,
     TypeVar,
     Union,
 )
@@ -76,13 +72,13 @@ class ContentCollection(Generic[T]):
         content_type: Optional[ContentType] = None,
         default_exclude_hidden: bool = False,
     ) -> None:
-        self._items: Tuple[T, ...] = tuple(items)
+        self._items: tuple[T, ...] = tuple(items)
         self._content_type = content_type
         self._default_exclude_hidden = default_exclude_hidden
-        self._by_name: Dict[str, T] = {}
-        self._by_attr: Dict[str, T] = {}
-        self._by_token: Dict[str, T] = {}
-        self._by_logic_id: Dict[int, T] = {}
+        self._by_name: dict[str, T] = {}
+        self._by_attr: dict[str, T] = {}
+        self._by_token: dict[str, T] = {}
+        self._by_logic_id: dict[int, T] = {}
 
         for item in self._items:
             self._by_name[item.name] = item
@@ -93,16 +89,16 @@ class ContentCollection(Generic[T]):
             if item.logic_id is not None:
                 self._by_logic_id[item.logic_id] = item
 
-    def _visible_items(self, include_hidden: bool = False) -> Tuple[T, ...]:
+    def _visible_items(self, include_hidden: bool = False) -> tuple[T, ...]:
         if include_hidden or not self._default_exclude_hidden:
             return self._items
         return tuple(item for item in self._items if not item.hidden)
 
-    def all(self, include_hidden: bool = False) -> Tuple[T, ...]:
+    def all(self, include_hidden: bool = False) -> tuple[T, ...]:
         """Return all content items in this collection."""
         return self._visible_items(include_hidden=include_hidden)
 
-    def names(self, include_hidden: bool = False) -> Tuple[str, ...]:
+    def names(self, include_hidden: bool = False) -> tuple[str, ...]:
         """Return internal names of all items in this collection."""
         return tuple(item.name for item in self._visible_items(include_hidden=include_hidden))
 
@@ -201,9 +197,9 @@ class ContentCollection(Generic[T]):
         key_fn: Callable[[T], K],
         *,
         include_hidden: bool = False,
-    ) -> Dict[K, Tuple[T, ...]]:
+    ) -> dict[K, tuple[T, ...]]:
         """Group items in this collection by ``key_fn``."""
-        groups: Dict[K, List[T]] = {}
+        groups: dict[K, list[T]] = {}
         for item in self._visible_items(include_hidden=include_hidden):
             k = key_fn(item)
             groups.setdefault(k, []).append(item)
@@ -215,7 +211,7 @@ class BlockCollection(ContentCollection[BlockDef]):
 
     def __init__(self, items: Sequence[BlockDef]) -> None:
         super().__init__(items, content_type=ContentType.BLOCK, default_exclude_hidden=True)
-        self._by_cat: Dict[BlockCategory, ContentCollection[BlockDef]] = {}
+        self._by_cat: dict[BlockCategory, ContentCollection[BlockDef]] = {}
         for cat in (
             BlockCategory.TURRET,
             BlockCategory.PRODUCTION,
@@ -318,7 +314,7 @@ class UnitCollection(ContentCollection[UnitDef]):
         # Exclude internal/missile units from default enumeration
         super().__init__(items, content_type=ContentType.UNIT, default_exclude_hidden=False)
         self._playable = tuple(u for u in self._items if not u.is_internal)
-        self._by_cat: Dict[UnitCategory, ContentCollection[UnitDef]] = {
+        self._by_cat: dict[UnitCategory, ContentCollection[UnitDef]] = {
             cat: ContentCollection(
                 tuple(u for u in self._playable if u.category == cat),
                 content_type=ContentType.UNIT,
@@ -332,7 +328,7 @@ class UnitCollection(ContentCollection[UnitDef]):
             default_exclude_hidden=False,
         )
 
-    def _visible_items(self, include_hidden: bool = False) -> Tuple[UnitDef, ...]:
+    def _visible_items(self, include_hidden: bool = False) -> tuple[UnitDef, ...]:
         if include_hidden:
             return self._items
         return self._playable
@@ -657,7 +653,7 @@ class ContentDatabase:
         self.unit_commands: ContentCollection[UnitCommandDef] = _build_unit_commands()
         self.unit_stances: ContentCollection[UnitStanceDef] = _build_unit_stances()
 
-        self._collections: Dict[ContentType, ContentCollection[Any]] = {
+        self._collections: dict[ContentType, ContentCollection[Any]] = {
             ContentType.ITEM: self.items,
             ContentType.LIQUID: self.liquids,
             ContentType.BLOCK: self.blocks,
@@ -673,7 +669,7 @@ class ContentDatabase:
 
         # Ordered lookup for cross-category get() / by_token()
         # Note: items precede blocks so '@sand' resolves to the Item (matching GlobalVars.java)
-        self._lookup_order: Tuple[ContentCollection[Any], ...] = (
+        self._lookup_order: tuple[ContentCollection[Any], ...] = (
             self.items,
             self.liquids,
             self.units,
@@ -739,20 +735,20 @@ class ContentDatabase:
         content_type: Optional[Union[ContentType, str]] = None,
         *,
         include_hidden: bool = False,
-    ) -> Tuple[ContentDef, ...]:
+    ) -> tuple[ContentDef, ...]:
         """Search across one or all content collections."""
         if content_type is not None:
             return self.collection(content_type).search(query, include_hidden=include_hidden).all(
                 include_hidden=include_hidden
             )
-        results: List[ContentDef] = []
+        results: list[ContentDef] = []
         for col in self._lookup_order:
             results.extend(col.search(query, include_hidden=include_hidden).all(include_hidden=include_hidden))
         return tuple(results)
 
-    def all(self, *, include_hidden: bool = False) -> Tuple[ContentDef, ...]:
+    def all(self, *, include_hidden: bool = False) -> tuple[ContentDef, ...]:
         """Return all content items across all categories."""
-        results: List[ContentDef] = []
+        results: list[ContentDef] = []
         for col in self._lookup_order:
             results.extend(col.all(include_hidden=include_hidden))
         return tuple(results)
@@ -761,7 +757,7 @@ class ContentDatabase:
     # Relationship discovery
     # ------------------------------------------------------------------
 
-    def blocks_using_item(self, item: Union[str, ItemDef]) -> Tuple[BlockDef, ...]:
+    def blocks_using_item(self, item: Union[str, ItemDef]) -> tuple[BlockDef, ...]:
         """Return all buildable blocks whose construction requirements include ``item``."""
         item_name = item.name if isinstance(item, ItemDef) else self.items.require(item).name
         return tuple(
@@ -770,7 +766,7 @@ class ContentDatabase:
             if any(req.item == item_name for req in b.requirements)
         )
 
-    def requirements_for(self, block: Union[str, BlockDef]) -> Tuple[Tuple[ItemDef, int], ...]:
+    def requirements_for(self, block: Union[str, BlockDef]) -> tuple[tuple[ItemDef, int], ...]:
         """Resolve a block's construction requirements into ``(ItemDef, amount)`` pairs."""
         blk = block if isinstance(block, BlockDef) else self.blocks.require(block)
         return tuple((self.items.require(req.item), req.amount) for req in blk.requirements)
@@ -782,7 +778,7 @@ class ContentDatabase:
             return None
         return self.status_effects.get(liq.effect)
 
-    def liquids_causing_status(self, status: Union[str, StatusEffectDef]) -> Tuple[LiquidDef, ...]:
+    def liquids_causing_status(self, status: Union[str, StatusEffectDef]) -> tuple[LiquidDef, ...]:
         """Return all liquids that apply the given status effect."""
         st_name = status.name if isinstance(status, StatusEffectDef) else self.status_effects.require(status).name
         return tuple(liq for liq in self.liquids if liq.effect == st_name)
@@ -794,7 +790,7 @@ class ContentDatabase:
             return None
         return self.status_effects.get(w.status)
 
-    def status_opposites(self, status: Union[str, StatusEffectDef]) -> Tuple[StatusEffectDef, ...]:
+    def status_opposites(self, status: Union[str, StatusEffectDef]) -> tuple[StatusEffectDef, ...]:
         """Return status effects that are opposites of ``status``."""
         st = status if isinstance(status, StatusEffectDef) else self.status_effects.require(status)
         return tuple(
@@ -803,7 +799,7 @@ class ContentDatabase:
             if (resolved := self.status_effects.get(name)) is not None
         )
 
-    def status_affinities(self, status: Union[str, StatusEffectDef]) -> Tuple[StatusEffectDef, ...]:
+    def status_affinities(self, status: Union[str, StatusEffectDef]) -> tuple[StatusEffectDef, ...]:
         """Return status effects that have an affinity with ``status``."""
         st = status if isinstance(status, StatusEffectDef) else self.status_effects.require(status)
         return tuple(
@@ -812,7 +808,7 @@ class ContentDatabase:
             if (resolved := self.status_effects.get(name)) is not None
         )
 
-    def sectors_on_planet(self, planet: Union[str, PlanetDef]) -> Tuple[SectorDef, ...]:
+    def sectors_on_planet(self, planet: Union[str, PlanetDef]) -> tuple[SectorDef, ...]:
         """Return all campaign sector presets belonging to ``planet``."""
         p_name = planet.name if isinstance(planet, PlanetDef) else self.planets.require(planet).name
         return tuple(s for s in self.sectors if s.planet == p_name)
@@ -830,7 +826,7 @@ class ContentDatabase:
             return None
         return self.get(parent_name)
 
-    def tech_children(self, item: Union[str, ContentDef]) -> Tuple[ContentDef, ...]:
+    def tech_children(self, item: Union[str, ContentDef]) -> tuple[ContentDef, ...]:
         """Return content items directly unlocked after ``item`` in the tech tree."""
         name = item.name if isinstance(item, ContentDef) else item
         child_names = TECH_CHILDREN.get(name, ())

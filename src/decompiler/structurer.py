@@ -5,8 +5,9 @@ from ControlFlowGraph without guessing. Fallbacks to UnstructuredNode on irreduc
 or unstructured jump patterns to guarantee semantic correctness.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, ClassVar, Optional
 
 from .cfg import BasicBlock, CFGEdge, ControlFlowGraph, build_cfg
 from .dataflow import (
@@ -52,9 +53,9 @@ class LoopInfo:
     """Metadata describing a detected natural loop."""
     id: int
     header: BasicBlock
-    latches: List[BasicBlock]
-    blocks: Set[BasicBlock]
-    exit_blocks: List[BasicBlock]
+    latches: list[BasicBlock]
+    blocks: set[BasicBlock]
+    exit_blocks: list[BasicBlock]
     primary_exit: Optional[BasicBlock]
     header_address: int
     exit_address: int
@@ -66,7 +67,7 @@ class _LoopLatchPlan:
     """Verified continue/latch semantics for a single-latch loop."""
     latch_address: int
     epilogue_start: Optional[int] = None
-    epilogue_instrs: Tuple[MlogInstruction, ...] = ()
+    epilogue_instrs: tuple[MlogInstruction, ...] = ()
     needs_latch_exit_check: bool = False
     latch_instr: Optional[MlogInstruction] = None
 
@@ -80,16 +81,16 @@ class CFGStructurer:
         *,
         entry_address: int = 0,
         stop_address: Optional[int] = None,
-        excluded_ranges: Sequence[Tuple[int, int]] = (),
-        call_map: Optional[Dict[int, Tuple[Any, Any]]] = None,
-        absorbed_addresses: Optional[Set[int]] = None,
-        return_addresses: Optional[Set[int]] = None,
+        excluded_ranges: Sequence[tuple[int, int]] = (),
+        call_map: Optional[dict[int, tuple[Any, Any]]] = None,
+        absorbed_addresses: Optional[set[int]] = None,
+        return_addresses: Optional[set[int]] = None,
         retval_var: Optional[str] = None,
         is_function_body: bool = False,
     ):
         self.cfg = cfg
         self.blocks = sorted(cfg.blocks, key=lambda b: b.start_address)
-        self.block_by_address: Dict[int, BasicBlock] = {b.start_address: b for b in self.blocks}
+        self.block_by_address: dict[int, BasicBlock] = {b.start_address: b for b in self.blocks}
         self.instructions = cfg.instructions
         self.n_instructions = len(cfg.instructions)
         self.defined_variables = collect_program_defined_variables(self.instructions)
@@ -97,25 +98,25 @@ class CFGStructurer:
         # Optional sub-region / function-aware hooks (default: whole program)
         self._entry_address = entry_address
         self._stop_address = self.n_instructions if stop_address is None else min(stop_address, self.n_instructions)
-        self._excluded_ranges: Tuple[Tuple[int, int], ...] = tuple(excluded_ranges)
-        self._call_map: Dict[int, Tuple[Any, Any]] = call_map or {}
-        self._absorbed_addresses: Set[int] = absorbed_addresses or set()
-        self._return_addresses: Set[int] = return_addresses or set()
+        self._excluded_ranges: tuple[tuple[int, int], ...] = tuple(excluded_ranges)
+        self._call_map: dict[int, tuple[Any, Any]] = call_map or {}
+        self._absorbed_addresses: set[int] = absorbed_addresses or set()
+        self._return_addresses: set[int] = return_addresses or set()
         self._retval_var: Optional[str] = retval_var
         self._is_function_body: bool = is_function_body
 
         # Analysis caches
-        self.dom: Dict[int, Set[int]] = {}
-        self.idom: Dict[int, int] = {}
-        self.loops: List[LoopInfo] = []
-        self.loop_by_header: Dict[int, LoopInfo] = {}
-        self._rotated_continue_target: Dict[int, int] = {}
-        self._loop_latch_plans: Dict[int, _LoopLatchPlan] = {}
+        self.dom: dict[int, set[int]] = {}
+        self.idom: dict[int, int] = {}
+        self.loops: list[LoopInfo] = []
+        self.loop_by_header: dict[int, LoopInfo] = {}
+        self._rotated_continue_target: dict[int, int] = {}
+        self._loop_latch_plans: dict[int, _LoopLatchPlan] = {}
         self._allow_epilogue_continue: bool = True
         self._used_epilogue_duplication: bool = False
-        self._address_shift_positions: List[int] = []
+        self._address_shift_positions: list[int] = []
         self.is_reducible = True
-        self.unstructured_reasons: List[str] = []
+        self.unstructured_reasons: list[str] = []
 
         self._analyze()
 
@@ -126,7 +127,7 @@ class CFGStructurer:
                 return True
         return False
 
-    def _region_instructions(self) -> List[MlogInstruction]:
+    def _region_instructions(self) -> list[MlogInstruction]:
         """Return instructions belonging to this structurer's active region."""
         if (
             self._entry_address == 0
@@ -194,7 +195,7 @@ class CFGStructurer:
     def _detect_loops(self):
         """Identify all natural loops from back-edges on reachable blocks."""
         unreachable = set(self.cfg.get_unreachable_blocks())
-        back_edges: List[CFGEdge] = []
+        back_edges: list[CFGEdge] = []
         for edge in self.cfg.edges:
             # Skip edges originating from or targeting dead code
             if edge.source in unreachable or edge.target in unreachable:
@@ -212,15 +213,14 @@ class CFGStructurer:
                 )
 
         # Group back-edges by loop header
-        loops_by_header_id: Dict[int, List[BasicBlock]] = {}
+        loops_by_header_id: dict[int, list[BasicBlock]] = {}
         for edge in back_edges:
             loops_by_header_id.setdefault(edge.target.id, []).append(edge.source)
 
-        loop_counter = 0
-        for header_id, latches in loops_by_header_id.items():
+        for loop_counter, (header_id, latches) in enumerate(loops_by_header_id.items()):
             header_block = self.cfg.block_by_id[header_id]
             # Construct loop body using reverse CFG walk from latches
-            loop_nodes: Set[BasicBlock] = {header_block}
+            loop_nodes: set[BasicBlock] = {header_block}
             stack = list(latches)
             while stack:
                 curr = stack.pop()
@@ -231,7 +231,7 @@ class CFGStructurer:
                             stack.append(pred)
 
             # Identify exit blocks
-            exit_blocks: List[BasicBlock] = []
+            exit_blocks: list[BasicBlock] = []
             for b in loop_nodes:
                 for succ in b.successors:
                     if succ not in loop_nodes and succ not in exit_blocks:
@@ -279,7 +279,6 @@ class CFGStructurer:
                 exit_address=exit_addr,
                 max_body_address=max_body_addr,
             )
-            loop_counter += 1
             self.loops.append(loop_info)
             self.loop_by_header[header_block.start_address] = loop_info
 
@@ -290,14 +289,15 @@ class CFGStructurer:
         """Check for overlapping non-nested loops or multiple entries."""
         for i, l1 in enumerate(self.loops):
             for l2 in self.loops[i + 1 :]:
-                if l1.blocks & l2.blocks:
+                if (l1.blocks & l2.blocks) and not (
+                    l2.blocks.issubset(l1.blocks) or l1.blocks.issubset(l2.blocks)
+                ):
                     # Overlapping loops: one must be a strict subset of the other
-                    if not (l2.blocks.issubset(l1.blocks) or l1.blocks.issubset(l2.blocks)):
-                        self.is_reducible = False
-                        self.unstructured_reasons.append(
-                            f"Irreducible interleaved loops between header {l1.header_address} "
-                            f"and header {l2.header_address}"
-                        )
+                    self.is_reducible = False
+                    self.unstructured_reasons.append(
+                        f"Irreducible interleaved loops between header {l1.header_address} "
+                        f"and header {l2.header_address}"
+                    )
 
     # -----------------------------------------------------------------------
     # Step 2: Recursive Structuring
@@ -381,9 +381,9 @@ class CFGStructurer:
             if recover_expressions and prog.is_fully_structured:
                 prog = DataflowTransformer().transform_program(prog)
             return prog
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - zero-guessing fallback boundary preserves raw instructions
             # Fallback gracefully on any structuring ambiguity
-            reason = f"Structuring fallback: {str(e)}"
+            reason = f"Structuring fallback: {e!s}"
             region_instrs = self._region_instructions()
             return StructuredProgram(
                 body=[
@@ -399,7 +399,7 @@ class CFGStructurer:
                 defined_variables=self.defined_variables,
             )
 
-    def _has_unstructured_nodes(self, nodes: List[StructuredNode]) -> bool:
+    def _has_unstructured_nodes(self, nodes: list[StructuredNode]) -> bool:
         """Return True if any node in the AST is an UnstructuredNode."""
         for n in nodes:
             if isinstance(n, UnstructuredNode):
@@ -407,17 +407,16 @@ class CFGStructurer:
             if isinstance(n, IfNode):
                 if self._has_unstructured_nodes(n.then_body) or self._has_unstructured_nodes(n.else_body):
                     return True
-            elif isinstance(n, WhileNode):
-                if self._has_unstructured_nodes(n.body):
-                    return True
+            elif isinstance(n, WhileNode) and self._has_unstructured_nodes(n.body):
+                return True
         return False
 
-    def _collect_unstructured_jump_refs(self, nodes: List[StructuredNode]) -> Tuple[int, bool]:
+    def _collect_unstructured_jump_refs(self, nodes: list[StructuredNode]) -> tuple[int, bool]:
         """Return (max_in_bounds_ref_addr, has_eof_jump) for raw jumps in UnstructuredNodes."""
         max_ref = -1
         has_eof = False
 
-        def walk(ns: List[StructuredNode]) -> None:
+        def walk(ns: list[StructuredNode]) -> None:
             nonlocal max_ref, has_eof
             for n in ns:
                 if isinstance(n, UnstructuredNode):
@@ -437,11 +436,11 @@ class CFGStructurer:
         walk(nodes)
         return max_ref, has_eof
 
-    def _collect_unstructured_reasons(self, nodes: List[StructuredNode]) -> List[str]:
+    def _collect_unstructured_reasons(self, nodes: list[StructuredNode]) -> list[str]:
         """Collect distinct UnstructuredNode reasons from *nodes* in order."""
-        reasons: List[str] = []
+        reasons: list[str] = []
 
-        def walk(ns: List[StructuredNode]) -> None:
+        def walk(ns: list[StructuredNode]) -> None:
             for n in ns:
                 if isinstance(n, UnstructuredNode):
                     if n.reason and n.reason not in reasons:
@@ -464,7 +463,7 @@ class CFGStructurer:
                 return True
         return False
 
-    def _has_unsafe_address_shift(self, nodes: List[StructuredNode]) -> bool:
+    def _has_unsafe_address_shift(self, nodes: list[StructuredNode]) -> bool:
         """Return True if address-shifting structures threaten raw jump targets."""
         if not self._address_shift_positions:
             return False
@@ -480,10 +479,10 @@ class CFGStructurer:
     def _find_loop_max_gap_exit(
         self,
         loop: LoopInfo,
-        loop_stack: List[LoopInfo],
+        loop_stack: list[LoopInfo],
     ) -> int:
         """Return the maximum in-bounds exit address targeted by jumps inside ``loop``."""
-        outer_targets: Set[int] = set()
+        outer_targets: set[int] = set()
         for outer_loop in loop_stack:
             outer_targets.add(outer_loop.header_address)
             outer_targets.add(outer_loop.exit_address)
@@ -510,7 +509,7 @@ class CFGStructurer:
                     max_gap_exit = max(max_gap_exit, bi.jump_target)
         return max_gap_exit
 
-    _INVERSE_JUMP_CONDS: Dict[str, str] = {
+    _INVERSE_JUMP_CONDS: ClassVar[dict[str, str]] = {
         "equal": "notEqual",
         "notEqual": "equal",
         "lessThan": "greaterThanEq",
@@ -523,7 +522,7 @@ class CFGStructurer:
         self,
         guard_instr: MlogInstruction,
         stop_address: int,
-        loop_stack: List[LoopInfo],
+        loop_stack: list[LoopInfo],
     ) -> Optional[tuple]:
         """Prove whether ``guard_instr`` is the entry guard of a rotated ``while`` loop.
 
@@ -666,7 +665,7 @@ class CFGStructurer:
             return None
 
         epilogue_start: Optional[int] = None
-        epilogue_instrs: Tuple[MlogInstruction, ...] = ()
+        epilogue_instrs: tuple[MlogInstruction, ...] = ()
         if (
             latch_block.start_address > loop.header_address
             and latch_block.start_address < latch_instr.address
@@ -698,9 +697,9 @@ class CFGStructurer:
         jump_addr: int,
         *,
         include_epilogue: bool,
-    ) -> List[StructuredNode]:
+    ) -> list[StructuredNode]:
         """Emit a safe ``continue`` sequence for ``loop``, including epilogue/exit check if required."""
-        emitted: List[StructuredNode] = []
+        emitted: list[StructuredNode] = []
         plan = self._loop_latch_plans.get(loop.id)
         if include_epilogue and plan is not None:
             for ei in plan.epilogue_instrs:
@@ -733,7 +732,7 @@ class CFGStructurer:
         emitted.append(ContinueNode(loop_id=loop.id, source_addresses=[jump_addr]))
         return emitted
 
-    def _combine_and_expr(self, exprs: List[Optional[Expr]]) -> Optional[Expr]:
+    def _combine_and_expr(self, exprs: list[Optional[Expr]]) -> Optional[Expr]:
         """Combine condition expressions with logical ``and`` when all are known."""
         if not exprs or any(e is None for e in exprs):
             return None
@@ -744,7 +743,7 @@ class CFGStructurer:
 
     def _contains_deferred_else(
         self,
-        nodes: List[StructuredNode],
+        nodes: list[StructuredNode],
         target: int,
     ) -> bool:
         """Return True if a deferred conditional for ``target`` remains in ``nodes``."""
@@ -756,9 +755,8 @@ class CFGStructurer:
                     return True
                 if self._contains_deferred_else(node.else_body, target):
                     return True
-            elif isinstance(node, WhileNode):
-                if self._contains_deferred_else(node.body, target):
-                    return True
+            elif isinstance(node, WhileNode) and self._contains_deferred_else(node.body, target):
+                return True
         return False
 
     def _flatten_deferred_chain(
@@ -774,9 +772,9 @@ class CFGStructurer:
         chain, because merging the conditions would change when those statements
         execute.
         """
-        condition_texts: List[str] = []
-        condition_exprs: List[Optional[Expr]] = []
-        addresses: List[int] = []
+        condition_texts: list[str] = []
+        condition_exprs: list[Optional[Expr]] = []
+        addresses: list[int] = []
         current = node
 
         while True:
@@ -805,16 +803,16 @@ class CFGStructurer:
 
     def _materialize_deferred(
         self,
-        nodes: List[StructuredNode],
+        nodes: list[StructuredNode],
         target: int,
-    ) -> List[StructuredNode]:
+    ) -> list[StructuredNode]:
         """Replace deferred conditionals with raw jumps plus their structured bodies.
 
         A one-sided ``if`` would drop the false edge to the enclosing else entry.
         Emitting the exact conditional jump and then the statements that follow it
         preserves the original instruction addresses and control flow.
         """
-        result: List[StructuredNode] = []
+        result: list[StructuredNode] = []
         for node in nodes:
             if isinstance(node, IfNode) and node.deferred_else_target == target:
                 instr = None
@@ -845,9 +843,9 @@ class CFGStructurer:
         self,
         start_address: int,
         stop_address: int,
-        loop_stack: List[LoopInfo],
+        loop_stack: list[LoopInfo],
         deferred_else_target: Optional[int] = None,
-    ) -> List[StructuredNode]:
+    ) -> list[StructuredNode]:
         """Structure instructions in [start_address, stop_address).
 
         ``deferred_else_target`` is the else-entry address of the enclosing
@@ -855,7 +853,7 @@ class CFGStructurer:
         this range to exactly that address is the short-circuit false edge and
         must not be represented as a one-sided ``if``.
         """
-        nodes: List[StructuredNode] = []
+        nodes: list[StructuredNode] = []
         curr_addr = start_address
 
         while curr_addr < stop_address:
@@ -875,7 +873,6 @@ class CFGStructurer:
                 break
 
             instr = self.instructions[curr_addr]
-            block = self.block_by_address.get(curr_addr)
 
             # ---------------------------------------------------------------
             # Pattern A0: Guarded Rotated While Loop (jump EXIT !C; BODY; jump BODY C)
@@ -1038,7 +1035,7 @@ class CFGStructurer:
                             if bi.address != header_instr.address and bi.address not in [p.address for p in pre_instrs]:
                                 body_reads.update(get_instruction_read_vars(bi, self.defined_variables))
 
-                    later_pre_writes: Set[str] = set()
+                    later_pre_writes: set[str] = set()
                     for p_instr in reversed(pre_instrs):
                         inlined = False
                         p_reads = set(get_instruction_read_vars(p_instr, self.defined_variables))
@@ -1233,7 +1230,7 @@ class CFGStructurer:
                 if not body_nodes:
                     body_nodes = [PassNode()]
 
-                while_addrs: List[int] = []
+                while_addrs: list[int] = []
                 if has_exit_jump and header_instr:
                     while_addrs.append(header_instr.address)
                 if hasattr(latch_block, "last_instruction") and latch_block.last_instruction:
@@ -1743,7 +1740,7 @@ class CFGStructurer:
                     if not then_body:
                         then_body = [PassNode()]
 
-                    extra_addrs: List[int] = []
+                    extra_addrs: list[int] = []
                     if len(then_body) == 1 and isinstance(then_body[0], IfNode):
                         flattened = self._flatten_deferred_chain(then_body[0], jump_target)
                         if flattened is not None:

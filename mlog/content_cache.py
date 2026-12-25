@@ -11,26 +11,22 @@ import tempfile
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import (
+    IO,
     TYPE_CHECKING,
     Any,
     Callable,
-    Dict,
-    IO,
-    Iterator,
-    List,
     Literal,
     Optional,
-    Set,
-    Tuple,
     Union,
 )
 
 from . import mlog_registry as _mlog_reg
-from .content import ContentDef, ContentType, MINDUSTRY_VERSION, content as _content_db
+from .content import MINDUSTRY_VERSION, ContentDef, ContentType, content as _content_db
 from .content_dataflow import (
     ContentInferenceRecord,
     ContentReferenceLocation,
@@ -44,6 +40,8 @@ from .mlog_registry import (
 )
 
 if TYPE_CHECKING:
+    from types import TracebackType
+
     from .content_analyzer import (
         ContentDependency,
         ContentDependencyReport,
@@ -72,12 +70,12 @@ VALID_CACHE_BACKENDS = ("json", "sqlite")
 LOCK_FILENAME = ".mlog_cache.lock"
 SQLITE_FILENAME = "cache.sqlite3"
 
-_PROVENANCE_BY_VALUE: Dict[str, ProvenanceKind] = {e.value: e for e in ProvenanceKind}
-_STATUS_BY_VALUE: Dict[str, InferenceStatus] = {e.value: e for e in InferenceStatus}
-_CONTENT_TYPE_BY_VALUE: Dict[str, ContentType] = {e.value: e for e in ContentType}
+_PROVENANCE_BY_VALUE: dict[str, ProvenanceKind] = {e.value: e for e in ProvenanceKind}
+_STATUS_BY_VALUE: dict[str, InferenceStatus] = {e.value: e for e in InferenceStatus}
+_CONTENT_TYPE_BY_VALUE: dict[str, ContentType] = {e.value: e for e in ContentType}
 
 _DIR_THREAD_LOCKS_GUARD = threading.Lock()
-_DIR_THREAD_LOCKS: Dict[str, threading.RLock] = {}
+_DIR_THREAD_LOCKS: dict[str, threading.RLock] = {}
 _LOCK_THREAD_LOCAL = threading.local()
 
 
@@ -112,14 +110,14 @@ def compute_registry_fingerprint() -> str:
     for cls_name in sorted(ENUM_CLASS_TO_REGISTRY.keys()):
         reg = ENUM_CLASS_TO_REGISTRY[cls_name]
         tokens = ",".join(e.mlog_token for e in reg.entries)
-        h.update(f"enum:{cls_name}:{len(reg.entries)}:{tokens}\n".encode("utf-8"))
+        h.update(f"enum:{cls_name}:{len(reg.entries)}:{tokens}\n".encode())
     for entry in REG_LOOKUP_TYPES.entries:
-        h.update(f"lookup:{entry.mlog_token}\n".encode("utf-8"))
+        h.update(f"lookup:{entry.mlog_token}\n".encode())
     builtins_count = len(getattr(_mlog_reg, "BUILTIN_CONSTANTS", ()))
     sense_count = len(getattr(_mlog_reg, "SENSEABLE_PROPERTIES", ()))
     sense_priv_count = len(getattr(_mlog_reg, "SENSEABLE_PROPERTIES_PRIVILEGED", ()))
     h.update(
-        f"builtins:{builtins_count}:{sense_count}:{sense_priv_count}\n".encode("utf-8")
+        f"builtins:{builtins_count}:{sense_count}:{sense_priv_count}\n".encode()
     )
     return h.hexdigest()
 
@@ -159,17 +157,17 @@ class CacheStats:
     misses: int = 0
     validation_hits: int = 0
     validation_misses: int = 0
-    added_files: Tuple[str, ...] = ()
-    modified_files: Tuple[str, ...] = ()
-    removed_files: Tuple[str, ...] = ()
-    unchanged_files: Tuple[str, ...] = ()
+    added_files: tuple[str, ...] = ()
+    modified_files: tuple[str, ...] = ()
+    removed_files: tuple[str, ...] = ()
+    unchanged_files: tuple[str, ...] = ()
     total_cached_entries: int = 0
     persisted: bool = False
     backend: str = "memory"
     corrupt_entries_ignored: int = 0
     disk_errors: int = 0
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable dictionary representation."""
         return {
             "enabled": self.enabled,
@@ -194,23 +192,23 @@ class CacheStats:
 # ---------------------------------------------------------------------------
 
 
-def _req_str(raw: Dict[str, Any], key: str) -> str:
+def _req_str(raw: dict[str, Any], key: str) -> str:
     val = raw.get(key)
     if not isinstance(val, str):
-        raise ValueError(f"Expected string for {key!r}")
+        raise ValueError(f"Expected string for {key!r}")  # noqa: TRY004 - cache corruption contract uses ValueError
     return val
 
 
-def _opt_str(raw: Dict[str, Any], key: str, default: Optional[str] = None) -> Optional[str]:
+def _opt_str(raw: dict[str, Any], key: str, default: Optional[str] = None) -> Optional[str]:
     if key not in raw or raw[key] is None:
         return default
     val = raw[key]
     if not isinstance(val, str):
-        raise ValueError(f"Expected string or null for {key!r}")
+        raise ValueError(f"Expected string or null for {key!r}")  # noqa: TRY004 - cache corruption contract uses ValueError
     return val
 
 
-def _req_int(raw: Dict[str, Any], key: str, *, non_negative: bool = False) -> int:
+def _req_int(raw: dict[str, Any], key: str, *, non_negative: bool = False) -> int:
     val = raw.get(key)
     if type(val) is not int:
         raise ValueError(f"Expected int for {key!r}")
@@ -219,7 +217,7 @@ def _req_int(raw: Dict[str, Any], key: str, *, non_negative: bool = False) -> in
     return val
 
 
-def _opt_int(raw: Dict[str, Any], key: str, default: Optional[int] = None) -> Optional[int]:
+def _opt_int(raw: dict[str, Any], key: str, default: Optional[int] = None) -> Optional[int]:
     if key not in raw or raw[key] is None:
         return default
     val = raw[key]
@@ -228,7 +226,7 @@ def _opt_int(raw: Dict[str, Any], key: str, default: Optional[int] = None) -> Op
     return val
 
 
-def _req_bool(raw: Dict[str, Any], key: str, default: bool = False) -> bool:
+def _req_bool(raw: dict[str, Any], key: str, default: bool = False) -> bool:
     if key not in raw:
         return default
     val = raw[key]
@@ -237,28 +235,28 @@ def _req_bool(raw: Dict[str, Any], key: str, default: bool = False) -> bool:
     return val
 
 
-def _req_dict(val: Any, ctx: str) -> Dict[str, Any]:
+def _req_dict(val: Any, ctx: str) -> dict[str, Any]:
     if not isinstance(val, dict):
-        raise ValueError(f"Expected dict for {ctx}")
+        raise ValueError(f"Expected dict for {ctx}")  # noqa: TRY004 - cache corruption contract uses ValueError
     return val
 
 
-def _req_list(val: Any, ctx: str) -> List[Any]:
+def _req_list(val: Any, ctx: str) -> list[Any]:
     if not isinstance(val, list):
-        raise ValueError(f"Expected list for {ctx}")
+        raise ValueError(f"Expected list for {ctx}")  # noqa: TRY004 - cache corruption contract uses ValueError
     return val
 
 
-def _serialize_loc(loc: ContentReferenceLocation) -> Dict[str, Any]:
+def _serialize_loc(loc: ContentReferenceLocation) -> dict[str, Any]:
     return loc.to_dict()
 
 
 def _deserialize_loc(
     raw: Any,
-    loc_memo: Optional[Dict[Tuple[Any, ...], ContentReferenceLocation]] = None,
+    loc_memo: Optional[dict[tuple[Any, ...], ContentReferenceLocation]] = None,
 ) -> ContentReferenceLocation:
     if not isinstance(raw, dict):
-        raise ValueError("Expected dict for location")
+        raise ValueError("Expected dict for location")  # noqa: TRY004 - cache corruption contract uses ValueError
     fn = raw.get("filename")
     line = raw.get("line")
     col = raw.get("column", 0)
@@ -293,11 +291,11 @@ def _deserialize_loc(
 
 def _deserialize_loc_arr(
     arr: Any,
-    filenames: List[str],
-    loc_memo: Dict[Tuple[Any, ...], ContentReferenceLocation],
+    filenames: list[str],
+    loc_memo: dict[tuple[Any, ...], ContentReferenceLocation],
 ) -> ContentReferenceLocation:
     if not isinstance(arr, list):
-        raise ValueError("Expected list for compact location")
+        raise ValueError("Expected list for compact location")  # noqa: TRY004 - cache corruption contract uses ValueError
     n = len(arr)
     if n not in (3, 6, 8):
         raise ValueError("Invalid compact location length")
@@ -348,13 +346,13 @@ def _deserialize_loc_arr(
     return loc
 
 
-def _serialize_cdef_ref(cdef: ContentDef) -> Dict[str, str]:
+def _serialize_cdef_ref(cdef: ContentDef) -> dict[str, str]:
     return {"category": cdef.content_type.value, "name": cdef.name}
 
 
 def _deserialize_cdef_ref(
     raw: Any,
-    memo: Optional[Dict[Tuple[str, str], ContentDef]] = None,
+    memo: Optional[dict[tuple[str, str], ContentDef]] = None,
 ) -> ContentDef:
     d = _req_dict(raw, "content_ref")
     cat_s = _req_str(d, "category")
@@ -375,17 +373,17 @@ def _deserialize_cdef_ref(
 
 def _serialize_step_table(
     steps: Any,
-) -> Tuple[List[Dict[str, Any]], List[Optional[int]]]:
+) -> tuple[list[dict[str, Any]], list[Optional[int]]]:
     """Deduplicate an ExplanationStep DAG into an indexed JSON node table."""
-    table: List[Dict[str, Any]] = []
-    id_to_idx: Dict[int, int] = {}
+    table: list[dict[str, Any]] = []
+    id_to_idx: dict[int, int] = {}
 
     def _intern(step: ExplanationStep) -> int:
         sid = id(step)
         existing = id_to_idx.get(sid)
         if existing is not None:
             return existing
-        stack: List[Tuple[ExplanationStep, bool]] = [(step, False)]
+        stack: list[tuple[ExplanationStep, bool]] = [(step, False)]
         while stack:
             cur, expanded = stack.pop()
             csid = id(cur)
@@ -421,23 +419,23 @@ def _serialize_step_table(
                 )
         return id_to_idx[sid]
 
-    roots: List[Optional[int]] = [
+    roots: list[Optional[int]] = [
         _intern(step) if step is not None else None for step in steps
     ]
     return table, roots
 
 
-def _validate_step_table_dict_fast(rows: Any) -> List[Dict[str, Any]]:
+def _validate_step_table_dict_fast(rows: Any) -> list[dict[str, Any]]:
     if not isinstance(rows, list):
-        raise ValueError("Expected list for step_table")
+        raise ValueError("Expected list for step_table")  # noqa: TRY004 - cache corruption contract uses ValueError
     for idx, d in enumerate(rows):
         if not isinstance(d, dict):
-            raise ValueError("Expected dict for step")
+            raise ValueError("Expected dict for step")  # noqa: TRY004 - cache corruption contract uses ValueError
         kind_s = d.get("kind")
         if not isinstance(kind_s, str) or kind_s not in _PROVENANCE_BY_VALUE:
             raise ValueError(f"Unknown ProvenanceKind: {kind_s!r}")
         if not isinstance(d.get("expression"), str) or not isinstance(d.get("detail"), str):
-            raise ValueError("Invalid step expression/detail")
+            raise ValueError("Invalid step expression/detail")  # noqa: TRY004 - cache corruption contract uses ValueError
         raw_inps = d.get("inputs")
         if raw_inps is not None:
             if not isinstance(raw_inps, list):
@@ -461,23 +459,23 @@ def _validate_step_table_dict_fast(rows: Any) -> List[Dict[str, Any]]:
 class _LazyStepTable:
     """Thread-safe lazy DAG materializer with structural sharing & location interning."""
 
-    __slots__ = ("_prov_bytes", "_compact_rows", "_dict_rows", "_filenames", "_built", "_loc_memo", "_lock")
+    __slots__ = ("_built", "_compact_rows", "_dict_rows", "_filenames", "_loc_memo", "_lock", "_prov_bytes")
 
     def __init__(
         self,
         *,
         prov_bytes: Optional[bytes] = None,
-        dict_rows: Optional[List[Dict[str, Any]]] = None,
-        loc_memo: Optional[Dict[Tuple[Any, ...], ContentReferenceLocation]] = None,
+        dict_rows: Optional[list[dict[str, Any]]] = None,
+        loc_memo: Optional[dict[tuple[Any, ...], ContentReferenceLocation]] = None,
     ) -> None:
         self._prov_bytes = prov_bytes
-        self._compact_rows: Optional[List[List[Any]]] = None
+        self._compact_rows: Optional[list[list[Any]]] = None
         self._dict_rows = dict_rows
-        self._filenames: Optional[List[str]] = None
-        self._built: Optional[List[Optional[ExplanationStep]]] = (
+        self._filenames: Optional[list[str]] = None
+        self._built: Optional[list[Optional[ExplanationStep]]] = (
             [None] * len(dict_rows) if dict_rows is not None else None
         )
-        self._loc_memo: Dict[Tuple[Any, ...], ContentReferenceLocation] = (
+        self._loc_memo: dict[tuple[Any, ...], ContentReferenceLocation] = (
             loc_memo if loc_memo is not None else {}
         )
         self._lock = threading.Lock()
@@ -490,13 +488,13 @@ class _LazyStepTable:
             return 0
         parsed = json.loads(self._prov_bytes)
         if not isinstance(parsed, dict):
-            raise ValueError("Expected dict for compact provenance payload")
+            raise ValueError("Expected dict for compact provenance payload")  # noqa: TRY004 - cache corruption contract uses ValueError
         filenames = parsed.get("filenames")
         steps = parsed.get("steps")
         if not isinstance(filenames, list) or not all(isinstance(f, str) for f in filenames):
             raise ValueError("Invalid provenance filenames table")
         if not isinstance(steps, list):
-            raise ValueError("Invalid provenance steps table")
+            raise ValueError("Invalid provenance steps table")  # noqa: TRY004 - cache corruption contract uses ValueError
         for idx, row in enumerate(steps):
             if not isinstance(row, list) or len(row) != 8:
                 raise ValueError("Invalid compact provenance row")
@@ -510,7 +508,7 @@ class _LazyStepTable:
                 or not isinstance(row[6], list)
                 or not isinstance(row[7], list)
             ):
-                raise ValueError("Invalid compact provenance step fields")
+                raise ValueError("Invalid compact provenance step fields")  # noqa: TRY004 - cache corruption contract uses ValueError
             for inp_idx in row[6]:
                 if type(inp_idx) is not int or inp_idx < 0 or inp_idx >= idx:
                     raise ValueError(f"Invalid step input index: {inp_idx!r}")
@@ -533,7 +531,7 @@ class _LazyStepTable:
             return cached
 
         # Iterative post-order DFS avoids RecursionError on deep alias chains
-        stack: List[Tuple[int, bool]] = [(idx, False)]
+        stack: list[tuple[int, bool]] = [(idx, False)]
         if self._compact_rows is not None:
             rows = self._compact_rows
             filenames = self._filenames
@@ -621,7 +619,7 @@ class _LazyStepTable:
             return self._build_node_locked(idx)
 
 
-def _deserialize_step_table(table: Any) -> List[ExplanationStep]:
+def _deserialize_step_table(table: Any) -> list[ExplanationStep]:
     rows = _validate_step_table_dict_fast(table)
     if not rows:
         return []
@@ -629,7 +627,7 @@ def _deserialize_step_table(table: Any) -> List[ExplanationStep]:
     return [lazy.get_step(i) for i in range(len(rows))]
 
 
-def serialize_dependency_report(rep: "ContentDependencyReport") -> Dict[str, Any]:
+def serialize_dependency_report(rep: ContentDependencyReport) -> dict[str, Any]:
     """Serialize a ContentDependencyReport losslessly to JSON-compatible dict."""
     step_table, root_ids = _serialize_step_table(
         rec.provenance for rec in rep.inference_records
@@ -678,7 +676,7 @@ def serialize_dependency_report(rep: "ContentDependencyReport") -> Dict[str, Any
     }
 
 
-def deserialize_dependency_report(raw: Dict[str, Any]) -> "ContentDependencyReport":
+def deserialize_dependency_report(raw: dict[str, Any]) -> ContentDependencyReport:
     """Reconstruct a ContentDependencyReport from validated JSON cache data."""
     from .content_analyzer import (
         ContentDependency,
@@ -687,10 +685,10 @@ def deserialize_dependency_report(raw: Dict[str, Any]) -> "ContentDependencyRepo
     )
 
     d = _req_dict(raw, "dependency_report")
-    cdef_memo: Dict[Tuple[str, str], ContentDef] = {}
-    loc_memo: Dict[Tuple[Any, ...], ContentReferenceLocation] = {}
+    cdef_memo: dict[tuple[str, str], ContentDef] = {}
+    loc_memo: dict[tuple[Any, ...], ContentReferenceLocation] = {}
 
-    deps: List[ContentDependency] = []
+    deps: list[ContentDependency] = []
     for item in _req_list(d.get("dependencies"), "dependencies"):
         d_raw = _req_dict(item, "dependency")
         cdef = _deserialize_cdef_ref(d_raw.get("content"), cdef_memo)
@@ -710,7 +708,7 @@ def deserialize_dependency_report(raw: Dict[str, Any]) -> "ContentDependencyRepo
             )
         )
 
-    unks: List[UnknownContentReference] = []
+    unks: list[UnknownContentReference] = []
     for item in _req_list(d.get("unknown_references"), "unknown_references"):
         u_raw = _req_dict(item, "unknown_reference")
         locs = tuple(
@@ -741,7 +739,7 @@ def deserialize_dependency_report(raw: Dict[str, Any]) -> "ContentDependencyRepo
     )
     n_steps = len(validated_steps)
 
-    recs: List[ContentInferenceRecord] = []
+    recs: list[ContentInferenceRecord] = []
     for item in _req_list(d.get("inference_records", []), "inference_records"):
         r_raw = _req_dict(item, "inference_record")
         status_s = _req_str(r_raw, "status")
@@ -754,10 +752,10 @@ def deserialize_dependency_report(raw: Dict[str, Any]) -> "ContentDependencyRepo
             raise ValueError(f"Invalid provenance_idx: {prov_idx!r}")
 
         allowed_raw = r_raw.get("allowed_types")
-        allowed_types: Optional[Tuple[ContentType, ...]] = None
+        allowed_types: Optional[tuple[ContentType, ...]] = None
         if allowed_raw is not None:
             allowed_list = _req_list(allowed_raw, "allowed_types")
-            parsed_allowed: List[ContentType] = []
+            parsed_allowed: list[ContentType] = []
             for t_val in allowed_list:
                 if not isinstance(t_val, str) or t_val not in _CONTENT_TYPE_BY_VALUE:
                     raise ValueError(f"Unknown allowed ContentType: {t_val!r}")
@@ -800,10 +798,10 @@ def deserialize_dependency_report(raw: Dict[str, Any]) -> "ContentDependencyRepo
     )
 
 
-def _encode_split_analysis_payload(rep: "ContentDependencyReport") -> Tuple[bytes, bytes]:
+def _encode_split_analysis_payload(rep: ContentDependencyReport) -> tuple[bytes, bytes]:
     """Encode analysis report into compact core JSON and separate provenance JSON."""
-    filenames: List[str] = []
-    fn_to_idx: Dict[str, int] = {}
+    filenames: list[str] = []
+    fn_to_idx: dict[str, int] = {}
 
     def _fn_idx(fn: str) -> int:
         idx = fn_to_idx.get(fn)
@@ -813,7 +811,7 @@ def _encode_split_analysis_payload(rep: "ContentDependencyReport") -> Tuple[byte
             filenames.append(fn)
         return idx
 
-    def _loc_arr(loc: ContentReferenceLocation) -> List[Any]:
+    def _loc_arr(loc: ContentReferenceLocation) -> list[Any]:
         fi = _fn_idx(loc.filename)
         if loc.end_line is None and loc.end_column is None:
             if loc.address is None and loc.opcode is None and not loc.context:
@@ -830,8 +828,8 @@ def _encode_split_analysis_payload(rep: "ContentDependencyReport") -> Tuple[byte
             loc.end_column,
         ]
 
-    steps_table: List[List[Any]] = []
-    id_to_idx: Dict[int, int] = {}
+    steps_table: list[list[Any]] = []
+    id_to_idx: dict[int, int] = {}
 
     def _intern_step(step: ExplanationStep) -> int:
         sid = id(step)
@@ -839,7 +837,7 @@ def _encode_split_analysis_payload(rep: "ContentDependencyReport") -> Tuple[byte
         if existing is not None:
             return existing
         # Iterative post-order interning avoids Python recursion limits on deep chains
-        stack: List[Tuple[ExplanationStep, bool]] = [(step, False)]
+        stack: list[tuple[ExplanationStep, bool]] = [(step, False)]
         while stack:
             cur, expanded = stack.pop()
             csid = id(cur)
@@ -872,7 +870,7 @@ def _encode_split_analysis_payload(rep: "ContentDependencyReport") -> Tuple[byte
                 )
         return id_to_idx[sid]
 
-    root_ids: List[Optional[int]] = [
+    root_ids: list[Optional[int]] = [
         _intern_step(rec.provenance) if rec.provenance is not None else None
         for rec in rep.inference_records
     ]
@@ -934,7 +932,7 @@ def _encode_split_analysis_payload(rep: "ContentDependencyReport") -> Tuple[byte
 def _decode_split_analysis_payload(
     core_bytes: bytes,
     prov_bytes: bytes,
-) -> "ContentDependencyReport":
+) -> ContentDependencyReport:
     """Decode compact core JSON immediately and defer provenance DAG materialization."""
     from .content_analyzer import (
         ContentDependency,
@@ -944,7 +942,7 @@ def _decode_split_analysis_payload(
 
     raw = json.loads(core_bytes)
     if not isinstance(raw, dict):
-        raise ValueError("Expected dict for compact core analysis report")
+        raise ValueError("Expected dict for compact core analysis report")  # noqa: TRY004 - cache corruption contract uses ValueError
     filenames = raw.get("filenames")
     if not isinstance(filenames, list) or not all(isinstance(f, str) for f in filenames):
         raise ValueError("Invalid core filenames table")
@@ -958,8 +956,8 @@ def _decode_split_analysis_payload(
     ):
         raise ValueError("Invalid core report header")
 
-    cdef_memo: Dict[Tuple[str, str], ContentDef] = {}
-    loc_memo: Dict[Tuple[Any, ...], ContentReferenceLocation] = {}
+    cdef_memo: dict[tuple[str, str], ContentDef] = {}
+    loc_memo: dict[tuple[Any, ...], ContentReferenceLocation] = {}
 
     def _get_cdef(pair: Any) -> ContentDef:
         if (
@@ -983,8 +981,8 @@ def _decode_split_analysis_payload(
 
     raw_deps = raw.get("dependencies")
     if not isinstance(raw_deps, list):
-        raise ValueError("Expected list for dependencies")
-    deps: List[ContentDependency] = []
+        raise ValueError("Expected list for dependencies")  # noqa: TRY004 - cache corruption contract uses ValueError
+    deps: list[ContentDependency] = []
     for d in raw_deps:
         if not isinstance(d, list) or len(d) != 4 or not isinstance(d[2], list):
             raise ValueError("Invalid compact dependency")
@@ -1006,8 +1004,8 @@ def _decode_split_analysis_payload(
 
     raw_unks = raw.get("unknown_references")
     if not isinstance(raw_unks, list):
-        raise ValueError("Expected list for unknown_references")
-    unks: List[UnknownContentReference] = []
+        raise ValueError("Expected list for unknown_references")  # noqa: TRY004 - cache corruption contract uses ValueError
+    unks: list[UnknownContentReference] = []
     for u in raw_unks:
         if (
             not isinstance(u, list)
@@ -1034,9 +1032,9 @@ def _decode_split_analysis_payload(
 
     raw_recs = raw.get("inference_records")
     if not isinstance(raw_recs, list):
-        raise ValueError("Expected list for inference_records")
+        raise ValueError("Expected list for inference_records")  # noqa: TRY004 - cache corruption contract uses ValueError
     lazy_steps = _LazyStepTable(prov_bytes=prov_bytes) if raw_recs else None
-    recs: List[ContentInferenceRecord] = []
+    recs: list[ContentInferenceRecord] = []
     for r in raw_recs:
         if (
             not isinstance(r, list)
@@ -1051,11 +1049,11 @@ def _decode_split_analysis_payload(
         if status is None:
             raise ValueError(f"Unknown InferenceStatus: {r[1]!r}")
         allowed_raw = r[5]
-        allowed_types: Optional[Tuple[ContentType, ...]] = None
+        allowed_types: Optional[tuple[ContentType, ...]] = None
         if allowed_raw is not None:
             if not isinstance(allowed_raw, list):
                 raise ValueError("Invalid compact allowed_types")
-            parsed_allowed: List[ContentType] = []
+            parsed_allowed: list[ContentType] = []
             for t_val in allowed_raw:
                 if not isinstance(t_val, str) or t_val not in _CONTENT_TYPE_BY_VALUE:
                     raise ValueError(f"Unknown allowed ContentType: {t_val!r}")
@@ -1093,10 +1091,10 @@ def _decode_split_analysis_payload(
 
 
 def _serialize_diagnostics_list(
-    rep: "ContentValidationReport",
-) -> List[Dict[str, Any]]:
+    rep: ContentValidationReport,
+) -> list[dict[str, Any]]:
     dep_recs = rep.dependency_report.inference_records
-    rec_id_to_idx: Dict[int, int] = {id(rec): idx for idx, rec in enumerate(dep_recs)}
+    rec_id_to_idx: dict[int, int] = {id(rec): idx for idx, rec in enumerate(dep_recs)}
     return [
         {
             "code": d.code,
@@ -1118,13 +1116,13 @@ def _serialize_diagnostics_list(
 
 def _deserialize_diagnostics_list(
     raw_diags: Any,
-    dep_report: "ContentDependencyReport",
-) -> Tuple["ContentDiagnostic", ...]:
+    dep_report: ContentDependencyReport,
+) -> tuple[ContentDiagnostic, ...]:
     from .content_validator import ContentDiagnostic, DiagnosticSeverity
 
-    sev_map: Dict[str, DiagnosticSeverity] = {e.value: e for e in DiagnosticSeverity}
+    sev_map: dict[str, DiagnosticSeverity] = {e.value: e for e in DiagnosticSeverity}
     dep_recs = dep_report.inference_records
-    diags: List[ContentDiagnostic] = []
+    diags: list[ContentDiagnostic] = []
     for item in _req_list(raw_diags, "diagnostics"):
         d_raw = _req_dict(item, "diagnostic")
         sev_s = _req_str(d_raw, "severity")
@@ -1134,7 +1132,7 @@ def _deserialize_diagnostics_list(
 
         loc_raw = d_raw.get("location")
         raw_indices = _req_list(d_raw.get("inference_indices", []), "inference_indices")
-        linked_list: List[ContentInferenceRecord] = []
+        linked_list: list[ContentInferenceRecord] = []
         for i in raw_indices:
             if type(i) is not int or i < 0 or i >= len(dep_recs):
                 raise ValueError(f"Invalid diagnostic inference index: {i!r}")
@@ -1143,7 +1141,7 @@ def _deserialize_diagnostics_list(
         raw_related = _req_list(d_raw.get("related_contents", []), "related_contents")
         for rc in raw_related:
             if not isinstance(rc, str):
-                raise ValueError("Expected string in related_contents")
+                raise ValueError("Expected string in related_contents")  # noqa: TRY004 - cache corruption contract uses ValueError
 
         diags.append(
             ContentDiagnostic(
@@ -1160,7 +1158,7 @@ def _deserialize_diagnostics_list(
     return tuple(diags)
 
 
-def serialize_validation_report(rep: "ContentValidationReport") -> Dict[str, Any]:
+def serialize_validation_report(rep: ContentValidationReport) -> dict[str, Any]:
     """Serialize a ContentValidationReport losslessly to JSON-compatible dict."""
     return {
         "source_kind": rep.source_kind,
@@ -1171,7 +1169,7 @@ def serialize_validation_report(rep: "ContentValidationReport") -> Dict[str, Any
     }
 
 
-def deserialize_validation_report(raw: Dict[str, Any]) -> "ContentValidationReport":
+def deserialize_validation_report(raw: dict[str, Any]) -> ContentValidationReport:
     """Reconstruct a ContentValidationReport from validated JSON cache data."""
     from .content_validator import ContentValidationReport
 
@@ -1190,9 +1188,9 @@ def deserialize_validation_report(raw: Dict[str, Any]) -> "ContentValidationRepo
 
 
 def _serialize_validation_compact(
-    rep: "ContentValidationReport",
+    rep: ContentValidationReport,
     analysis_digest: str,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Serialize validation diagnostics referencing an already-cached analysis entry."""
     return {
         "source_kind": rep.source_kind,
@@ -1205,9 +1203,9 @@ def _serialize_validation_compact(
 
 
 def _deserialize_validation_compact(
-    raw: Dict[str, Any],
-    dep_report: "ContentDependencyReport",
-) -> "ContentValidationReport":
+    raw: dict[str, Any],
+    dep_report: ContentDependencyReport,
+) -> ContentValidationReport:
     from .content_validator import ContentValidationReport
 
     d = _req_dict(raw, "compact_validation_report")
@@ -1283,7 +1281,7 @@ def _encode_json_entry(
     kind: str,
     digest: str,
     file_key: str,
-    data_dict: Dict[str, Any],
+    data_dict: dict[str, Any],
 ) -> bytes:
     data_json = json.dumps(data_dict, separators=(",", ":"))
     data_bytes = data_json.encode("utf-8")
@@ -1297,7 +1295,7 @@ def _encode_json_entry(
         f'"file_key":{json.dumps(file_key)},'
         f'"payload_sha256":"{checksum}",'
         f'"data":'
-    ).encode("utf-8")
+    ).encode()
     return header + data_bytes + b"}"
 
 
@@ -1321,13 +1319,13 @@ def _encode_split_json_entry(
         f'"prov_len":{len(prov_bytes)},'
         f'"payload_sha256":"{checksum}",'
         f'"core":'
-    ).encode("utf-8")
+    ).encode()
     return header + core_bytes + b',"prov":' + prov_bytes + b"}"
 
 
 _DecodedEnvelope = Union[
-    Tuple[Literal["data"], str, Dict[str, Any]],
-    Tuple[Literal["split-v1"], str, bytes, bytes],
+    tuple[Literal["data"], str, dict[str, Any]],
+    tuple[Literal["split-v1"], str, bytes, bytes],
 ]
 
 
@@ -1344,7 +1342,7 @@ def _verify_and_extract_entry_envelope(
     if pos != -1:
         try:
             header_obj = json.loads(raw_bytes[:pos] + b"}")
-        except Exception:
+        except (ValueError, RecursionError):
             header_obj = None
         if isinstance(header_obj, dict) and header_obj.get("encoding") == "split-v1":
             if (
@@ -1391,7 +1389,7 @@ def _verify_and_extract_entry_envelope(
 
     try:
         payload = json.loads(raw_bytes)
-    except Exception:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(payload, dict):
         return None
@@ -1524,8 +1522,8 @@ class _CrossProcessLock:
         self.locking_supported = (_fcntl is not None) or (_msvcrt is not None)
         self._reentrant = False
 
-    def __enter__(self) -> "_CrossProcessLock":
-        held: Optional[Dict[str, Tuple[int, bool]]] = getattr(
+    def __enter__(self) -> _CrossProcessLock:
+        held: Optional[dict[str, tuple[int, bool]]] = getattr(
             _LOCK_THREAD_LOCAL, "held", None
         )
         if held is None:
@@ -1551,8 +1549,13 @@ class _CrossProcessLock:
         held[self._abs_key] = (1, self.exclusive)
         return self
 
-    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
-        held: Optional[Dict[str, Tuple[int, bool]]] = getattr(_LOCK_THREAD_LOCAL, "held", None)
+    def __exit__(
+        self,
+        exc_type: Optional[type[BaseException]],
+        exc_val: Optional[BaseException],
+        exc_tb: Optional[TracebackType],
+    ) -> None:
+        held: Optional[dict[str, tuple[int, bool]]] = getattr(_LOCK_THREAD_LOCAL, "held", None)
         try:
             if self._reentrant:
                 if held is not None and self._abs_key in held:
@@ -1575,15 +1578,15 @@ class _CrossProcessLock:
         fp: Optional[IO[bytes]] = None
         if self.exclusive:
             os.makedirs(self._abs_key, exist_ok=True)
-            fp = open(lock_path, "a+b")
+            fp = open(lock_path, "a+b")  # noqa: SIM115 - OS lock fd must stay open until _release_os_lock
         else:
             try:
-                fp = open(lock_path, "r+b" if _msvcrt is not None else "rb")
+                fp = open(lock_path, "r+b" if _msvcrt is not None else "rb")  # noqa: SIM115 - OS lock fd must stay open until _release_os_lock
             except FileNotFoundError:
                 if not os.path.isdir(self._abs_key):
                     return
                 try:
-                    fp = open(lock_path, "a+b")
+                    fp = open(lock_path, "a+b")  # noqa: SIM115 - OS lock fd must stay open until _release_os_lock
                 except OSError as exc:
                     if exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
                         return
@@ -1592,7 +1595,7 @@ class _CrossProcessLock:
                 if exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
                     if _fcntl is not None:
                         try:
-                            fp = open(lock_path, "rb")
+                            fp = open(lock_path, "rb")  # noqa: SIM115 - OS lock fd must stay open until _release_os_lock
                         except OSError:
                             return
                     else:
@@ -1719,7 +1722,7 @@ class _JsonDiskBackend:
         disk_root: Path,
         kind: str,
         digest: str,
-    ) -> Tuple[Optional[_DecodedEnvelope], bool]:
+    ) -> tuple[Optional[_DecodedEnvelope], bool]:
         """Return (decoded_envelope, was_corrupt)."""
         epath_str = os.path.join(str(disk_root), "entries", f"{digest}.json")
         try:
@@ -1734,10 +1737,10 @@ class _JsonDiskBackend:
             return None, True
         return verified, False
 
-    def _load_or_rebuild_index_locked(self, disk_root: Path) -> Dict[str, Dict[str, Any]]:
+    def _load_or_rebuild_index_locked(self, disk_root: Path) -> dict[str, dict[str, Any]]:
         entries_dir = self._entries_dir(disk_root)
         idx_path = self._index_path(disk_root)
-        entries: Dict[str, Dict[str, Any]] = {}
+        entries: dict[str, dict[str, Any]] = {}
         needs_rebuild = True
 
         if idx_path.exists():
@@ -1759,12 +1762,12 @@ class _JsonDiskBackend:
                         ):
                             entries[dig] = {"file_key": meta["file_key"]}
                     needs_rebuild = False
-            except Exception:
+            except Exception:  # noqa: BLE001 - corrupt index triggers full directory rebuild
                 needs_rebuild = True
 
         if needs_rebuild and entries_dir.is_dir():
             _cleanup_managed_tmp_files(entries_dir)
-            discovered: List[Tuple[int, str, str]] = []
+            discovered: list[tuple[int, str, str]] = []
             for child in entries_dir.iterdir():
                 if not (child.is_file() and child.suffix == ".json" and _is_hex_stem(child.stem, 64)):
                     continue
@@ -1786,7 +1789,7 @@ class _JsonDiskBackend:
                         discovered.append((mtime_ns, child.stem, header["file_key"]))
                     else:
                         child.unlink()
-                except Exception:
+                except Exception:  # noqa: BLE001 - remove unreadable or corrupt entry during rebuild
                     try:
                         child.unlink()
                     except OSError:
@@ -1800,8 +1803,8 @@ class _JsonDiskBackend:
     def write_batch_locked(
         self,
         disk_root: Path,
-        pending_entries: List[Tuple[str, str, str, bytes]],
-        pending_snapshots: List[Tuple[str, str, Dict[str, str]]],
+        pending_entries: list[tuple[str, str, str, bytes]],
+        pending_snapshots: list[tuple[str, str, dict[str, str]]],
     ) -> None:
         _cleanup_managed_tmp_files(disk_root)
         entries_dir = self._entries_dir(disk_root)
@@ -1816,7 +1819,7 @@ class _JsonDiskBackend:
             index_entries = self._load_or_rebuild_index_locked(disk_root)
 
             # Deduplicate keeping last write order, and cap to max_disk_entries
-            ordered_pending: "OrderedDict[str, Tuple[str, bytes]]" = OrderedDict()
+            ordered_pending: OrderedDict[str, tuple[str, bytes]] = OrderedDict()
             for _kind, digest, file_key, encoded in pending_entries:
                 ordered_pending[digest] = (file_key, encoded)
                 ordered_pending.move_to_end(digest)
@@ -1853,7 +1856,7 @@ class _JsonDiskBackend:
         disk_root: Path,
         scope_key: str,
         registry_fingerprint: str,
-    ) -> Tuple[Optional[Dict[str, str]], bool]:
+    ) -> tuple[Optional[dict[str, str]], bool]:
         spath = self._snapshot_path(disk_root, scope_key)
         try:
             raw_bytes = spath.read_bytes()
@@ -1863,7 +1866,7 @@ class _JsonDiskBackend:
             return None, False
         try:
             data = json.loads(raw_bytes)
-        except Exception:
+        except (ValueError, RecursionError):
             return None, True
         if not isinstance(data, dict):
             return None, True
@@ -1892,7 +1895,7 @@ class _JsonDiskBackend:
         disk_root: Path,
         scope_key: str,
         registry_fingerprint: str,
-        files_map: Dict[str, str],
+        files_map: dict[str, str],
     ) -> None:
         spath = self._snapshot_path(disk_root, scope_key)
         canonical_files = json.dumps(files_map, separators=(",", ":"), sort_keys=True).encode("utf-8")
@@ -2104,7 +2107,7 @@ class _SqliteDiskBackend:
         digest: str,
         *,
         conn: Optional[sqlite3.Connection] = None,
-    ) -> Tuple[Optional[_DecodedEnvelope], bool]:
+    ) -> tuple[Optional[_DecodedEnvelope], bool]:
         own_conn = conn is None
         db_conn = conn if conn is not None else self._connect_ro(self._db_path(disk_root))
         if db_conn is None:
@@ -2142,7 +2145,7 @@ class _SqliteDiskBackend:
             return ("data", file_key, parsed), False
         except sqlite3.DatabaseError:
             return None, True
-        except Exception:
+        except Exception:  # noqa: BLE001 - treat corrupt sqlite cache row as cache miss
             return None, True
         finally:
             if own_conn:
@@ -2154,8 +2157,8 @@ class _SqliteDiskBackend:
     def write_batch_locked(
         self,
         disk_root: Path,
-        pending_entries: List[Tuple[str, str, str, str, str]],
-        pending_snapshots: List[Tuple[str, str, Dict[str, str]]],
+        pending_entries: list[tuple[str, str, str, str, str]],
+        pending_snapshots: list[tuple[str, str, dict[str, str]]],
     ) -> None:
         if not pending_entries and not pending_snapshots:
             return
@@ -2230,7 +2233,7 @@ class _SqliteDiskBackend:
         disk_root: Path,
         scope_key: str,
         registry_fingerprint: str,
-    ) -> Tuple[Optional[Dict[str, str]], bool]:
+    ) -> tuple[Optional[dict[str, str]], bool]:
         conn = self._connect_ro(self._db_path(disk_root))
         if conn is None:
             return None, False
@@ -2270,7 +2273,7 @@ class _SqliteDiskBackend:
             return dict(files_obj), False
         except sqlite3.DatabaseError:
             return None, True
-        except Exception:
+        except Exception:  # noqa: BLE001 - treat corrupt sqlite snapshot as cache miss
             return None, True
         finally:
             try:
@@ -2351,14 +2354,14 @@ class AnalysisCache:
         )
         self._registry_fp_fn = registry_fingerprint_fn or compute_registry_fingerprint
         self._lock = threading.RLock()
-        self._analysis_mem: "OrderedDict[str, Tuple[str, ContentDependencyReport]]" = (
+        self._analysis_mem: OrderedDict[str, tuple[str, ContentDependencyReport]] = (
             OrderedDict()
         )
-        self._validation_mem: "OrderedDict[str, Tuple[str, ContentValidationReport]]" = (
+        self._validation_mem: OrderedDict[str, tuple[str, ContentValidationReport]] = (
             OrderedDict()
         )
-        self._module_static_mem: "OrderedDict[Tuple[str, str, str], Any]" = OrderedDict()
-        self._snapshots: Dict[str, Dict[str, str]] = {}
+        self._module_static_mem: OrderedDict[tuple[str, str, str], Any] = OrderedDict()
+        self._snapshots: dict[str, dict[str, str]] = {}
         self.last_stats: Optional[CacheStats] = None
 
         self._json_backend = _JsonDiskBackend(self.options.max_disk_entries)
@@ -2369,9 +2372,9 @@ class AnalysisCache:
         # Batch buffering state (guarded by self._lock)
         self._batch_depth = 0
         self._batch_root: Optional[Path] = None
-        self._pending_json_entries: List[Tuple[str, str, str, bytes]] = []
-        self._pending_sqlite_entries: List[Tuple[str, str, str, str, str]] = []
-        self._pending_snapshots: List[Tuple[str, str, Dict[str, str]]] = []
+        self._pending_json_entries: list[tuple[str, str, str, bytes]] = []
+        self._pending_sqlite_entries: list[tuple[str, str, str, str, str]] = []
+        self._pending_snapshots: list[tuple[str, str, dict[str, str]]] = []
         self._sqlite_read_conn: Optional[sqlite3.Connection] = None
         self._sqlite_read_root: Optional[Path] = None
 
@@ -2523,7 +2526,7 @@ class AnalysisCache:
         *,
         default_root: Optional[Path] = None,
         registry_fingerprint: Optional[str] = None,
-    ) -> Dict[str, str]:
+    ) -> dict[str, str]:
         with self._lock:
             if scope_key in self._snapshots:
                 return dict(self._snapshots[scope_key])
@@ -2560,7 +2563,7 @@ class AnalysisCache:
     def save_snapshot(
         self,
         scope_key: str,
-        files_map: Dict[str, str],
+        files_map: dict[str, str],
         *,
         default_root: Optional[Path] = None,
         registry_fingerprint: Optional[str] = None,
@@ -2629,7 +2632,7 @@ class AnalysisCache:
         digest: str,
         *,
         default_root: Optional[Path] = None,
-    ) -> Optional["ContentDependencyReport"]:
+    ) -> Optional[ContentDependencyReport]:
         if not self.options.enabled:
             return None
         with self._lock:
@@ -2650,7 +2653,7 @@ class AnalysisCache:
                 else:
                     _, file_key, data = loaded
                     rep = deserialize_dependency_report(data)
-            except Exception:
+            except Exception:  # noqa: BLE001 - ignore corrupt cache payload and increment corrupt_ignored
                 self._corrupt_ignored += 1
                 return None
             self._put_mem_analysis(digest, file_key, rep)
@@ -2660,7 +2663,7 @@ class AnalysisCache:
         self,
         digest: str,
         file_key: str,
-        report: "ContentDependencyReport",
+        report: ContentDependencyReport,
         *,
         default_root: Optional[Path] = None,
     ) -> None:
@@ -2720,7 +2723,7 @@ class AnalysisCache:
         self,
         digest: str,
         file_key: str,
-        report: "ContentDependencyReport",
+        report: ContentDependencyReport,
     ) -> None:
         self._analysis_mem[digest] = (file_key, report)
         self._analysis_mem.move_to_end(digest)
@@ -2732,9 +2735,9 @@ class AnalysisCache:
         digest: str,
         *,
         default_root: Optional[Path] = None,
-        dependency_report: Optional["ContentDependencyReport"] = None,
+        dependency_report: Optional[ContentDependencyReport] = None,
         analysis_digest: Optional[str] = None,
-    ) -> Optional["ContentValidationReport"]:
+    ) -> Optional[ContentValidationReport]:
         if not self.options.enabled:
             return None
         with self._lock:
@@ -2757,7 +2760,7 @@ class AnalysisCache:
                         and analysis_digest is not None
                         and ref_digest == analysis_digest
                     ):
-                        dep_rep: Optional["ContentDependencyReport"] = dependency_report
+                        dep_rep: Optional[ContentDependencyReport] = dependency_report
                     else:
                         dep_rep = self.get_analysis(ref_digest, default_root=default_root)
                     if dep_rep is None:
@@ -2765,7 +2768,7 @@ class AnalysisCache:
                     rep = _deserialize_validation_compact(data, dep_rep)
                 else:
                     rep = deserialize_validation_report(data)
-            except Exception:
+            except Exception:  # noqa: BLE001 - ignore corrupt cache payload and increment corrupt_ignored
                 self._corrupt_ignored += 1
                 return None
             self._put_mem_validation(digest, file_key, rep)
@@ -2775,7 +2778,7 @@ class AnalysisCache:
         self,
         digest: str,
         file_key: str,
-        report: "ContentValidationReport",
+        report: ContentValidationReport,
         *,
         default_root: Optional[Path] = None,
         analysis_digest: Optional[str] = None,
@@ -2838,7 +2841,7 @@ class AnalysisCache:
         self,
         digest: str,
         file_key: str,
-        report: "ContentValidationReport",
+        report: ContentValidationReport,
     ) -> None:
         self._validation_mem[digest] = (file_key, report)
         self._validation_mem.move_to_end(digest)
@@ -2989,9 +2992,9 @@ def resolve_cache_arg(
 
 
 def classify_snapshot_changes(
-    prev_files: Dict[str, str],
-    curr_files: Dict[str, str],
-) -> Tuple[Tuple[str, ...], Tuple[str, ...], Tuple[str, ...], Tuple[str, ...]]:
+    prev_files: dict[str, str],
+    curr_files: dict[str, str],
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
     """Classify added, modified, removed, and unchanged files between snapshots."""
     prev_set = set(prev_files.keys())
     curr_set = set(curr_files.keys())
@@ -3008,11 +3011,11 @@ def classify_snapshot_changes(
 
 __all__ = [
     "ANALYZER_CACHE_VERSION",
-    "AnalysisCache",
     "CACHE_SCHEMA_VERSION",
+    "VALID_CACHE_BACKENDS",
+    "AnalysisCache",
     "CacheOptions",
     "CacheStats",
-    "VALID_CACHE_BACKENDS",
     "classify_snapshot_changes",
     "compute_registry_fingerprint",
     "deserialize_dependency_report",

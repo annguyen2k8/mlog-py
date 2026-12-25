@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Set, Tuple, Union
+from typing import TYPE_CHECKING, Any, Optional, Union
 
 from .content_dataflow import (
     ContentInferenceRecord,
@@ -23,7 +24,7 @@ if TYPE_CHECKING:
     )
 
 
-def _flatten_steps(root: Optional[ExplanationStep]) -> Tuple[ExplanationStep, ...]:
+def _flatten_steps(root: Optional[ExplanationStep]) -> tuple[ExplanationStep, ...]:
     """Flatten a causal provenance DAG in deterministic origin-to-sink order."""
     if root is None:
         return ()
@@ -32,9 +33,9 @@ def _flatten_steps(root: Optional[ExplanationStep]) -> Tuple[ExplanationStep, ..
     if len(root.inputs) == 1 and not root.inputs[0].inputs:
         return (root.inputs[0], root)
 
-    ordered: List[ExplanationStep] = []
-    seen_ids: Set[int] = set()
-    stack: List[Tuple[ExplanationStep, bool]] = [(root, False)]
+    ordered: list[ExplanationStep] = []
+    seen_ids: set[int] = set()
+    stack: list[tuple[ExplanationStep, bool]] = [(root, False)]
 
     while stack:
         step, expanded = stack.pop()
@@ -63,12 +64,12 @@ class InferenceExplanation:
     location: ContentReferenceLocation
     summary: str
     reason_code: str
-    steps: Tuple[ExplanationStep, ...]
-    candidate_origins: Tuple[Tuple[str, Tuple[ExplanationStep, ...]], ...] = ()
+    steps: tuple[ExplanationStep, ...]
+    candidate_origins: tuple[tuple[str, tuple[ExplanationStep, ...]], ...] = ()
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable dictionary representation."""
-        payload: Dict[str, Any] = {
+        payload: dict[str, Any] = {
             "expression": self.expression,
             "status": self.status.value,
             "location": self.location.to_dict(),
@@ -88,7 +89,7 @@ class InferenceExplanation:
 
     def to_markdown(self) -> str:
         """Format this inference explanation as readable Markdown."""
-        lines: List[str] = [
+        lines: list[str] = [
             f"### `{self.expression}` ({self.status.value.upper()}) at `{self.location.filename}:{self.location.line}`",
             "",
             f"- **Summary**: {self.summary}",
@@ -115,12 +116,12 @@ class InferenceExplanation:
 class DiagnosticExplanation:
     """Structured explanation linking a ContentDiagnostic back to inference provenance."""
 
-    diagnostic: "ContentDiagnostic"
+    diagnostic: ContentDiagnostic
     summary: str
     rule_reason: str
-    linked_inferences: Tuple[InferenceExplanation, ...] = ()
+    linked_inferences: tuple[InferenceExplanation, ...] = ()
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable dictionary representation."""
         return {
             "code": self.diagnostic.code,
@@ -138,7 +139,7 @@ class DiagnosticExplanation:
     def to_markdown(self) -> str:
         """Format this diagnostic explanation as readable Markdown."""
         loc_str = f"{self.diagnostic.file}:{self.diagnostic.line}" if self.diagnostic.line is not None else self.diagnostic.file
-        lines: List[str] = [
+        lines: list[str] = [
             f"### `{self.diagnostic.code}` [{self.diagnostic.severity.value.upper()}] at `{loc_str}`",
             "",
             f"- **Summary**: {self.summary}",
@@ -170,10 +171,10 @@ class DiagnosticExplanation:
 class AnalysisTrace:
     """Combined provenance trace of inferences and/or diagnostics without re-parsing."""
 
-    inference_explanations: Tuple[InferenceExplanation, ...] = ()
-    diagnostic_explanations: Tuple[DiagnosticExplanation, ...] = ()
+    inference_explanations: tuple[InferenceExplanation, ...] = ()
+    diagnostic_explanations: tuple[DiagnosticExplanation, ...] = ()
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable dictionary representation."""
         return {
             "inference_explanations": [inf.to_dict() for inf in self.inference_explanations],
@@ -186,7 +187,7 @@ class AnalysisTrace:
 
     def to_markdown(self) -> str:
         """Format the analysis trace as a structured Markdown section."""
-        lines: List[str] = ["## Explanations", ""]
+        lines: list[str] = ["## Explanations", ""]
         if self.diagnostic_explanations:
             for d_exp in self.diagnostic_explanations:
                 lines.append(d_exp.to_markdown())
@@ -219,7 +220,7 @@ def explain_inference(record: ContentInferenceRecord) -> InferenceExplanation:
             ),
         )
 
-    candidate_origins: Tuple[Tuple[str, Tuple[ExplanationStep, ...]], ...] = ()
+    candidate_origins: tuple[tuple[str, tuple[ExplanationStep, ...]], ...] = ()
     if record.provenance is not None and record.provenance.candidate_sources:
         candidate_origins = tuple(
             (cand_label, _flatten_steps(src_step))
@@ -257,7 +258,7 @@ def explain_inference(record: ContentInferenceRecord) -> InferenceExplanation:
     )
 
 
-_RULE_REASON_BY_CODE: Dict[str, str] = {
+_RULE_REASON_BY_CODE: dict[str, str] = {
     "MLOG-C001": "category_mismatch",
     "MLOG-C002": "invalid_content_category",
     "MLOG-C003": "unavailable_dsl_content_in_v160_7",
@@ -278,8 +279,8 @@ _RULE_REASON_BY_CODE: Dict[str, str] = {
 }
 
 
-def _record_labels(rec: ContentInferenceRecord) -> Set[str]:
-    labels: Set[str] = set()
+def _record_labels(rec: ContentInferenceRecord) -> set[str]:
+    labels: set[str] = set()
     if rec.resolved is not None:
         labels.add(rec.resolved.name)
         if rec.resolved.mlog_token:
@@ -292,9 +293,9 @@ def _record_labels(rec: ContentInferenceRecord) -> Set[str]:
 
 
 def _match_inferences_for_diagnostic(
-    diag: "ContentDiagnostic",
+    diag: ContentDiagnostic,
     records: Sequence[ContentInferenceRecord],
-) -> Tuple[ContentInferenceRecord, ...]:
+) -> tuple[ContentInferenceRecord, ...]:
     if diag.inference_records:
         return diag.inference_records
     if not records:
@@ -302,8 +303,8 @@ def _match_inferences_for_diagnostic(
 
     diag_loc = diag.location
     related_set = set(diag.related_contents)
-    exact_matches: List[ContentInferenceRecord] = []
-    seen: Set[int] = set()
+    exact_matches: list[ContentInferenceRecord] = []
+    seen: set[int] = set()
 
     if diag_loc is not None:
         for rec in records:
@@ -311,10 +312,10 @@ def _match_inferences_for_diagnostic(
                 rec.location.filename == diag_loc.filename
                 and rec.location.line == diag_loc.line
                 and (diag_loc.opcode is None or rec.location.opcode == diag_loc.opcode)
+                and id(rec) not in seen
             ):
-                if id(rec) not in seen:
-                    seen.add(id(rec))
-                    exact_matches.append(rec)
+                seen.add(id(rec))
+                exact_matches.append(rec)
         if exact_matches:
             col_matches = [r for r in exact_matches if r.location.column == diag_loc.column]
             candidates = col_matches if col_matches else exact_matches
@@ -327,24 +328,27 @@ def _match_inferences_for_diagnostic(
     if not related_set:
         return ()
 
-    matched: List[ContentInferenceRecord] = []
+    matched: list[ContentInferenceRecord] = []
     for rec in records:
-        if _record_labels(rec) & related_set and rec.location.filename == diag.file:
-            if id(rec) not in seen:
-                seen.add(id(rec))
-                matched.append(rec)
+        if (
+            _record_labels(rec) & related_set
+            and rec.location.filename == diag.file
+            and id(rec) not in seen
+        ):
+            seen.add(id(rec))
+            matched.append(rec)
 
     return tuple(matched)
 
 
 def explain_diagnostic(
-    diagnostic: "ContentDiagnostic",
+    diagnostic: ContentDiagnostic,
     report: Optional[
         Union[
-            "ContentValidationReport",
-            "ProjectValidationReport",
-            "ContentDependencyReport",
-            "ProjectContentReport",
+            ContentValidationReport,
+            ProjectValidationReport,
+            ContentDependencyReport,
+            ProjectContentReport,
         ]
     ] = None,
 ) -> DiagnosticExplanation:
@@ -387,16 +391,16 @@ def explain_diagnostic(
 
 def build_analysis_trace(
     report: Union[
-        "ContentDependencyReport",
-        "ProjectContentReport",
-        "ContentValidationReport",
-        "ProjectValidationReport",
+        ContentDependencyReport,
+        ProjectContentReport,
+        ContentValidationReport,
+        ProjectValidationReport,
     ],
 ) -> AnalysisTrace:
     """Build an :class:`AnalysisTrace` from an existing analyzer or validator report."""
     # Import locally to avoid circular imports at module load time while
     # narrowing the union explicitly for static type checkers.
-    from .content_analyzer import ContentDependencyReport, ProjectContentReport
+    from .content_analyzer import ContentDependencyReport
     from .content_validator import ContentValidationReport, ProjectValidationReport
 
     if isinstance(report, ContentValidationReport):
@@ -411,7 +415,7 @@ def build_analysis_trace(
 
     if isinstance(report, ProjectValidationReport):
         diag_exps = tuple(explain_diagnostic(d, report) for d in report.diagnostics)
-        inf_list: List[InferenceExplanation] = []
+        inf_list: list[InferenceExplanation] = []
         for _path, f_val_rep in sorted(report.file_reports.items()):
             for rec in f_val_rep.dependency_report.inference_records:
                 inf_list.append(explain_inference(rec))
@@ -428,7 +432,7 @@ def build_analysis_trace(
         )
 
     # ProjectContentReport
-    proj_infs: List[InferenceExplanation] = []
+    proj_infs: list[InferenceExplanation] = []
     for _path, f_dep_rep in sorted(report.file_reports.items()):
         for rec in f_dep_rep.inference_records:
             proj_infs.append(explain_inference(rec))

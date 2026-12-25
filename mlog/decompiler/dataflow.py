@@ -6,8 +6,9 @@ performs safe copy/constant propagation, and eliminates compiler temporaries
 strictly following the Zero Guessing principle.
 """
 
-from typing import Any, Dict, List, Optional, Set, Tuple
 import keyword
+from typing import Any, Optional
+
 
 def is_python_keyword(name: str) -> bool:
     """Check if name is a Python reserved keyword or literal that cannot be assigned to."""
@@ -26,9 +27,11 @@ from .expression import (
     parse_operand_to_expr,
     unescape_mlog_string,
 )
+from .function_ir import CallNode, ReturnNode
+from .instruction import MlogInstruction
 from .semantics import (
-    ArgumentSemanticRole,
     UNARY_LOGIC_OPS,
+    ArgumentSemanticRole,
     get_argument_semantic_role,
     get_instruction_dest_vars,
     get_instruction_read_vars,
@@ -37,7 +40,6 @@ from .semantics import (
     parse_mlog_float,
     parse_mlog_int,
 )
-from .instruction import MlogInstruction
 from .structured_ir import (
     AssignNode,
     ExprStmtNode,
@@ -49,19 +51,18 @@ from .structured_ir import (
     WhileNode,
     is_compiler_temporary,
 )
-from .function_ir import CallNode, ReturnNode
 
 
 def condition_to_expr(cond: str, a: str, b: str, invert: bool = False) -> Expr:
     """Construct an initial Expr for a jump condition."""
     if cond == "always":
-        return ConstantExpr(value=False if invert else True)
+        return ConstantExpr(value=not invert)
 
     # Truthiness / boolean constant checks
     if cond == "equal" and a == "true" and b == "0":
-        return ConstantExpr(value=True if invert else False)
+        return ConstantExpr(value=bool(invert))
     if cond == "notEqual" and a == "true" and b == "0":
-        return ConstantExpr(value=False if invert else True)
+        return ConstantExpr(value=not invert)
 
     a_expr = parse_operand_to_expr(a)
     b_expr = parse_operand_to_expr(b)
@@ -83,8 +84,8 @@ def semantic_argument_to_expr(
     opcode: str,
     arg_idx: int,
     arg: str,
-    defined_variables: Optional[Set[str]],
-    all_args: Tuple[str, ...],
+    defined_variables: Optional[set[str]],
+    all_args: tuple[str, ...],
 ) -> Expr:
     """Convert an instruction argument to an Expr node respecting semantic roles and SSOT."""
     if arg == "true":
@@ -96,7 +97,7 @@ def semantic_argument_to_expr(
     if arg.startswith('"') and arg.endswith('"'):
         return ConstantExpr(value=unescape_mlog_string(arg), raw_str=arg)
     if opcode in ("printchar", "format") and arg_idx == 0:
-        from ..mlog_registry import to_snake, REG_ITEMS, REG_LIQUIDS, REG_UNIT_TYPES
+        from ..mlog_registry import REG_ITEMS, REG_LIQUIDS, REG_UNIT_TYPES, to_snake
         if arg in REG_ITEMS.by_token:
             entry = REG_ITEMS.by_token[arg]
             return VariableExpr(name=f"Items.{to_snake(entry.source_name)}")
@@ -188,12 +189,12 @@ def substitute_variable(expr: Expr, var_name: str, replacement: Expr) -> Expr:
     return expr
 
 
-def get_expr_variables(expr: Optional[Expr]) -> Set[str]:
+def get_expr_variables(expr: Optional[Expr]) -> set[str]:
     """Return all variable names referenced in expr."""
     return expr.variables_used if expr is not None else set()
 
 
-def get_node_defs(node: StructuredNode) -> Set[str]:
+def get_node_defs(node: StructuredNode) -> set[str]:
     """Return set of variables defined (written to) by this node."""
     if isinstance(node, AssignNode):
         return {node.target}
@@ -222,7 +223,7 @@ def get_node_defs(node: StructuredNode) -> Set[str]:
         return set()
 
     if isinstance(node, UnstructuredNode):
-        defs: Set[str] = set()
+        defs: set[str] = set()
         for instr in node.instructions:
             defs.update(get_instruction_dest_vars(instr))
         return defs
@@ -230,7 +231,7 @@ def get_node_defs(node: StructuredNode) -> Set[str]:
     return set()
 
 
-def get_node_uses(node: StructuredNode) -> Set[str]:
+def get_node_uses(node: StructuredNode) -> set[str]:
     """Return set of variables referenced (read from) by this node directly."""
     if isinstance(node, AssignNode):
         return get_expr_variables(node.value)
@@ -265,7 +266,7 @@ def get_node_uses(node: StructuredNode) -> Set[str]:
         return set(get_instruction_read_vars(node.instruction, getattr(node, "defined_variables", None)))
 
     if isinstance(node, UnstructuredNode):
-        uses: Set[str] = set()
+        uses: set[str] = set()
         defined_vars = getattr(node, "defined_variables", None)
         for instr in node.instructions:
             uses.update(get_instruction_read_vars(instr, defined_vars))
@@ -520,7 +521,7 @@ class DataflowTransformer:
             defined_variables=getattr(program, "defined_variables", None),
         )
 
-    def transform_scope(self, nodes: List[StructuredNode]) -> List[StructuredNode]:
+    def transform_scope(self, nodes: list[StructuredNode]) -> list[StructuredNode]:
         """Transform and optimize a structured scope of nodes including f-string recovery."""
         converted = self._convert_instructions_in_list(nodes)
         optimized = self._optimize_scope(converted)
@@ -530,9 +531,9 @@ class DataflowTransformer:
     # Step 1: Instruction -> Expression IR Conversion
     # -----------------------------------------------------------------------
 
-    def _convert_instructions_in_list(self, nodes: List[StructuredNode]) -> List[StructuredNode]:
+    def _convert_instructions_in_list(self, nodes: list[StructuredNode]) -> list[StructuredNode]:
         """Convert set/op InstructionNodes to AssignNodes and initialize condition_expr."""
-        result: List[StructuredNode] = []
+        result: list[StructuredNode] = []
 
         for node in nodes:
             if isinstance(node, InstructionNode):
@@ -752,7 +753,7 @@ class DataflowTransformer:
     # Step 2: Use-Def Counting & Scope Optimization
     # -----------------------------------------------------------------------
 
-    def _optimize_scope(self, nodes: List[StructuredNode]) -> List[StructuredNode]:
+    def _optimize_scope(self, nodes: list[StructuredNode]) -> list[StructuredNode]:
         """Optimize expressions within a structured scope using iterative inlining."""
         # First recursively optimize inner scopes
         for node in nodes:
@@ -816,9 +817,11 @@ class DataflowTransformer:
 
                 # If target_node is a compound block (IfNode or WhileNode), target MUST be used in
                 # its condition_expr directly to be inlined safely from outside without moving across control boundaries.
-                if isinstance(target_node, (IfNode, WhileNode)):
-                    if target_node.condition_expr is None or target not in get_expr_variables(target_node.condition_expr):
-                        continue
+                if isinstance(target_node, (IfNode, WhileNode)) and (
+                    target_node.condition_expr is None
+                    or target not in get_expr_variables(target_node.condition_expr)
+                ):
+                    continue
 
                 # Criteria 4: No intervening statements modify any variable in val.variables_used
                 val_vars = val.variables_used
@@ -861,15 +864,7 @@ class DataflowTransformer:
                     changed = True
                     break
 
-                elif isinstance(target_node, IfNode) and target_node.condition_expr is not None:
-                    new_cond = fold_constants(substitute_variable(target_node.condition_expr, target, val))
-                    target_node.condition_expr = new_cond
-                    target_node.source_addresses = merged_addrs
-                    current_nodes.pop(i)
-                    changed = True
-                    break
-
-                elif isinstance(target_node, WhileNode) and target_node.condition_expr is not None:
+                elif isinstance(target_node, (IfNode, WhileNode)) and target_node.condition_expr is not None:
                     new_cond = fold_constants(substitute_variable(target_node.condition_expr, target, val))
                     target_node.condition_expr = new_cond
                     target_node.source_addresses = merged_addrs
@@ -907,9 +902,9 @@ class DataflowTransformer:
 
         return current_nodes
 
-    def _count_global_uses(self, nodes: List[StructuredNode]) -> Dict[str, int]:
+    def _count_global_uses(self, nodes: list[StructuredNode]) -> dict[str, int]:
         """Count total occurrences of each variable across all nodes and nested scopes."""
-        counts: Dict[str, int] = {}
+        counts: dict[str, int] = {}
 
         def count_expr(expr: Optional[Expr]) -> None:
             if expr is None:
@@ -969,9 +964,9 @@ class DataflowTransformer:
 
         return counts
 
-    def _count_global_defs(self, nodes: List[StructuredNode]) -> Dict[str, int]:
+    def _count_global_defs(self, nodes: list[StructuredNode]) -> dict[str, int]:
         """Count total definitions of each variable across all nodes and nested scopes."""
-        counts: Dict[str, int] = {}
+        counts: dict[str, int] = {}
 
         def walk(n: StructuredNode) -> None:
             if isinstance(n, IfNode):
@@ -995,7 +990,7 @@ class DataflowTransformer:
 
         return counts
 
-    def _extract_print_template(self, node: StructuredNode) -> Optional[Tuple[str, List[int]]]:
+    def _extract_print_template(self, node: StructuredNode) -> Optional[tuple[str, list[int]]]:
         """Extract template text and source addresses if node is a print of a string literal."""
         if isinstance(node, ExprStmtNode) and isinstance(node.expr, CallExpr) and node.expr.func == "print":
             if len(node.expr.args) == 1:
@@ -1010,7 +1005,7 @@ class DataflowTransformer:
                     return unescape_mlog_string(arg), list(node.source_addresses)
         return None
 
-    def _extract_format_arg(self, node: StructuredNode) -> Optional[Tuple[Expr, List[int]]]:
+    def _extract_format_arg(self, node: StructuredNode) -> Optional[tuple[Expr, list[int]]]:
         """Extract argument expression and source addresses if node is a format call."""
         if isinstance(node, ExprStmtNode) and isinstance(node.expr, CallExpr) and node.expr.func == "format":
             if len(node.expr.args) == 1:
@@ -1022,9 +1017,9 @@ class DataflowTransformer:
                 return arg_expr, list(node.source_addresses)
         return None
 
-    def _build_fstring_parts(self, template: str, format_args: List[Expr]) -> List[Any]:
+    def _build_fstring_parts(self, template: str, format_args: list[Expr]) -> list[Any]:
         """Split template string by {0}..{k-1} placeholders and insert format_args."""
-        parts: List[Any] = []
+        parts: list[Any] = []
         last_end = 0
         import re
         for match in re.finditer(r'\{(\d+)\}', template):
@@ -1041,9 +1036,9 @@ class DataflowTransformer:
             parts.append(template[last_end:])
         return parts
 
-    def _recover_fstrings_in_scope(self, nodes: List[StructuredNode]) -> List[StructuredNode]:
+    def _recover_fstrings_in_scope(self, nodes: list[StructuredNode]) -> list[StructuredNode]:
         """Convert consecutive print(template) and format(...) into print(f'...')."""
-        result: List[StructuredNode] = []
+        result: list[StructuredNode] = []
         i = 0
         n = len(nodes)
         import re
@@ -1067,9 +1062,14 @@ class DataflowTransformer:
 
             # Check for buffer flush (resets any dangling placeholders)
             is_flush = False
-            if isinstance(node, InstructionNode) and node.instruction.opcode == "printflush":
-                is_flush = True
-            elif isinstance(node, ExprStmtNode) and isinstance(node.expr, CallExpr) and node.expr.func == "printflush":
+            if (
+                isinstance(node, InstructionNode)
+                and node.instruction.opcode == "printflush"
+            ) or (
+                isinstance(node, ExprStmtNode)
+                and isinstance(node.expr, CallExpr)
+                and node.expr.func == "printflush"
+            ):
                 is_flush = True
             if is_flush:
                 has_dangling_placeholders = False

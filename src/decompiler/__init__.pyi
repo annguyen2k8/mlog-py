@@ -1,4 +1,4 @@
-from typing import Literal, Tuple, Union, overload
+from typing import Literal, Union, overload
 
 from .cfg import (
     BasicBlock as BasicBlock,
@@ -114,7 +114,7 @@ def decompile(
     debug: bool = False,
     return_source_map: Literal[True],
     content_aware: bool = False,
-) -> Tuple[str, SourceMap]: ...
+) -> tuple[str, SourceMap]: ...
 @overload
 def decompile(
     mlog_text: str,
@@ -123,7 +123,7 @@ def decompile(
     debug: bool = False,
     return_source_map: bool = False,
     content_aware: bool = False,
-) -> Union[str, Tuple[str, SourceMap]]: ...
+) -> Union[str, tuple[str, SourceMap]]: ...
 
 def decompile_with_source_map(
     mlog_text: str,
@@ -131,9 +131,10 @@ def decompile_with_source_map(
     *,
     debug: bool = False,
     content_aware: bool = False,
-) -> Tuple[str, SourceMap]: ...
+) -> tuple[str, SourceMap]: ...
 
-__all__ = [
+# Mirrors mlog/decompiler/__init__.py phase/section export order.
+__all__ = [  # noqa: RUF022
     "BasicBlock",
     "CFGBuilder",
     "CFGEdge",

@@ -14,8 +14,9 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Callable, List, Mapping, Optional, Tuple
+from typing import Callable, Optional
 
 
 @dataclass(frozen=True)
@@ -23,7 +24,7 @@ class ClipboardBackend:
     """Representation of an external clipboard tool."""
 
     name: str
-    command: List[str]
+    command: list[str]
     description: str
 
 
@@ -181,7 +182,7 @@ def copy_to_clipboard(
     text: str,
     backend: Optional[ClipboardBackend] = None,
     timeout: float = 5.0,
-) -> Tuple[bool, str]:
+) -> tuple[bool, str]:
     """Copy text to system clipboard using detected or provided backend.
 
     Args:

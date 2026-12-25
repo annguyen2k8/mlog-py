@@ -1,7 +1,8 @@
 """mlog.beta: Beta language features, data structures, and abstractions for Mindustry Logic."""
 
 import re
-from typing import Any, Generic, Iterator, List, Optional, TypeVar, Union
+from collections.abc import Iterator
+from typing import Any, Generic, Optional, TypeVar, Union
 
 T = TypeVar("T")
 
@@ -146,7 +147,7 @@ class BlockArray(Generic[T]):
         self._block = canonical
         self._size = size
         self._dtype = dtype
-        self._elements: List[Any] = [0.0] * size
+        self._elements: list[Any] = [0.0] * size
 
     @property
     def block(self) -> str:
@@ -255,7 +256,7 @@ class Array(Generic[T]):
 
         first_arg = args[0]
         if isinstance(first_arg, bool):
-            raise ValueError(f"Array size must be a positive integer, got {first_arg!r}")
+            raise ValueError(f"Array size must be a positive integer, got {first_arg!r}")  # noqa: TRY004 - preserve ValueError API contract matching size validation
 
         if isinstance(first_arg, str):
             if "block" in kwargs:
@@ -314,4 +315,4 @@ class Array(Generic[T]):
             )
 
 
-__all__ = ["LocalArray", "BlockArray", "Array"]
+__all__ = ["Array", "BlockArray", "LocalArray"]

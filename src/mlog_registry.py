@@ -11,7 +11,7 @@ Supports explicit raw() bypass for forward-compatibility.
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Dict, List, Optional
+from typing import ClassVar, Optional
 
 from .errors import CompileError, SourceLocation
 from .mlog_registry_data import (
@@ -63,11 +63,11 @@ class RegistryEntry:
 class BaseRegistry:
     """Generic registry for Mindustry Logic symbols and properties."""
 
-    def __init__(self, name: str, entries: List[RegistryEntry]):
+    def __init__(self, name: str, entries: list[RegistryEntry]):
         self.name = name
         self.entries = entries
-        self.by_source_name: Dict[str, RegistryEntry] = {}
-        self.by_token: Dict[str, RegistryEntry] = {}
+        self.by_source_name: dict[str, RegistryEntry] = {}
+        self.by_token: dict[str, RegistryEntry] = {}
 
         for e in entries:
             src = e.source_name
@@ -291,7 +291,7 @@ class BuiltinConstantRegistry(BaseRegistry):
     def __init__(self):
         entries = []
         for c in BUILTIN_CONSTANTS:
-            clean = c[1:] if c.startswith("@") else c
+            clean = c.removeprefix("@")
             entries.append(
                 RegistryEntry(
                     source_name=clean.upper(),
@@ -744,12 +744,12 @@ class Vars(metaclass=_VarsMeta):
     using their canonical names (e.g. Vars.tick, Vars.waveNumber, Vars.clientName, Vars.blockCount).
     """
 
-    _tokens: Dict[str, BuiltinVarToken] = {}
+    _tokens: ClassVar[dict[str, BuiltinVarToken]] = {}
     _initialized: bool = False
 
 
-BUILTIN_VARIABLES_DATA: Dict[str, BuiltinVarToken] = {}
-BUILTIN_TOKEN_TO_VAR: Dict[str, BuiltinVarToken] = {}
+BUILTIN_VARIABLES_DATA: dict[str, BuiltinVarToken] = {}
+BUILTIN_TOKEN_TO_VAR: dict[str, BuiltinVarToken] = {}
 
 for spec in BUILTIN_VARS_SPEC:
     token_obj = BuiltinVarToken(

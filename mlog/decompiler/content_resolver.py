@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Dict, Iterator, Optional, Tuple
+from typing import Optional
 
 from ..content import ContentDef, ContentType, content, normalize_content_attr
 
 _CONTENT_AWARE_RENDER: ContextVar[bool] = ContextVar("_CONTENT_AWARE_RENDER", default=False)
 
-_CONTENT_COLLECTION_NAMES: Tuple[str, ...] = (
+_CONTENT_COLLECTION_NAMES: tuple[str, ...] = (
     "items",
     "liquids",
     "blocks",
@@ -20,7 +21,7 @@ _CONTENT_COLLECTION_NAMES: Tuple[str, ...] = (
     "teams",
 )
 
-_TOKEN_INDEX: Optional[Dict[str, Tuple[ContentDef, ...]]] = None
+_TOKEN_INDEX: Optional[dict[str, tuple[ContentDef, ...]]] = None
 
 
 def is_content_aware_render() -> bool:
@@ -219,11 +220,11 @@ def is_content_shadowed(program: object) -> bool:
     return _nodes_define_content(getattr(program, "body", None))
 
 
-def _get_token_index() -> Dict[str, Tuple[ContentDef, ...]]:
+def _get_token_index() -> dict[str, tuple[ContentDef, ...]]:
     """Build and cache a mapping from mlog token to all matching ContentDefs."""
     global _TOKEN_INDEX
     if _TOKEN_INDEX is None:
-        buckets: Dict[str, list] = {}
+        buckets: dict[str, list] = {}
         for cname in _CONTENT_COLLECTION_NAMES:
             coll = getattr(content, cname)
             for cdef in coll.all(include_hidden=True):
@@ -237,7 +238,7 @@ def _canonical_content_path(cdef: ContentDef) -> Optional[str]:
     """Compute and verify the canonical ``content.*`` attribute path for *cdef*."""
     attr = normalize_content_attr(cdef.name)
     ct = cdef.content_type
-    candidates: Tuple[Tuple[str, ...], ...]
+    candidates: tuple[tuple[str, ...], ...]
 
     if ct == ContentType.ITEM:
         candidates = (("items", attr),)
@@ -278,7 +279,7 @@ def _canonical_content_path(cdef: ContentDef) -> Optional[str]:
 def resolve_content_token_expr(
     token: str,
     *,
-    allowed_types: Optional[Tuple[ContentType, ...]] = None,
+    allowed_types: Optional[tuple[ContentType, ...]] = None,
 ) -> Optional[str]:
     """Resolve a bare ``@`` mlog token to a ``content.*`` expression if unambiguous.
 
@@ -317,7 +318,7 @@ def resolve_registry_var_to_content_expr(name: str) -> Optional[str]:
     return None
 
 
-_VALUE_CONTEXT_TYPES: Tuple[ContentType, ...] = (
+_VALUE_CONTEXT_TYPES: tuple[ContentType, ...] = (
     ContentType.ITEM,
     ContentType.LIQUID,
     ContentType.BLOCK,
@@ -327,13 +328,13 @@ _VALUE_CONTEXT_TYPES: Tuple[ContentType, ...] = (
     ContentType.TEAM,
 )
 
-_SENSOR_TYPES: Tuple[ContentType, ...] = (
+_SENSOR_TYPES: tuple[ContentType, ...] = (
     ContentType.ITEM,
     ContentType.LIQUID,
     ContentType.STATUS_EFFECT,
 )
 
-_CONFIG_TYPES: Tuple[ContentType, ...] = (
+_CONFIG_TYPES: tuple[ContentType, ...] = (
     ContentType.ITEM,
     ContentType.LIQUID,
     ContentType.BLOCK,
@@ -344,8 +345,8 @@ _CONFIG_TYPES: Tuple[ContentType, ...] = (
 def allowed_content_types_for_arg(
     opcode: str,
     arg_idx: int,
-    args: Optional[Tuple[str, ...]] = None,
-) -> Optional[Tuple[ContentType, ...]]:
+    args: Optional[tuple[str, ...]] = None,
+) -> Optional[tuple[ContentType, ...]]:
     """Return allowed ContentTypes for an mlog instruction argument, or () if none."""
     if opcode == "sensor":
         return _SENSOR_TYPES if arg_idx == 2 else ()
@@ -432,7 +433,7 @@ def allowed_content_types_for_call_arg(
     func_name: str,
     arg_idx: int,
     total_args: int,
-) -> Optional[Tuple[ContentType, ...]]:
+) -> Optional[tuple[ContentType, ...]]:
     """Return allowed ContentTypes for a Python CallExpr argument, or () if none."""
     if func_name == "raw":
         return ()

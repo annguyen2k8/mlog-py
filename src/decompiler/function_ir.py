@@ -6,7 +6,7 @@ formal parameters (Parameter), return values (ReturnValue), and program-level co
 """
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Optional, Union
 
 from .expression import Expr
 from .instruction import MlogInstruction
@@ -35,7 +35,7 @@ class ReturnValue:
 class ReturnNode(StructuredNode):
     """Represents a 'return' statement in a function body."""
     value: Optional[Expr] = None
-    source_addresses: List[int] = field(default_factory=list)
+    source_addresses: list[int] = field(default_factory=list)
 
     def to_python(self, indent: int = 0) -> str:
         prefix = "    " * indent
@@ -48,9 +48,9 @@ class ReturnNode(StructuredNode):
 class CallNode(StructuredNode):
     """Represents a function call statement: [target = ] func(arg1, arg2, ...)."""
     func_name: str
-    args: List[Expr] = field(default_factory=list)
+    args: list[Expr] = field(default_factory=list)
     target: Optional[str] = None
-    source_addresses: List[int] = field(default_factory=list)
+    source_addresses: list[int] = field(default_factory=list)
 
     def to_python(self, indent: int = 0) -> str:
         prefix = "    " * indent
@@ -64,15 +64,15 @@ class CallNode(StructuredNode):
 class FunctionDef(StructuredNode):
     """Represents a recovered function definition: def name(params): ..."""
     name: str
-    parameters: List[Union[str, Parameter]] = field(default_factory=list)
-    body: List[StructuredNode] = field(default_factory=list)
+    parameters: list[Union[str, Parameter]] = field(default_factory=list)
+    body: list[StructuredNode] = field(default_factory=list)
     return_var: Optional[str] = None
     retval_var: Optional[str] = None
     entry_address: int = 0
-    source_addresses: List[int] = field(default_factory=list)
+    source_addresses: list[int] = field(default_factory=list)
 
     @property
-    def param_names(self) -> List[str]:
+    def param_names(self) -> list[str]:
         return [p.name if isinstance(p, Parameter) else str(p) for p in self.parameters]
 
     def to_python(self, indent: int = 0) -> str:
@@ -103,19 +103,19 @@ class FunctionDef(StructuredNode):
 @dataclass
 class FunctionProgram(StructuredProgram):
     """Represents the complete program containing recovered functions and global statements."""
-    functions: List[FunctionDef] = field(default_factory=list)
-    global_statements: List[StructuredNode] = field(default_factory=list)
+    functions: list[FunctionDef] = field(default_factory=list)
+    global_statements: list[StructuredNode] = field(default_factory=list)
     is_fully_structured: bool = True
-    unstructured_reasons: List[str] = field(default_factory=list)
-    instruction_by_address: Dict[int, MlogInstruction] = field(default_factory=dict)
+    unstructured_reasons: list[str] = field(default_factory=list)
+    instruction_by_address: dict[int, MlogInstruction] = field(default_factory=dict)
 
     @property
-    def body(self) -> List[StructuredNode]:
+    def body(self) -> list[StructuredNode]:
         """Return combined functions and global statements for StructuredProgram compatibility."""
         return list(self.functions) + list(self.global_statements)
 
     @body.setter
-    def body(self, value: List[StructuredNode]):
+    def body(self, value: list[StructuredNode]):
         self.global_statements = list(value)
 
     def to_python(self, debug: bool = False, *, content_aware: bool = False) -> str:
@@ -135,14 +135,14 @@ class FunctionProgram(StructuredProgram):
         from .dsl_symbols import format_import_header, get_required_dsl_imports
 
         with content_aware_render_context(effective_content_aware):
-            chunks: List[str] = []
+            chunks: list[str] = []
 
             # Render functions separated by double newlines
             for func in self.functions:
                 chunks.append(func.to_python(0))
 
             # Render top-level global statements
-            global_lines: List[str] = []
+            global_lines: list[str] = []
             for stmt in self.global_statements:
                 global_lines.append(stmt.to_python(0))
 
@@ -165,7 +165,7 @@ class FunctionProgram(StructuredProgram):
         debug: bool = False,
         *,
         content_aware: bool = False,
-    ) -> Tuple[str, Any]:
+    ) -> tuple[str, Any]:
         """Render Python DSL code and return associated SourceMap."""
         from .sourcemap import SourceMapEmitter
         return SourceMapEmitter(

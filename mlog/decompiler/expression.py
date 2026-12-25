@@ -6,8 +6,7 @@ exact operator precedence and minimal parenthesization rules.
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, List, Set
-
+from typing import Any
 
 # Operator Precedence Hierarchy (higher number = tighter binding)
 PREC_ATOMIC = 100       # Literals, Variables
@@ -85,7 +84,7 @@ def unescape_mlog_string(token: str) -> str:
     )
     if "\\" not in inner:
         return inner
-    out: List[str] = []
+    out: list[str] = []
     i = 0
     n = len(inner)
     while i < n:
@@ -116,19 +115,16 @@ class Expr(ABC):
     @abstractmethod
     def precedence(self) -> int:
         """Operator precedence level."""
-        pass
 
     @property
     @abstractmethod
     def is_constant(self) -> bool:
         """True if the expression is a compile-time constant."""
-        pass
 
     @property
     @abstractmethod
-    def variables_used(self) -> Set[str]:
+    def variables_used(self) -> set[str]:
         """Set of variable names referenced in this expression."""
-        pass
 
     @property
     def has_side_effects(self) -> bool:
@@ -138,7 +134,6 @@ class Expr(ABC):
     @abstractmethod
     def to_python(self) -> str:
         """Render the expression as valid Python source code."""
-        pass
 
     def __str__(self) -> str:
         return self.to_python()
@@ -159,7 +154,7 @@ class ConstantExpr(Expr):
         return True
 
     @property
-    def variables_used(self) -> Set[str]:
+    def variables_used(self) -> set[str]:
         return set()
 
     def to_python(self) -> str:
@@ -175,7 +170,10 @@ class ConstantExpr(Expr):
             # property and must be emitted through raw() so it stays a bare operand.
             is_quoted_literal = self.raw_str.startswith('"') and self.raw_str.endswith('"')
             if self.value.startswith("@") and not is_quoted_literal:
-                from .content_resolver import is_content_aware_render, resolve_content_token_expr
+                from .content_resolver import (
+                    is_content_aware_render,
+                    resolve_content_token_expr,
+                )
 
                 if is_content_aware_render():
                     resolved = resolve_content_token_expr(self.value)
@@ -204,11 +202,14 @@ class VariableExpr(Expr):
         return False
 
     @property
-    def variables_used(self) -> Set[str]:
+    def variables_used(self) -> set[str]:
         return {self.name}
 
     def to_python(self) -> str:
-        from .content_resolver import is_content_aware_render, resolve_registry_var_to_content_expr
+        from .content_resolver import (
+            is_content_aware_render,
+            resolve_registry_var_to_content_expr,
+        )
 
         if is_content_aware_render():
             resolved = resolve_registry_var_to_content_expr(self.name)
@@ -234,7 +235,7 @@ class UnaryExpr(Expr):
         return self.operand.is_constant
 
     @property
-    def variables_used(self) -> Set[str]:
+    def variables_used(self) -> set[str]:
         return self.operand.variables_used
 
     @property
@@ -269,7 +270,7 @@ class BinaryExpr(Expr):
         return self.left.is_constant and self.right.is_constant
 
     @property
-    def variables_used(self) -> Set[str]:
+    def variables_used(self) -> set[str]:
         return self.left.variables_used | self.right.variables_used
 
     @property
@@ -297,10 +298,12 @@ class BinaryExpr(Expr):
         # Right operand: parenthesize if lower precedence, or equal precedence
         # for non-associative ops and chained comparison operators.
         right_str = self.right.to_python()
-        if self.right.precedence < self.precedence:
-            right_str = f"({right_str})"
-        elif self.right.precedence == self.precedence and (
-            self.op in ("-", "/", "//", "%", "**", "<<", ">>") or self.op in _COMPARISON_OPS
+        if self.right.precedence < self.precedence or (
+            self.right.precedence == self.precedence
+            and (
+                self.op in ("-", "/", "//", "%", "**", "<<", ">>")
+                or self.op in _COMPARISON_OPS
+            )
         ):
             right_str = f"({right_str})"
 
@@ -311,7 +314,7 @@ class BinaryExpr(Expr):
 class CallExpr(Expr):
     """Represents a function or intrinsic invocation (e.g. op('max', a, b), wait(0.5))."""
     func: str
-    args: List[Expr] = field(default_factory=list)
+    args: list[Expr] = field(default_factory=list)
 
     @property
     def precedence(self) -> int:
@@ -322,7 +325,7 @@ class CallExpr(Expr):
         return False
 
     @property
-    def variables_used(self) -> Set[str]:
+    def variables_used(self) -> set[str]:
         vars_set = set()
         for a in self.args:
             vars_set.update(a.variables_used)
@@ -368,7 +371,7 @@ class CallExpr(Expr):
 @dataclass(frozen=True)
 class FormattedStringExpr(Expr):
     """Represents a Python f-string literal expression, e.g. f'Count: {x}'."""
-    parts: List[Any]  # List of str (literal text) or Expr (formatted expression)
+    parts: list[Any]  # List of str (literal text) or Expr (formatted expression)
 
     @property
     def precedence(self) -> int:
@@ -379,8 +382,8 @@ class FormattedStringExpr(Expr):
         return False
 
     @property
-    def variables_used(self) -> Set[str]:
-        vars_set: Set[str] = set()
+    def variables_used(self) -> set[str]:
+        vars_set: set[str] = set()
         for p in self.parts:
             if isinstance(p, Expr):
                 vars_set.update(p.variables_used)
@@ -427,7 +430,7 @@ class IfExpExpr(Expr):
         return self.test.is_constant and self.body.is_constant and self.orelse.is_constant
 
     @property
-    def variables_used(self) -> Set[str]:
+    def variables_used(self) -> set[str]:
         return self.test.variables_used | self.body.variables_used | self.orelse.variables_used
 
     @property
@@ -464,7 +467,7 @@ class UnknownExpr(Expr):
         return False
 
     @property
-    def variables_used(self) -> Set[str]:
+    def variables_used(self) -> set[str]:
         return set()
 
     def to_python(self) -> str:
