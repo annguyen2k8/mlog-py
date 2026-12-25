@@ -3,6 +3,9 @@ name: Publish to PyPI
 on:
   release:
     types: [published]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -24,8 +27,10 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install build twine check-wheel-contents
+          python -m twine --version
+          check-wheel-contents --version
 
-      - name: Verify release tag matches package version
+      - name: Verify package version parity (and release tag on release)
         run: |
           python -c "
           import os, tomllib
@@ -35,10 +40,14 @@ jobs:
           pyproject = tomllib.loads(Path('pyproject.toml').read_text(encoding='utf-8'))
           proj_ver = pyproject['project']['version']
           assert proj_ver == mlog.__version__, f'pyproject.toml ({proj_ver}) != mlog.__version__ ({mlog.__version__})'
-          ref_name = os.environ.get('GITHUB_REF_NAME', '')
-          expected_tag = f'v{mlog.__version__}'
-          assert ref_name == expected_tag, f'Release tag {ref_name!r} does not match expected {expected_tag!r}'
-          print(f'Verified release tag and version parity: {ref_name} == v{proj_ver}')
+          event_name = os.environ.get('GITHUB_EVENT_NAME', '')
+          if event_name == 'release':
+              ref_name = os.environ.get('GITHUB_REF_NAME', '')
+              expected_tag = f'v{mlog.__version__}'
+              assert ref_name == expected_tag, f'Release tag {ref_name!r} does not match expected {expected_tag!r}'
+              print(f'Verified release tag and version parity: {ref_name} == v{proj_ver}')
+          else:
+              print(f'Verified package version parity ({event_name}): v{proj_ver}')
           "
 
       - name: Build sdist and wheel
@@ -50,19 +59,56 @@ jobs:
       - name: Verify wheel file contents
         run: check-wheel-contents dist/*.whl
 
-      - name: Verify sdist contents hygiene
+      - name: Verify wheel and sdist contents hygiene
         run: |
           python -c "
-          import glob, tarfile
+          import glob, tarfile, zipfile
+
+          whls = glob.glob('dist/mlog_py-*.whl')
           sdists = glob.glob('dist/mlog_py-*.tar.gz')
+          assert len(whls) == 1, f'Expected 1 wheel, found {whls}'
           assert len(sdists) == 1, f'Expected 1 sdist, found {sdists}'
+
+          with zipfile.ZipFile(whls[0], 'r') as zf:
+              whl_members = zf.namelist()
+          whl_src = [m for m in whl_members if m == 'src' or m.startswith('src/')]
+          assert not whl_src, f'src/ leaked into wheel: {whl_src}'
+          for required in (
+              'mlog/__init__.py',
+              'mlog/__main__.py',
+              'mlog/py.typed',
+              'mlog/__init__.pyi',
+              'mlog/mlog_registry.pyi',
+              'mlog/content/__init__.pyi',
+              'mlog/beta/__init__.pyi',
+              'mlog/decompiler/__init__.pyi',
+          ):
+              assert required in whl_members, f'Missing {required} in wheel'
+          whl_pyi = sorted(m for m in whl_members if m.endswith('.pyi'))
+          print(f'Verified clean wheel ({len(whl_members)} entries, {len(whl_pyi)} .pyi stubs, 0 src/ paths).')
+
           with tarfile.open(sdists[0], 'r:gz') as tf:
               members = [m.name.split('/', 1)[1] for m in tf.getmembers() if '/' in m.name]
           src_entries = [m for m in members if m == 'src' or m.startswith('src/')]
           assert not src_entries, f'src/ leaked into sdist: {src_entries}'
-          for required in ('mlog/__init__.py', 'mlog/py.typed', 'mlog/__init__.pyi', 'mlog.pyi', 'CHANGELOG.md', 'README.md', 'LICENSE'):
+          for required in (
+              'mlog/__init__.py',
+              'mlog/__main__.py',
+              'mlog/py.typed',
+              'mlog/__init__.pyi',
+              'mlog/mlog_registry.pyi',
+              'mlog/content/__init__.pyi',
+              'mlog/beta/__init__.pyi',
+              'mlog/decompiler/__init__.pyi',
+              'mlog.pyi',
+              'CHANGELOG.md',
+              'README.md',
+              'LICENSE',
+              'pyproject.toml',
+          ):
               assert required in members, f'Missing {required} in sdist'
-          print(f'Verified clean sdist ({len(members)} entries, 0 src/ paths).')
+          sdist_pyi = sorted(m for m in members if m.endswith('.pyi'))
+          print(f'Verified clean sdist ({len(members)} entries, {len(sdist_pyi)} .pyi stubs, 0 src/ paths).')
           "
 
       - name: Smoke test installed wheel and sdist independently
@@ -106,6 +152,7 @@ jobs:
           done
 
       - name: Store distribution packages
+        if: github.event_name == 'release' && github.event.action == 'published'
         uses: actions/upload-artifact@v7
         with:
           name: python-package-distributions
@@ -115,6 +162,7 @@ jobs:
   publish-to-pypi:
     name: Publish distribution 📦 to PyPI
     needs: build
+    if: github.event_name == 'release' && github.event.action == 'published'
     runs-on: ubuntu-latest
     environment:
       name: pypi
