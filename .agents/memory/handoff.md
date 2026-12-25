@@ -1,33 +1,35 @@
 # Task handoff
 
 - **Updated**: 2026-12-25
-- **Agent**: Antigravity / Gemini 4 Neon
+- **Agent**: Antigravity / Gemini 4 Neon (High)
 - **Status**: done
-- **Goal**: Milestone 1 — Audit repository baseline and all documentation (`87/87` files), perform documentation cleanup and contradiction resolution, and produce a branch-based development strategy and roadmap after `v0.11.0` without assigning a future release version or implementing product features.
+- **Goal**: Milestone 3 — Produce the complete, actionable P0–P3 implementation blueprint, dependency DAG, execution waves, model allocation policy, and evidence-based resolution of the B2 (`fix/messaging-cutscene-validation`) `@`-prefix semantic discrepancy without modifying product code or B2.
 
 ## Done
 
-- Verified Git baseline (`main` synced with `origin/main` at `a754e99`, tag `v0.11.0` at `e65aac6`, 3 legacy local feature branches already merged into `main`, clean working tree) and codebase state (`mlog/` 53 files / 51,999 LOC, `src/` dual shim + `48/50` mirror, `7` protected `.pyi` stubs, `150` root exports, `784` internal `mypy` errors across `14` files, `0` Ruff/`isort` errors).
-- Audited all `87/87` pre-cleanup documentation files (`100%` full read) and recorded the complete inventory in `docs/DOCUMENTATION_AUDIT.md`.
-- Archived `62` point-in-time milestone and pre-release audit reports via `git mv` into `docs/history/{v0.10.0-engineering,v0.10.0-release,mindustry-baseline,v0.11.0-quality-release}/`, updated `88` relative links across `17` archived files, repaired `1` broken link in `MILESTONE_V_RELEASE_CANDIDATE.md`, and created `docs/history/README.md` (`0` files deleted).
-- Authored `docs/DOCUMENTATION_STRUCTURE.md`, `docs/DOCUMENTATION_AUDIT.md`, and `docs/DEVELOPMENT_STRATEGY.md`.
-- Reconciled contradictions across `README.md`, `SKILL.md`, `.agents/memory/context.md`, `docs/architecture.md`, `docs/compiler.md`, `docs/decompiler.md`, `docs/semantic-arguments.md`, `docs/source-mapping.md`, `docs/mlog-command-coverage.md`, `docs/mindustry-updates.md`, `docs/agent-memory.md`, `docs/adr/0006-mindustry-baseline-policy.md`, `docs/HANDOFF.md`, and `.agents/memory/handoff.md`.
-- Left all Python code, public APIs, `7` generated `.pyi` stubs, `AGENTS.md`, and `../Mindustry` untouched.
+- Reconciled live repository state: `main` base at `049db8a4b800458bf362232fa427d72bb442a529`, untouched B2 branch `fix/messaging-cutscene-validation` at `5bb71186d5a1c6be6213bae9c10f84dcd37ab3cd` (pushed, clean, `2,254/2,254` tests passing, awaiting independent review & merge), `3` legacy already-merged local branches, `140` test modules on `main` (`141` on B2), `75` legacy `src.*`-importing test modules, `784` internal `mypy` errors, and `1,550` deferred `UP007`/`UP045` sites.
+- Investigated and resolved the B2 `@`-prefix semantic discrepancy using `../Mindustry` Java sources (`MessageType.java`, `CutsceneAction.java`, `LStatements.java`, `LogicStatementProcessor.java`), live Mindustry `v160.7` JVM (`run_with_mindustry`), `mlog/mlog_registry.py:82-87` (`BaseRegistry.__init__`), and live `compile_py()` on `5bb7118`:
+  - Mindustry `v160.7` genuinely rejects raw `message @announce ...` and `cutscene @pan ...` as `InvalidStatement`.
+  - `mlog-py` never emits `@announce` or `@pan`: `BaseRegistry.get_token()` normalizes `@`-prefixed string inputs to canonical `@`-free tokens (`message announce ...`, `cutscene pan ...`, `RUN_OK:1` on JVM), matching all `10+` other `BaseRegistry`-backed intrinsics (`control`, `ucontrol`, `draw`, `setrule`, `radar`, `op`, `jump`).
+  - Conclusion: **Not a compatibility bug** (intentional repo-wide DSL normalization with valid canonical conversion; non-blocking for B2 merge; confirm policy `D1` in Gate 0 review).
+- Audited `6` newly discovered sibling World Processor intrinsics against `../Mindustry/core/src/mindustry/logic/LStatements.java` (`P1-6`): static-only `setmarker` (`LMarkerControl` enum), `effect` (`LogicFx.get`), `makemarker` (static key) vs runtime-variable-capable `status`, `weathersense`, `weatherset` (`builder.var`).
+- Rewrote `docs/DEVELOPMENT_STRATEGY.md` as the complete implementation blueprint covering all `21` workstreams (`2` P0, `9` P1, `6` P2, `4` P3 deferred + `5` rejected anti-goals) with all `18` required fields each, `9` shared-file conflict zones (`Z1`–`Z8` incl. `Z6A`/`Z6B`), complete Mermaid dependency DAG, `5` execution waves + Gate 0 + `5` integration checkpoints (`IC-1`–`IC-5`), canonical `17`-branch merge order, Gemini 4 Neon implementation / independent-review model allocation policy, and `6` explicit unresolved decisions (`D1`–`D6`).
+- Synchronized `docs/HANDOFF.md` and `.agents/memory/handoff.md` on `main`. Left `fix/messaging-cutscene-validation` (`5bb7118`), all product code, all `7` generated `.pyi` stubs, `AGENTS.md`, and `../Mindustry` untouched.
 
 ## Next
 
-1. Create and work on the first implementation branch from stable `main`: `fix/messaging-cutscene-validation` (P0-1: validate literal `message()` types and `cutscene()` actions, replace masked `# noqa: B017` tests in `tests/test_tier4_messaging_and_cutscene.py`, keep `mlog/` and `src/` in parity).
-2. Optionally run disjoint Wave 1 branches in parallel (`fix/content-exception-narrowing`, `infra/ci-test-hygiene`, `infra/sdist-packaging-hygiene`, `decompiler/cleanup-and-mypy`, `optimizer/liveness-and-defuse`) per `docs/DEVELOPMENT_STRATEGY.md`.
-3. Follow `docs/DOCUMENTATION_STRUCTURE.md` on future branches: update authoritative specs in place, record durable choices in `docs/adr/`, and do not add new `docs/MILESTONE_*.md` files at `docs/` root.
+1. Conduct Gate 0 independent review of `fix/messaging-cutscene-validation` (`5bb71186d5a1c6be6213bae9c10f84dcd37ab3cd`) against `main` (confirming Decision `D1` on `BaseRegistry` `@`-prefix normalization).
+2. Merge `fix/messaging-cutscene-validation` into `main` only after independent review approval (resolving the expected docs-only conflict on `docs/HANDOFF.md` and `.agents/memory/handoff.md` in favor of `main`'s newer handoff updated to mark `P0-1` merged).
+3. Begin Wave 1 implementation with Gemini 4 Neon (`P1-2` `infra/ci-test-hygiene`, `P0-2` `fix/content-exception-narrowing`, `P1-3` `infra/sdist-packaging-hygiene`, `P2-3A` `optimizer/liveness-and-defuse`, `P2-5` `infra/jvm-harness-cleanup`) per `docs/DEVELOPMENT_STRATEGY.md`.
 
 ## Blocked
 
-- none.
+- none (planning complete; B2 merge is intentionally gated on Gate 0 independent review).
 
 ## Verification
 
-- Internal Markdown link check (`91` Markdown files): `477` internal relative links verified, `0` broken.
-- `python3 -m unittest tests.test_agent_memory tests.test_compiler_examples -v`: `10/10` passed (`0.586s`).
-- `python3 run_tests.py --all`: `2,233/2,233` passed, `0` skipped, `0` failures, `0` errors (`275.45s`, Python `3.14.10` + live Mindustry `v160.7` JVM).
-- `ruff check .` / `isort --check-only .` (not applicable to Markdown-only diffs; run to confirm clean baseline): `All checks passed!` / exit `0`.
-- Protected files check: `0` non-Markdown diffs; `AGENTS.md`, `../Mindustry`, `mlog/`↔`src/` mirrors, and all `7` generated `.pyi` stubs unchanged.
+- `python3 -m unittest tests.test_agent_memory -v`: `6/6` OK (`0.019s`).
+- `python3 run_tests.py --fast` (on `main`): `1,498/1,498` passed, `0` skipped, `0` failures, `0` errors (`154.70s`; `--jvm` full tier not re-run for docs-only commit; live Mindustry `v160.7` JVM directly verified for B2 `@`-prefix cases).
+- Relative Markdown link check on `docs/DEVELOPMENT_STRATEGY.md`, `docs/HANDOFF.md`, `.agents/memory/handoff.md`: `0` broken links.
+- Ruff / `isort` applicability: documentation-only changes (`0` Python/config files touched; Ruff/`isort` do not lint Markdown, verified clean exit `0` on working tree).
+- Git integrity: `fix/messaging-cutscene-validation` untouched at `5bb71186d5a1c6be6213bae9c10f84dcd37ab3cd`; `0` product/stub diffs; `main` clean with documentation-only commit.
