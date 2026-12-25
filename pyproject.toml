@@ -46,3 +46,81 @@ exclude = ["src*", "tests*", "tools*", "examples*"]
 
 [tool.setuptools.package-data]
 mlog = ["py.typed", "*.pyi", "*/*.pyi"]
+
+[tool.ruff]
+target-version = "py39"
+line-length = 88
+# Exclude only the 7 auto-generated typing stubs (SSOT: python -m mlog.metadata)
+# and the single UTF-16 LE decompiler fixture. Hand-maintained stubs remain checked:
+# mlog/beta/__init__.pyi, src/beta/__init__.pyi,
+# mlog/decompiler/__init__.pyi, src/decompiler/__init__.pyi.
+extend-exclude = [
+    "mlog.pyi",
+    "mlog/__init__.pyi",
+    "src/mlog.pyi",
+    "mlog/mlog_registry.pyi",
+    "src/mlog_registry.pyi",
+    "mlog/content/__init__.pyi",
+    "src/content/__init__.pyi",
+    "tests/fixtures/3-7segments.py",
+]
+
+[tool.ruff.lint]
+# Retain Ruff's default rule set (407 rules on Ruff 0.17.6); no blanket ignores.
+# Ignore only rules directly incompatible with requires-python = ">=3.9",
+# zero runtime dependencies, or deliberate repo-wide annotation semantics.
+ignore = [
+    # Incompatible with Python 3.9 + zero runtime deps: typing.Self requires
+    # Python 3.11+, and Ruff's unsafe fix injects undeclared typing_extensions.
+    "PYI034",
+    # Requires adding `from __future__ import annotations` across 59 files, which
+    # changes runtime annotation evaluation semantics on Python 3.9.
+    "FA100",
+    # PEP 604 `X | Y` unions are unsupported at runtime on Python 3.9 without
+    # `from __future__ import annotations`.
+    "UP007",
+    # PEP 604 `X | None` optionals share the same Python 3.9 runtime constraint.
+    "UP045",
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["mlog", "src"]
+# Keep aliased and plain imports from the same module in one parenthesized
+# block so Ruff I001 and isort 9 agree on a single fixed point.
+combine-as-imports = true
+
+[tool.ruff.lint.per-file-ignores]
+# Mirror-identical package entrypoint and dynamic public API re-exports:
+# `__all__ = sorted(list(MLOG_EXPORTS))` (150 symbols).
+"mlog/__init__.py" = ["F401", "PLE0605"]
+"src/mlog.py" = ["F401", "PLE0605"]
+# 3-line compatibility alias (`from . import *` and `from . import __all__`).
+"mlog/mlog.py" = ["F401"]
+# Intentional enum alias: BlockCategory.UTILITY = "effect" (mirrors Mindustry Category.effect).
+"mlog/content/models.py" = ["PIE796"]
+"src/content/models.py" = ["PIE796"]
+# Decompiler output illustration snippets referencing recovered mlog register names.
+"examples/decompiler/bitwise.py" = ["F821"]
+"examples/decompiler/min_max.py" = ["F821"]
+# Intentional constant-comparison example demonstrating compiler constant folding.
+"examples/compiler/constant_folding.py" = ["PLR0133"]
+# Intentional exec() validating that generated Python DSL runs without NameError.
+"tests/test_decompiler_imports.py" = ["S102"]
+
+[tool.isort]
+profile = "black"
+line_length = 88
+py_version = 39
+skip_gitignore = true
+known_first_party = ["mlog", "src"]
+combine_as_imports = true
+extend_skip = [
+    "mlog.pyi",
+    "mlog/__init__.pyi",
+    "src/mlog.pyi",
+    "mlog/mlog_registry.pyi",
+    "src/mlog_registry.pyi",
+    "mlog/content/__init__.pyi",
+    "src/content/__init__.pyi",
+    "tests/fixtures/3-7segments.py",
+]
