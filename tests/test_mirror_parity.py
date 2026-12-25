@@ -332,6 +332,31 @@ class TestCiFastHygieneGate(unittest.TestCase):
         )
         self._assert_rejected(live_leaked, "Mindustry-dependent test(s) leaked into --fast")
 
+        # NEW-1: Docstring containing " ... " + stdout output before skipTest().
+        class TestEllipsisDocWithPrintSkip(unittest.TestCase):
+            def test_rt(self):
+                """Checks A ... Mindustry JVM runtime."""
+                print()
+                self.skipTest("not available")
+
+        TestEllipsisDocWithPrintSkip.__module__ = "test_generic"
+        TestEllipsisDocWithPrintSkip.__qualname__ = "TestGeneric"
+        buf2 = io.StringIO()
+        with contextlib.redirect_stdout(buf2):
+            unittest.TextTestRunner(stream=buf2, verbosity=2).run(
+                unittest.defaultTestLoader.loadTestsFromTestCase(TestEllipsisDocWithPrintSkip)
+            )
+        live_ellipsis_skip = "\n".join(
+            [
+                *parity,
+                buf2.getvalue().split("\n\n---")[0].strip(),
+                self._summary_line(n, len(parity), skipped=1),
+            ]
+        )
+        self._assert_rejected(
+            live_ellipsis_skip, "Mindustry-dependent test(s) leaked into --fast"
+        )
+
     def test_f2_rejects_arbitrary_package_prefixes_and_mismatched_suffixes(self):
         """F-2: Reject arbitrary package prefixes and mismatched method suffixes."""
         methods = self._expected_parity_methods()
@@ -416,7 +441,39 @@ class TestCiFastHygieneGate(unittest.TestCase):
 
         # Fabricated success summary without corresponding passing records.
         fabricated = "\n".join([*parity, self._summary_line(1519, 1519)])
-        self._assert_rejected(fabricated, "Parsed passing test records (5) do not match summary Passed count (1519)")
+        self._assert_rejected(fabricated, "Parsed test records (5) do not match summary Ran count (1519)")
+
+        # NEW-5: Unicode decimal digits (\u0665 = Arabic-Indic 5) must not parse as ASCII counts.
+        unicode_digits = "\n".join(
+            [
+                *parity,
+                "Completed in 1.00s | Ran: \u0665 | Passed: \u0665 | Skipped: 0 | Failures: 0 | Errors: 0",
+            ]
+        )
+        self._assert_rejected(
+            unicode_digits, "Could not parse anchored run_tests.py --fast summary line"
+        )
+
+        # NEW-4: OK (unexpected successes=1) footer must be rejected.
+        ok_unexp = "\n".join(
+            [
+                *parity,
+                "-" * 70,
+                f"Ran {n} tests in 0.100s",
+                "",
+                "OK (unexpected successes=1)",
+                self._summary_line(n, n),
+            ]
+        )
+        self._assert_rejected(ok_unexp, "unexpected successes (1)")
+
+        # NEW-4: Missing unittest footer is rejected when require_unittest_footer=True (CLI mode).
+        no_footer = "\n".join([*parity, self._summary_line(n, n)])
+        self._assert_rejected(
+            no_footer,
+            "Missing required unittest 'Ran N tests in ...' footer",
+            require_unittest_footer=True,
+        )
 
         # Zero tests ran.
         zero_ran = self._summary_line(0, 0)
@@ -632,13 +689,18 @@ class TestCiFastHygieneGate(unittest.TestCase):
                 self.assertEqual(res.skipped, 1)
                 self.assertEqual(res.passed, len(parity))
 
-        # Prohibited standalone Java/javac/JVM/Mindustry/logicids skips must be rejected.
+        # Prohibited standalone Java/javac/JVM/Mindustry/logicids/JDK skips must be rejected.
         prohibited_cases = [
             "test_a (test_fake.TestFake.test_a) ... skipped 'java not available'",
             "test_b (test_fake.TestFake.test_b) ... skipped 'Java 21 required'",
             "test_c (test_fake.TestFake.test_c) ... skipped 'javac not available'",
             "test_d (test_fake.TestFake.test_d) ... skipped 'JAVAC missing'",
             "test_e (test_fake.TestFake.test_e) ... skipped 'java-21 unavailable'",
+            "test_e2 (test_fake.TestFake.test_e2) ... skipped 'java21 unavailable'",
+            "test_e3 (test_fake.TestFake.test_e3) ... skipped 'javac21 unavailable'",
+            "test_e4 (test_fake.TestFake.test_e4) ... skipped 'openjdk not installed'",
+            "test_e5 (test_fake.TestFake.test_e5) ... skipped 'JDK 21 missing'",
+            "test_e6 (test_fake.TestFake.test_e6) ... skipped 'JRE unavailable'",
             "test_java_runtime (test_fake.TestFake.test_java_runtime) ... skipped 'not installed'",
             "test_f (test_fake.TestFake.test_f) ... skipped 'Mindustry JVM not available'",
             "test_g (test_fake.TestFake.test_g) ... skipped 'logicids.dat missing'",
@@ -727,7 +789,7 @@ class TestCiFastHygieneGate(unittest.TestCase):
                         self._summary_line(n + 1, n, skipped=1),
                     ]
                 )
-                self._assert_rejected(log, "Prohibited fixture-level skip(s)")
+                self._assert_rejected(log, "Prohibited fixture-level skip/record(s)")
 
         # Live unittest setUpClass SkipTest output.
         class TestGenericFixtureSkip(unittest.TestCase):
@@ -752,7 +814,7 @@ class TestCiFastHygieneGate(unittest.TestCase):
                 self._summary_line(n + 1, n, skipped=1),
             ]
         )
-        self._assert_rejected(live_log, "Prohibited fixture-level skip(s)")
+        self._assert_rejected(live_log, "Prohibited fixture-level skip/record(s)")
 
         # Method-level skip in a JVM_TEST_MODULES module with generic reason.
         jvm_mod_generic_skip = "\n".join(
@@ -765,6 +827,56 @@ class TestCiFastHygieneGate(unittest.TestCase):
         self._assert_rejected(
             jvm_mod_generic_skip, "Mindustry-dependent test(s) leaked into --fast"
         )
+
+        # NEW-7: Even a passing record from JVM_TEST_MODULES or synthetic fixture ok is rejected.
+        jvm_mod_passing = "\n".join(
+            [
+                *parity,
+                "test_behavior (test_tier3_runtime.TestRuntime.test_behavior) ... ok",
+                self._summary_line(n + 1, n + 1),
+            ]
+        )
+        self._assert_rejected(
+            jvm_mod_passing, "Mindustry-dependent test(s) leaked into --fast (JVM_TEST_MODULES)"
+        )
+        fixture_ok = "\n".join(
+            [
+                *parity,
+                "setUpClass (test_generic.TestGeneric) ... ok",
+                self._summary_line(n, n),
+            ]
+        )
+        self._assert_rejected(fixture_ok, "Prohibited fixture-level skip/record(s)")
+
+        # NEW-3(b,c): Legitimate non-parity skipped subTest with bracketed label is accepted.
+        class TestSubtestSkipLive(unittest.TestCase):
+            def test_sub_skip(self):
+                with self.subTest(msg="foo (bar)", i=1):
+                    self.skipTest("Pyright not installed")
+
+        TestSubtestSkipLive.__module__ = "test_subtest_benign"
+        TestSubtestSkipLive.__qualname__ = "TestSubtestSkipLive"
+        buf_sub = io.StringIO()
+        unittest.TextTestRunner(stream=buf_sub, verbosity=2).run(
+            unittest.defaultTestLoader.loadTestsFromTestCase(TestSubtestSkipLive)
+        )
+        sub_body = buf_sub.getvalue().split("\n\n---")[0].strip()
+        benign_sub_log = "\n".join(
+            [
+                *parity,
+                sub_body,
+                "-" * 70,
+                f"Ran {n + 1} tests in 0.010s",
+                "",
+                "OK (skipped=1)",
+                self._summary_line(n + 1, n, skipped=1),
+            ]
+        )
+        res_sub = verify_ci_fast_hygiene.verify_fast_suite_log(
+            benign_sub_log, require_unittest_footer=True
+        )
+        self.assertEqual(res_sub.skipped, 1)
+        self.assertEqual(res_sub.passed, n)
 
     def test_f8_case_insensitive_skip_detection(self):
         """F-8: Detect skipped outcomes regardless of case (SKIPPED, Skipped, sKiPpEd)."""
@@ -795,7 +907,7 @@ class TestCiFastHygieneGate(unittest.TestCase):
                 self._summary_line(n, len(parity), skipped=1),
             ]
         )
-        self._assert_rejected(fixture_upper, "Prohibited fixture-level skip(s)")
+        self._assert_rejected(fixture_upper, "Prohibited fixture-level skip/record(s)")
 
         # Non-Mindustry uppercase SKIPPED is properly counted as skipped (not silently dropped).
         benign_upper = "\n".join(

@@ -36,9 +36,10 @@ if str(REPO_ROOT) not in sys.path:
 
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
-# Anchored summary / runner metadata patterns.
+# Anchored summary / runner metadata patterns (ASCII digits only; NEW-5).
 DISCOVERED_BANNER_RE = re.compile(
-    r"^=== Running FAST TIER \(Pure Python: (\d+) tests\) ===$"
+    r"^=== Running FAST TIER \(Pure Python: (\d+) tests\) ===$",
+    re.ASCII,
 )
 SUMMARY_LINE_RE = re.compile(
     r"^Completed in (?P<elapsed>\d+(?:\.\d+)?)s"
@@ -46,11 +47,15 @@ SUMMARY_LINE_RE = re.compile(
     r" \| Passed: (?P<passed>\d+)"
     r" \| Skipped: (?P<skipped>\d+)"
     r" \| Failures: (?P<failures>\d+)"
-    r" \| Errors: (?P<errors>\d+)$"
+    r" \| Errors: (?P<errors>\d+)$",
+    re.ASCII,
 )
-UNITTEST_RAN_RE = re.compile(r"^Ran (?P<ran>\d+) tests? in \d+(?:\.\d+)?s$")
-UNITTEST_OK_RE = re.compile(r"^OK(?: \((?P<details>[^)]+)\))?$")
-UNITTEST_FAILED_RE = re.compile(r"^FAILED \((?P<details>[^)]+)\)$")
+UNITTEST_RAN_RE = re.compile(
+    r"^Ran (?P<ran>\d+) tests? in \d+(?:\.\d+)?s$",
+    re.ASCII,
+)
+UNITTEST_OK_RE = re.compile(r"^OK(?: \((?P<details>[^)]+)\))?$", re.ASCII)
+UNITTEST_FAILED_RE = re.compile(r"^FAILED \((?P<details>[^)]+)\)$", re.ASCII)
 ERROR_SECTION_SEP_RE = re.compile(r"^={70}$")
 DASH_SEP_RE = re.compile(r"^-{70}$")
 ERROR_HEADER_RE = re.compile(r"^(?:ERROR|FAIL|UNEXPECTED SUCCESS): .+$")
@@ -62,6 +67,7 @@ ERROR_HEADER_RE = re.compile(r"^(?:ERROR|FAIL|UNEXPECTED SUCCESS): .+$")
 #   setUpClass (test_mod.TestCls) ... skipped 'reason'
 #   setUpModule (test_mod) ... skipped 'reason'
 #     test_foo (test_mod.TestCls.test_foo) (i=1) ... FAIL
+#     test_foo (test_mod.TestCls.test_foo) [msg] (i=1) ... skipped 'reason'
 FIXTURE_METHODS = frozenset(
     {"setUpClass", "tearDownClass", "setUpModule", "tearDownModule"}
 )
@@ -69,8 +75,9 @@ HEADER_RE = re.compile(
     r"^(?P<indent>  )?"
     r"(?P<method>test\w*|setUpClass|tearDownClass|setUpModule|tearDownModule)"
     r" \((?P<qual>[^()]+)\)"
-    r"(?: (?P<subtest>\(.+?\)))?"
-    r"(?:(?P<ellipsis> \.\.\.)(?: (?P<tail>.*))?)?$"
+    r"(?: (?P<subtest>(?:\[.+?\](?: \(.+?\))?|\(.+?\))))?"
+    r"(?:(?P<ellipsis> \.\.\.)(?: (?P<tail>.*))?)?$",
+    re.ASCII,
 )
 
 # Case-insensitive skip token detector for dangling/unattributed skip lines.
@@ -79,10 +86,12 @@ ANY_SKIPPED_TOKEN_RE = re.compile(r"\.\.\.\s*skipped\b", re.IGNORECASE)
 # Prohibited Mindustry/JVM skip keywords:
 # - mindustry, jvm, logicids match as case-insensitive substrings (covers CamelCase
 #   class names like TestJvmRunner / TestMindustryLeak and filenames like logicids.dat).
-# - java / javac require non-alphanumeric boundaries so standalone "java", "javac",
-#   "test_java_runtime", and "java-21" match while "javascript" does not (F-5).
+# - java / javac / jdk / openjdk / jre require non-letter boundaries so standalone
+#   "java", "javac", "java21", "javac21", "test_java_runtime", "java-21", "jdk",
+#   "openjdk", and "jre" match while "javascript", "JavaScript", "pyjavascript",
+#   and "Javanese" do not (F-5, NEW-6).
 PROHIBITED_SKIP_KEYWORD_RE = re.compile(
-    r"mindustry|jvm|logicids|(?<![A-Za-z0-9])javac?(?![A-Za-z0-9])",
+    r"mindustry|jvm|logicids|(?<![A-Za-z])(?:javac?|jdk|openjdk|jre)(?![A-Za-z])",
     re.IGNORECASE,
 )
 
@@ -123,10 +132,9 @@ class TestRecord:
 
     @property
     def searchable_text(self) -> str:
-        """Full multiline text for keyword inspection (header + docstrings + reason)."""
-        parts = [f"{self.method} ({self.qualifier})"]
-        parts.extend(self.description_lines)
-        if self.reason is not None:
+        """Full multiline text for keyword inspection (all raw lines + reason; NEW-1)."""
+        parts = list(self.raw_lines)
+        if self.reason is not None and not any(self.reason in ln for ln in parts):
             parts.append(self.reason)
         return "\n".join(parts)
 
@@ -394,7 +402,9 @@ def parse_fast_log(log_text: str) -> ParsedFastLog:
                         state = _ParserState.IDLE
                         continue
                     # Ellipsis followed by interleaved test stdout/stderr noise.
-                    doc_part, _noise = line.split(" ... ", 1)
+                    # Use rsplit so docstrings containing " ... " retain all text
+                    # before the unittest separator (NEW-1).
+                    doc_part, _noise = line.rsplit(" ... ", 1)
                     if doc_part:
                         pending.description_lines.append(doc_part)
                     state = _ParserState.AWAITING_STANDALONE_OUTCOME
@@ -523,7 +533,7 @@ def _load_default_jvm_modules() -> set[str]:
 def _parse_ok_count(details: Optional[str], label: str) -> int:
     if not details:
         return 0
-    m = re.search(rf"\b{re.escape(label)}=(\d+)\b", details)
+    m = re.search(rf"\b{re.escape(label)}=(\d+)\b", details, re.ASCII)
     return int(m.group(1)) if m else 0
 
 
@@ -532,6 +542,7 @@ def verify_fast_suite_log(
     *,
     expected_parity: Optional[Iterable[str]] = None,
     jvm_test_modules: Optional[Iterable[str]] = None,
+    require_unittest_footer: bool = False,
 ) -> VerificationResult:
     """Validate parsed ``--fast -v`` log text against all CI hygiene invariants."""
     expected_set = (
@@ -603,6 +614,10 @@ def verify_fast_suite_log(
         raise HygieneVerificationError(
             f"Multiple unittest 'Ran ... tests' lines found: {parsed.unittest_ran_counts}"
         )
+    if require_unittest_footer and len(parsed.unittest_ran_counts) != 1:
+        raise HygieneVerificationError(
+            "Missing required unittest 'Ran N tests in ...' footer"
+        )
     if len(parsed.unittest_ran_counts) == 1 and parsed.unittest_ran_counts[0] != summary.ran:
         raise HygieneVerificationError(
             f"unittest 'Ran {parsed.unittest_ran_counts[0]} tests' does not match "
@@ -617,6 +632,10 @@ def verify_fast_suite_log(
         raise HygieneVerificationError(
             f"Multiple unittest OK status lines found: {parsed.unittest_ok_details}"
         )
+    if require_unittest_footer and len(parsed.unittest_ok_details) != 1:
+        raise HygieneVerificationError(
+            "Missing required unittest 'OK' status footer"
+        )
     if len(parsed.unittest_ok_details) == 1:
         ok_skipped = _parse_ok_count(parsed.unittest_ok_details[0], "skipped")
         if ok_skipped != summary.skipped:
@@ -630,6 +649,11 @@ def verify_fast_suite_log(
             raise HygieneVerificationError(
                 f"unittest OK footer expected failures ({ok_xfail}) does not match "
                 f"parsed expected_failure records ({parsed_xfail})"
+            )
+        ok_unexp = _parse_ok_count(parsed.unittest_ok_details[0], "unexpected successes")
+        if ok_unexp != 0:
+            raise HygieneVerificationError(
+                f"unittest OK footer reported unexpected successes ({ok_unexp})"
             )
 
     if parsed.error_section_headers:
@@ -655,7 +679,7 @@ def verify_fast_suite_log(
     failing_records = [
         r
         for r in parsed.records
-        if r.outcome in {"fail", "error", "unexpected_success", "subtest_parent"}
+        if r.outcome in {"fail", "error", "unexpected_success"}
     ]
     if failing_records:
         bad = [
@@ -670,13 +694,16 @@ def verify_fast_suite_log(
     invalid_qualifiers: list[str] = []
     seen_test_keys: dict[tuple[str, str, str], list[TestRecord]] = collections.defaultdict(list)
     parity_records: dict[str, list[TestRecord]] = collections.defaultdict(list)
-    fixture_skips: list[str] = []
+    fixture_records: list[str] = []
+    leaked_jvm_modules: list[str] = []
     leaked_skips: list[str] = []
     ok_test_count = 0
     xfail_test_count = 0
     skipped_record_count = 0
+    subtest_parent_count = 0
+    subtest_skipped_count = 0
 
-    for record in parsed.records:
+    for idx, record in enumerate(parsed.records):
         is_fixture = record.kind == "fixture"
         pq = parse_test_qualifier(record.method, record.qualifier, is_fixture=is_fixture)
         if pq is None:
@@ -686,19 +713,37 @@ def verify_fast_suite_log(
             continue
 
         if is_fixture:
+            fixture_records.append(
+                f"L{record.line_no}: {record.method} ({record.qualifier}) "
+                f"[outcome={record.outcome}, reason={record.reason!r}]"
+            )
+            continue
+
+        if pq.module in jvm_modules:
+            leaked_jvm_modules.append(
+                f"L{record.line_no}: {record.method} ({record.qualifier}) [{record.outcome}]"
+            )
+
+        if pq.module == "test_mirror_parity" and pq.class_name == "TestMirrorParity":
+            parity_records[record.method].append(record)
+
+        if record.kind == "subtest":
             if record.outcome == "skipped":
                 skipped_record_count += 1
-                fixture_skips.append(
-                    f"L{record.line_no}: {record.method} ({record.qualifier}) "
-                    f"[reason={record.reason!r}]"
+                subtest_skipped_count += 1
+                if PROHIBITED_SKIP_KEYWORD_RE.search(record.searchable_text):
+                    leaked_skips.append(
+                        f"L{record.line_no}: {record.searchable_text!r}"
+                    )
+            else:
+                raise HygieneVerificationError(
+                    f"Unexpected non-skipped subtest record at L{record.line_no}: "
+                    f"{record.method} ({record.qualifier}) [{record.outcome}]"
                 )
             continue
 
         canonical_key = (pq.module, pq.class_name or "", record.method)
         seen_test_keys[canonical_key].append(record)
-
-        if pq.module == "test_mirror_parity" and pq.class_name == "TestMirrorParity":
-            parity_records[record.method].append(record)
 
         if record.outcome == "ok":
             ok_test_count += 1
@@ -706,12 +751,20 @@ def verify_fast_suite_log(
             xfail_test_count += 1
         elif record.outcome == "skipped":
             skipped_record_count += 1
-            if pq.module in jvm_modules or PROHIBITED_SKIP_KEYWORD_RE.search(
-                record.searchable_text
-            ):
+            if PROHIBITED_SKIP_KEYWORD_RE.search(record.searchable_text):
                 leaked_skips.append(
                     f"L{record.line_no}: {record.searchable_text!r}"
                 )
+        elif record.outcome == "subtest_parent":
+            # A subtest parent is only valid if followed immediately by at least one
+            # skipped subtest record (failing/errored subtests were already rejected).
+            next_rec = parsed.records[idx + 1] if idx + 1 < len(parsed.records) else None
+            if next_rec is None or next_rec.kind != "subtest":
+                raise HygieneVerificationError(
+                    f"Malformed subtest parent without child subtest record at "
+                    f"L{record.line_no}: {record.method} ({record.qualifier})"
+                )
+            subtest_parent_count += 1
 
     if invalid_qualifiers:
         raise HygieneVerificationError(
@@ -719,13 +772,19 @@ def verify_fast_suite_log(
             f"'tests.' prefix allowed): {invalid_qualifiers}"
         )
 
-    # Reject generic fixture skips (setUpClass / setUpModule / tearDown*) (F-7).
-    if fixture_skips:
+    # Reject fixture-level records (setUpClass / setUpModule / tearDown*) (F-7, NEW-7).
+    if fixture_records:
         raise HygieneVerificationError(
-            f"Prohibited fixture-level skip(s) detected in --fast: {fixture_skips}"
+            f"Prohibited fixture-level skip/record(s) detected in --fast: {fixture_records}"
         )
 
-    # Reject Mindustry/JVM/java/javac/logicids or JVM-module skips (F-1, F-5, F-7, F-8).
+    # Reject any record belonging to JVM_TEST_MODULES regardless of outcome (F-7, NEW-7).
+    if leaked_jvm_modules:
+        raise HygieneVerificationError(
+            f"Mindustry-dependent test(s) leaked into --fast (JVM_TEST_MODULES): {leaked_jvm_modules}"
+        )
+
+    # Reject Mindustry/JVM/java/javac/jdk/openjdk/jre/logicids skips (F-1, F-5, F-8, NEW-1, NEW-6).
     if leaked_skips:
         raise HygieneVerificationError(
             f"Mindustry-dependent test(s) leaked into --fast: {leaked_skips}"
@@ -789,22 +848,30 @@ def verify_fast_suite_log(
         )
 
     # 5. Reconcile parsed record counts against summary counts (prevents fabricated summaries).
-    parsed_passed = ok_test_count + xfail_test_count
-    if parsed_passed != summary.passed:
-        raise HygieneVerificationError(
-            f"Parsed passing test records ({parsed_passed}) do not match summary "
-            f"Passed count ({summary.passed})"
-        )
+    # Note: a test whose subTest calls skipTest() increments testsRun once (subtest_parent)
+    # and result.skipped once per skipped subtest; run_tests.py computes
+    # passed = testsRun - failures - errors - skipped.
+    total_ran_records = (
+        ok_test_count
+        + xfail_test_count
+        + (skipped_record_count - subtest_skipped_count)
+        + subtest_parent_count
+    )
     if skipped_record_count != summary.skipped:
         raise HygieneVerificationError(
             f"Parsed skipped test records ({skipped_record_count}) do not match "
             f"summary Skipped count ({summary.skipped})"
         )
-    total_test_records = parsed_passed + skipped_record_count
-    if total_test_records != summary.ran:
+    if total_ran_records != summary.ran:
         raise HygieneVerificationError(
-            f"Parsed test records ({total_test_records}) do not match summary "
+            f"Parsed test records ({total_ran_records}) do not match summary "
             f"Ran count ({summary.ran})"
+        )
+    expected_passed = total_ran_records - skipped_record_count
+    if expected_passed != summary.passed:
+        raise HygieneVerificationError(
+            f"Parsed passing test records ({expected_passed}) do not match summary "
+            f"Passed count ({summary.passed})"
         )
 
     return VerificationResult(
@@ -833,7 +900,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 1
 
     try:
-        result = verify_fast_suite_log(log_text)
+        result = verify_fast_suite_log(log_text, require_unittest_footer=True)
     except HygieneVerificationError as exc:
         print(f"CI --fast hygiene verification failed: {exc}", file=sys.stderr)
         return 1
