@@ -2,29 +2,31 @@
 
 - **Baseline Release**: `v0.11.0` (annotated tag `79cf0e6` → commit `e65aac6`)
 - **Reconciled `main` Baseline (pre-Milestone 3)**: `049db8a4b800458bf362232fa427d72bb442a529` (Milestone 1 audit & doc reconciliation)
-- **Active Unmerged Feature Branch (Milestone 2 / B2 / `P0-1`)**: `fix/messaging-cutscene-validation` at `5bb71186d5a1c6be6213bae9c10f84dcd37ab3cd` (pushed to `origin`, clean, `2,254/2,254` tests passing — **implemented, NOT independently reviewed, NOT merged**)
+- **Milestone 3 Planning Blueprint**: `36da83e0839585ca2f89614bf6aa10fae361f29d`
+- **Gate 0 Independent Review (`P0-1` / B2)**: [`docs/GATE0_B2_INDEPENDENT_REVIEW.md`](GATE0_B2_INDEPENDENT_REVIEW.md) — Verdict **`PASS`** (committed on `main` at `55124bfd9c82eed585e4b5aedb0601f3db9f000e`)
+- **Integrated Feature Branch (Milestone 2 / B2 / `P0-1`)**: `fix/messaging-cutscene-validation` (`5bb71186d5a1c6be6213bae9c10f84dcd37ab3cd`) — **merged into `main` at `66f38c92057b33fcde3837ed76eaebe56cd42f44`**
 - **Target Engine Baseline**: Mindustry v8 (`v160.7`, pinned in [ADR-006](adr/0006-mindustry-baseline-policy.md))
 - **Python Support Policy**: `requires-python = ">=3.11"` (CI-verified `3.11`–`3.14`; `3.15` deferred/unsupported)
 - **Next Release Version**: **Unassigned** (SemVer will be chosen strictly from actual merged branches at release time)
-- **Blueprint Status**: Complete planning blueprint covering all **21 workstreams** (`2` P0, `9` P1, `6` P2, `4` P3) + `5` rejected anti-goals.
+- **Blueprint Status**: Gate 0 **`PASS`** (`P0-1` integrated); **20 remaining workstreams** (`1` P0, `9` P1, `6` P2, `4` P3 deferred) + `5` rejected anti-goals. **Next milestone**: **Wave 1** (remaining 5 parallel streams → `IC-1`).
 
 ---
 
 ## 1. Reconciled Project State & Verified Architecture
 
-Reconciled against `main` (`049db8a4b800458bf362232fa427d72bb442a529`) and unmerged branch `fix/messaging-cutscene-validation` (`5bb71186d5a1c6be6213bae9c10f84dcd37ab3cd`) during Milestone 3:
+Reconciled against `main` (`66f38c92057b33fcde3837ed76eaebe56cd42f44`, post-Gate-0 integration of `fix/messaging-cutscene-validation` `5bb71186d5a1c6be6213bae9c10f84dcd37ab3cd`) during Milestone 4:
 
 | Dimension | Verified Ground Truth |
 | :--- | :--- |
-| **Git State** | `main` (`049db8a`) synced with `origin/main`, clean working tree. `fix/messaging-cutscene-validation` (`5bb7118`, ahead of `main` by `1` commit) pushed to `origin/fix/messaging-cutscene-validation`, awaiting independent review. Three legacy local-only branches (`feature/array` `f97cc94`, `feature/aug-assign` `e91a39c`, `feature/constant-folding` `937e165`) are 100% merged into `main`. |
+| **Git State** | `main` includes Milestone 3 (`36da83e`), Gate 0 review report (`55124bf`), and `--no-ff` merge of `fix/messaging-cutscene-validation` (`5bb7118`) at `66f38c9` (B2 history preserved). Three legacy local-only branches (`feature/array` `f97cc94`, `feature/aug-assign` `e91a39c`, `feature/constant-folding` `937e165`) are 100% merged into `main`. |
 | **Canonical Package (`mlog/`)** | `52` Python/stub files (`mlog/**/*.py` + `.pyi`, plus `mlog/py.typed`), `~52,000` LOC, zero runtime dependencies (`Requires-Dist: None`), packaged exclusively via `[tool.setuptools.packages.find] include = ["mlog*"]`. |
 | **Mirror & Shim (`src/`)** | `51` Python/stub files: `src/__init__.py` forwards `src.<mod>` → `mlog.<mod>` via `sys.modules` (`_SUBMODULES` + `_DECOMP_SUBMODULES`) for runtime class/exception identity, while `48/50` common modules + `src/mlog.py == mlog/__init__.py` + `src/mlog.pyi == mlog/__init__.pyi == mlog.pyi` are maintained byte-for-byte identical. Excluded from wheels; `src/mlog.pyi` is still included in sdists via `MANIFEST.in`. |
 | **Public API Surface** | `mlog.__all__`: `150` sorted symbols (including `14` internal `_XCallable` protocol classes); `mlog.content.__all__`: `54`; `mlog.decompiler.__all__`: `71`; `mlog.optimizer.__all__`: `15`; `mlog.beta.__all__`: `3`. |
 | **Protected Generated Stubs (7)** | `mlog.pyi`, `mlog/__init__.pyi`, `src/mlog.pyi`, `mlog/mlog_registry.pyi`, `src/mlog_registry.pyi`, `mlog/content/__init__.pyi`, `src/content/__init__.pyi` (SSOT: `python3 -m mlog.metadata`, excluded from Ruff/`isort` in `pyproject.toml`). Hand-maintained stubs (`mlog/beta/__init__.pyi`, `mlog/decompiler/__init__.pyi`, and `src/` mirrors) remain linted. |
-| **Compiler & Optimizer** | `mlog/parser.py` (`1,327` LOC) → `mlog/compiler.py` (`7,517` LOC on `main`; `7,620` LOC on B2) → `mlog/optimizer.py` (`1,706` LOC; `optimize=False` default `PassThroughOptimizer`; opt-in `IROptimizerPipeline` 5-pass fixed-point) → `mlog/emitter.py` (`131` LOC) → `mlog/validator.py` (`541` LOC, direct `validate_ir`). |
+| **Compiler & Optimizer** | `mlog/parser.py` (`1,327` LOC) → `mlog/compiler.py` (`7,620` LOC post-B2) → `mlog/optimizer.py` (`1,706` LOC; `optimize=False` default `PassThroughOptimizer`; opt-in `IROptimizerPipeline` 5-pass fixed-point) → `mlog/emitter.py` (`131` LOC) → `mlog/validator.py` (`541` LOC, direct `validate_ir`). |
 | **Decompiler** | 5-phase pipeline under `mlog/decompiler/` (`parser`, `cfg`, `structurer` `1,858` LOC, `dataflow` `1,114` LOC, `naming`, `function_analyzer`, `sourcemap`, `semantics`, `content_resolver`, `dsl_symbols`). Upholds strict zero-guessing (`UnstructuredNode` fallback). |
 | **Static Content & Analysis Stack** | `mlog/content/` (static Mindustry `v160.7` DB), `mlog/content_analyzer.py` (`1,839` LOC), `mlog/content_validator.py` (`1,613` LOC), `mlog/content_dataflow.py` (`7,873` LOC — dataflow + interprocedural + Tarjan SCC), `mlog/content_explain.py` (`449` LOC), `mlog/content_cache.py` (`3,027` LOC — JSON `split-v1` + SQLite WAL). |
-| **Test & CI Infrastructure** | `140` test modules on `main` (`2,233` tests: `1,498` `--fast` + `735` `--jvm`); `141` test modules (`2,254` tests) on B2 (`5bb7118`). `75` test modules still import `src.*`. CI (`.github/workflows/ci.yml`) runs `6` required jobs (`lint` Ruff+`isort`, Python `3.11`–`3.14` `--fast` + wheel/sdist smoke, `jvm-v160-7` on Python `3.13`/JDK `21`). `.github/workflows/mindustry-v160-9.yml` runs isolated experimental `v160.9` checks. |
+| **Test & CI Infrastructure** | `141` test modules on `main` post-B2 (`2,254` tests total). `75` test modules still import `src.*`. CI (`.github/workflows/ci.yml`) runs `6` required jobs (`lint` Ruff+`isort`, Python `3.11`–`3.14` `--fast` + wheel/sdist smoke, `jvm-v160-7` on Python `3.13`/JDK `21`). `.github/workflows/mindustry-v160-9.yml` runs isolated experimental `v160.9` checks. |
 | **Static Quality Baseline** | `ruff check .`: `0` errors (`UP007` `224` + `UP045` `1,326` = `1,550` deferred ignores in `pyproject.toml`); `isort --check-only .`: `0` errors; `mypy --no-native-parser --explicit-package-bases mlog/`: `784` errors across `14` internal files (`mlog/content/` and public API contracts are clean). |
 
 ### Architectural Complexity Hotspots
@@ -47,7 +49,16 @@ Reconciled against `main` (`049db8a4b800458bf362232fa427d72bb442a529`) and unmer
    - `status` (`LStatements.java:1429-1484`), `weathersense` (`L1493-1538`), `weatherset` (`L1547-1588`): use `builder.var(...)` — **runtime variables ARE valid in Mindustry**, so validation must reject invalid string literals while **preserving** runtime variables (`ast.Name`).
 2. **B2 → Decompiler Keyword-vs-Variable Round-Trip Interaction (`P2-3B`)**: In `mlog/decompiler/semantics.py`, if an MLog program defines a variable matching a static keyword (e.g., `set announce 1` followed by `message announce 3 @wait`), `defined_variables` overrides `KEYWORD_OR_ENUM` and renders `message(announce)` instead of `message("announce")`. Because B2 now properly rejects runtime variables in `message()`/`cutscene()`, this pre-existing decompiler quirk now breaks round-trip for that edge case and is scheduled in `P2-3B`.
 3. **Exact Scaling-Test Location (`P1-2`)**: `test_linear_scaling_and_memory` resides at `tests/test_corpus_hardening.py:216` (not `test_milestone_t_perf.py`).
-4. **B2 Merge Handoff Note**: Because Milestone 3 updates `docs/HANDOFF.md` and `.agents/memory/handoff.md` on `main` while leaving B2 (`5bb7118`) untouched, merging B2 into `main` after review will produce a trivial docs-only conflict on those two handoff files (resolve by retaining `main`'s newer handoff snapshot and marking `P0-1` merged).
+4. **B2 Integration & Gate 0 Pre-Existing Findings (Assigned Workstreams)**: B2 (`5bb7118`) passed Gate 0 independent adversarial review ([`docs/GATE0_B2_INDEPENDENT_REVIEW.md`](GATE0_B2_INDEPENDENT_REVIEW.md), `55124bf`) with zero Critical/High defects and is merged into `main` at `66f38c9` (handoff conflicts resolved cleanly). Non-blocking pre-existing Medium/Low findings from Gate 0 are tracked and assigned:
+
+   | Severity | Pre-Existing Finding (Location) | Assigned Workstream |
+   | :---: | :--- | :--- |
+   | **Medium** | `BaseRegistry` `@`-prefix case/snake asymmetry (`mlog/mlog_registry.py:72-87`): exact-case `@` accepted (`"@announce"`, `"@getHud"`), `@ANNOUNCE` / `@get_hud` rejected (`D1`; not introduced by B2; all `28` registries audited, zero collisions). | **`D1` / Optional registry polish** (retain normalization now; optionally align + test in `P1-6` or dedicated PR) |
+   | **Medium** | `parser.py` vs `compiler.py` keyword-argument mismatch on `message()` (`mlog/parser.py:333` omits `"message"` from `_INTRINSICS_WITH_KEYWORDS`; `compiler.py:3721-3778` & `mlog/__init__.pyi:1192-1194` define kwargs; `tests/test_messaging_and_cutscene_validation.py:232-235` bypassed `parser.py`; `tests/test_p2_ergonomics.py:317-324` expects `CompileError`). | **`P2-2`** (`compiler/ergonomics-diagnostics` — align/decide kwargs & update test) |
+   | **Low** | `raw(...)` escape-hatch edge cases in `_validate_static_enum_arg` (`mlog/compiler.py:2021-2029`): accepts `raw(x)`/`raw(123)` via `format_intrinsic_arg`, module-level `raw = ...` does not disable hatch, `raw("get_hud")` skips query-form alias branch; plus missing shadowed-`raw` test for `cutscene` and `@`-prefix contract tests. | **`P1-6`** (`fix/world-processor-intrinsic-validation` — when reusing `_validate_static_enum_arg`) |
+   | **Low** | `cutscene`/`message` multi-destination / non-query assignment quirks (`mlog/compiler.py:3763-3782, 3796-3827`): `x = cutscene("get_hud", out)` ignores `out`, `x = message("announce", 3, out)` ignores `x`, `x = cutscene("pan", 10, 20)` ignores `x`. | **`P2-2`** (`compiler/ergonomics-diagnostics`) |
+   | **Low** | Decompiler round-trip edge cases: `mlog/decompiler/structured_ir.py:570-604` accepts invalid mlog `cutscene get_hud`/`set_hud` and emits valid Python instead of `UnstructuredNode`; `mlog/decompiler/semantics.py:198-206` prioritizes `defined_variables` over `KEYWORD_OR_ENUM` (`set announce 1; message announce 3 @wait`). | **`P2-3B`** (`decompiler/roundtrip-cleanup`) |
+   | **Info** | Remaining static-only sibling World Processor opcodes (`setmarker`, `effect`, `makemarker`) vs variable-capable (`status`, `weathersense`, `weatherset`). | **`P1-6`** (`fix/world-processor-intrinsic-validation`) |
 
 ---
 
@@ -96,12 +107,11 @@ The Milestone 2 (B2) report stated both that:
      - `jump(0, "@equal", a, b)` → `jump 0 equal a b`
 4. **Existing Tests**: `tests/test_messaging_and_cutscene_validation.py` does not assert `"@announce"` or `"@pan"`; `tests/test_registry.py:163-190` explicitly tests `@`-optional normalization for `@`-prefixed registries (`"@health"` / `"health"`).
 
-### Classification & Recommended Resolution
+### Classification & Gate 0 Resolution
 - **Verdict**: **NOT a compatibility bug.** B2 never emits `@announce` or `@pan` to MLog bytecode — it normalizes them to canonical `announce` and `pan`, which Mindustry `v160.7` assembles and runs cleanly. It **IS an intentional, repository-wide `BaseRegistry` DSL normalization behavior with a valid canonical conversion**, combined with imprecise phrasing in the B2 summary that conflated raw MLog assembly with Python DSL input normalization.
-- **Recommended Resolution**:
-  1. **Do NOT block B2 merge** on this finding and **do NOT modify B2 (`5bb7118`) during Milestone 3**.
-  2. **Do NOT change `BaseRegistry.__init__` inside B2**, because changing `BaseRegistry` affects `10+` unrelated registries (`control`, `ucontrol`, `draw`, `setrule`, `radar`, `op`, `jump`, etc.).
-  3. **Independent Review Decision**: During Gate 0 review of B2, confirm whether to (a) **retain** `BaseRegistry`'s uniform `@`-stripping normalization (recommended for backward compatibility and consistency across all intrinsics), or (b) open a separate cross-registry ADR later to restrict `@`-prefix acceptance exclusively to registries whose canonical MLog tokens begin with `@`.
+- **Gate 0 Review Resolution (`PASS` — [`docs/GATE0_B2_INDEPENDENT_REVIEW.md`](GATE0_B2_INDEPENDENT_REVIEW.md))**:
+  1. **Confirmed non-blocking & merged**: B2 (`5bb7118`) was audited across all `28` `BaseRegistry` singletons (`0` collisions, `tests/test_builtins_and_properties.py:240-252` explicitly relies on `control("@enabled", ...)` → `control enabled ...`) and merged into `main` at `66f38c9` without altering `BaseRegistry.__init__`.
+  2. **Follow-up (`D1`)**: Retain `BaseRegistry` `@`-prefix normalization for now. The pre-existing `@`-prefix case/snake asymmetry (`"@announce"` / `"@getHud"` accepted vs `"@ANNOUNCE"` / `"@get_hud"` rejected) is recorded as a Medium non-blocking finding; optionally add explicit contract tests and decide whether to normalize `@` across `by_source_name` in a future PR (`P1-6` or dedicated registry ADR).
 
 ---
 
@@ -111,7 +121,7 @@ The Milestone 2 (B2) report stated both that:
 
 | ID | Priority | Proposed Branch | Status | Conflict Zone(s) | Wave | Risk | Review Tier |
 | :--- | :---: | :--- | :--- | :--- | :---: | :---: | :--- |
-| **`P0-1`** | P0 | `fix/messaging-cutscene-validation` | **Implemented (`5bb7118`), unmerged** | `Z1` | Gate 0 / W1 | Low | **Mandatory** |
+| **`P0-1`** | P0 | `fix/messaging-cutscene-validation` | **Merged (`66f38c9` · Gate 0 `PASS`)** | `Z1` | Gate 0 ✅ | Low | **Mandatory ✅** |
 | **`P0-2`** | P0 | `fix/content-exception-narrowing` | Planned | `Z6A` | W1 | Low | Lightweight |
 | **`P1-1`** | P1 | `runtime/vars-queries-token` | Planned | `Z2` (+ 7 stubs) | W2 | Medium | **Mandatory** |
 | **`P1-2`** | P1 | `infra/ci-test-hygiene` | Planned | `Z5` (+ tests) | W1 | Low | Lightweight |
@@ -138,7 +148,7 @@ The Milestone 2 (B2) report stated both that:
 ### P0 Workstreams (Correctness & Reliability Defects)
 
 #### `P0-1`: Validate `message()` and `cutscene()` Mode/Action Tokens & Fix Masked `B017` Tests
-- **Workstream ID**: `P0-1` *(Status: **Implemented in Milestone 2 at `5bb71186d5a1c6be6213bae9c10f84dcd37ab3cd`**, pushed, NOT yet independently reviewed or merged)*
+- **Workstream ID**: `P0-1` *(Status: **Implemented at `5bb71186d5a1c6be6213bae9c10f84dcd37ab3cd`, Gate 0 Independent Review `PASS` [`55124bf`], merged into `main` at `66f38c92057b33fcde3837ed76eaebe56cd42f44`**)*
 - **Proposed branch name**: `fix/messaging-cutscene-validation` *(exists on `origin`)*
 - **Problem statement**: Prior to `5bb7118`, `compile_py` silently forwarded invalid `message()` types, invalid `cutscene()` actions, wrong types, variables, and dynamic expressions verbatim into MLog bytecode that Mindustry `v160.7` rejects as `InvalidStatement`, while `tests/test_tier4_messaging_and_cutscene.py:255,260` masked the bug with `# noqa: B017` `Compiler().compile(str)` (`AttributeError`).
 - **Root-cause evidence**: `mlog/compiler.py` (`main` `049db8a`) checked `if ... in REG_*.by_source_name else str(...)`; `../Mindustry/core/src/mindustry/logic/LStatements.java:1692-1761` and `LogicStatementProcessor.java:83-90` prove `FlushMessageStatement` and `CutsceneStatement` parse `MessageType` and `CutsceneAction` via assembly-time `valueOf()`.
@@ -161,7 +171,7 @@ The Milestone 2 (B2) report stated both that:
 - **Generated-stub implications**: None (`0` diffs across all `7` protected `.pyi` stubs).
 - **Risk level**: Low.
 - **Rollback considerations**: Single atomic commit (`5bb7118`); clean `git revert -m 1 <merge-sha>` if reverted post-merge. No schema or stub changes.
-- **Merge prerequisites**: Mandatory independent review approval (Gate 0), explicit reviewer sign-off on Section 2 `@`-prefix normalization note, green `6/6` CI checks, clean handoff conflict resolution against `main`.
+- **Merge prerequisites**: **Satisfied** — Gate 0 independent adversarial review **`PASS`** ([`docs/GATE0_B2_INDEPENDENT_REVIEW.md`](GATE0_B2_INDEPENDENT_REVIEW.md)), `D1` confirmed non-blocking, handoff conflict resolved cleanly in favor of `main` + B2 record, merged at `66f38c9`.
 
 ---
 
@@ -763,10 +773,10 @@ All `4` P3 items are **intentionally deferred** post-Wave 5. Each is fully speci
 
 ```mermaid
 flowchart TD
-    M3["Milestone 3 Complete\n(main blueprint · B2 at 5bb7118)"]
+    M4["Milestone 4 Complete\n(Gate 0 PASS · P0-1 merged at 66f38c9)"]
 
-    subgraph G0W1["Gate 0 + Wave 1: Parallel-Safe Start (6 Disjoint Streams)"]
-        P01["P0-1: fix/messaging-cutscene-validation\n(5bb7118 · Z1 · Review Gate 0)"]
+    subgraph W1["Wave 1: Remaining Parallel-Safe Start (5 Disjoint Streams — NEXT MILESTONE)"]
+        P01["P0-1: fix/messaging-cutscene-validation\n(MERGED 66f38c9 · Gate 0 PASS)"]
         P02["P0-2: fix/content-exception-narrowing\n(Z6A: cache/analyzer)"]
         P12["P1-2: infra/ci-test-hygiene\n(Z5: run_tests/ci.yml/parity)"]
         P13["P1-3: infra/sdist-packaging-hygiene\n(Z5-disjoint: MANIFEST/publish)"]
@@ -777,9 +787,9 @@ flowchart TD
     IC1{"IC-1: Wave 1 Checkpoint\n(0 P0s · 0 fast Mindustry skips · parity live)"}
 
     subgraph W2["Wave 2: Semantic Parity & Validation (3 Disjoint Streams)"]
-        P16["P1-6: fix/world-processor-intrinsic-validation\n(Z1: 6 sibling opcodes)"]
+        P16["P1-6: fix/world-processor-intrinsic-validation\n(Z1: 6 sibling opcodes + raw/D1 tests)"]
         P11["P1-1: runtime/vars-queries-token\n(Z2: @queries + 7 stubs)"]
-        P23B["P2-3B: decompiler/roundtrip-cleanup\n(Z6B: semantics/raw/dedup)"]
+        P23B["P2-3B: decompiler/roundtrip-cleanup\n(Z6B: semantics/get_hud/raw/dedup)"]
     end
 
     IC2{"IC-2: Wave 2 Checkpoint\n(53/53 opcode parity · all WP ops validated)"}
@@ -794,7 +804,7 @@ flowchart TD
 
     subgraph W4["Wave 4: Full Package Typing & Ergonomics"]
         P15A["P1-5A: decompiler/mypy-remediation\n(Z6B: 49 -> 0 mypy errors)"]
-        P22["P2-2: compiler/ergonomics-diagnostics\n(Z1 + Z3: dead-ret/snippets)"]
+        P22["P2-2: compiler/ergonomics-diagnostics\n(Z1 + Z3: dead-ret/snippets/msg-kwargs/assign)"]
         P15B["P1-5B: infra/mypy-core-typing\n(Z1/Z2/Z5/Z7 + beta.pyi + CI mypy)"]
     end
 
@@ -814,8 +824,9 @@ flowchart TD
         P34["P3-4: Interproc Optimizer (pressure + proof)"]
     end
 
-    M3 --> P01 & P02 & P12 & P13 & P23A & P25
-    P01 & P02 & P12 & P13 & P23A & P25 --> IC1
+    M4 --> P02 & P12 & P13 & P23A & P25
+    P01 -.->|"done"| IC1
+    P02 & P12 & P13 & P23A & P25 --> IC1
 
     IC1 --> P16 & P11 & P23B
     P16 & P11 & P23B --> IC2
@@ -839,7 +850,7 @@ flowchart TD
 ### Parallel Safety vs. Incompatible Branch Pairs
 
 - **Safe Parallel Groups**:
-  - **Wave 1**: `P0-1` (review), `P0-2`, `P1-2`, `P1-3`, `P2-3A`, `P2-5` — **all 6 touch completely disjoint files**.
+  - **Wave 1 (Next Milestone)**: `P0-2`, `P1-2`, `P1-3`, `P2-3A`, `P2-5` — **all 5 remaining Wave 1 streams touch completely disjoint files** (`P0-1` already merged at `66f38c9`).
   - **Wave 2**: `P1-6` (`Z1`), `P1-1` (`Z2`), `P2-3B` (`Z6B`) — **all 3 touch completely disjoint files**.
   - **Wave 4 (Phase A)**: `P1-5A` (`Z6B`) and `P2-2` (`Z1`/`Z3`) — **file-disjoint**.
 - **Unsafe / Forbidden Parallel Pairs**:
@@ -854,7 +865,7 @@ flowchart TD
 ### Canonical Merge Order into `main` & Stability Protocol
 
 **Canonical Merge Sequence (17 Active Branches)**:
-1. `P0-1` (`fix/messaging-cutscene-validation`) *(Gate 0 review first; resolve trivial docs-only handoff conflict against `main`)*
+1. ~~`P0-1` (`fix/messaging-cutscene-validation`)~~ — **MERGED** at `66f38c9` (Gate 0 review `PASS` at `55124bf`)
 2. `P1-2` (`infra/ci-test-hygiene`) *(lands automated mirror-parity gate early!)*
 3. `P0-2` (`fix/content-exception-narrowing`)
 4. `P1-3` (`infra/sdist-packaging-hygiene`)
@@ -894,7 +905,7 @@ flowchart TD
 ### Tiered Independent Review Checkpoints
 
 1. **Mandatory Independent Review (Required before merge into `main`)** — triggered whenever a branch alters compiler/decompiler/optimizer semantics, public API, generated stubs, CI policy, or core monolith architecture:
-   - **Gate 0**: `P0-1` (`fix/messaging-cutscene-validation`, `5bb7118`) — *First review target once Milestone 3 closes*; verify compile-time error boundaries and confirm Section 2 `@`-prefix normalization policy.
+   - **Gate 0**: ~~`P0-1` (`fix/messaging-cutscene-validation`, `5bb7118`)~~ — **`PASS`** ([`docs/GATE0_B2_INDEPENDENT_REVIEW.md`](GATE0_B2_INDEPENDENT_REVIEW.md), merged at `66f38c9`; `D1` confirmed non-blocking).
    - **Wave 1**: `P2-3A` (`optimizer/liveness-and-defuse`) — liveness bitmask soundness & differential JVM proof.
    - **Wave 2**: `P1-6` (`fix/world-processor-intrinsic-validation` — 6-opcode Mindustry `v160.7` static-vs-var audit), `P1-1` (`runtime/vars-queries-token` — `7` regenerated stubs & `Vars.queries` API), `P2-3B` (`decompiler/roundtrip-cleanup` — `semantics.py` role precedence & zero-guessing).
    - **Wave 3**: `P1-4A`, `P1-4B`, `P1-4C` — byte-identical output proof, `<= 3%` latency variance, `src/__init__.py` forwarding integrity.
@@ -908,7 +919,7 @@ flowchart TD
 
 | # | Decision Point | Triggering Workstream | Options & Recommendation |
 | :---: | :--- | :---: | :--- |
-| **D1** | **`BaseRegistry` `@`-prefix normalization on non-`@` enum registries** | `P0-1` (Gate 0 review) | **(Recommended)** Retain uniform repo-wide `@`-stripping (`message("@announce")` → `message announce ...`) for backward compatibility across `10+` registries; OR open a separate cross-registry ADR later. |
+| **D1** | **`BaseRegistry` `@`-prefix normalization on non-`@` enum registries** | `P0-1` (Gate 0 **`PASS`**) | **Decided (Non-blocking):** Retain uniform repo-wide `@`-stripping (`message("@announce")` → `message announce ...`) for backward compatibility across `28` registries. Optional future cleanup for `@`-prefix case/snake asymmetry + contract tests. |
 | **D2** | **Authorization to regenerate the `7` protected `.pyi` stubs** | `P1-1` (Wave 2) | Required before running `python3 -m mlog.metadata` for `Vars.queries` (stub edits are protected by project invariants). |
 | **D3** | **Manual `workflow_dispatch` execution of `mindustry-v160-9.yml`** | `P1-2` (Wave 1) | Requires GitHub Actions dispatch permission to verify the experimental `v160.9` workflow end-to-end. |
 | **D4** | **Disposition of `14` private `_XCallable` exports in `mlog/__all__`** | `P2-2` (Wave 4) | **(Recommended)** Keep in `__all__` on `0.x` (or emit deprecation note) to preserve `test_public_api_contracts.py` & SemVer stability; remove only with explicit breaking/minor-policy sign-off. |
