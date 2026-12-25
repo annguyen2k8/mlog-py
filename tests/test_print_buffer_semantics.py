@@ -360,7 +360,10 @@ printflush("message1")
 
     def test_print_newline_character_output_and_mindustry_execution(self):
         """print('\\n') outputs a newline character in MLog, moving text buffer to a new line."""
-        from src.mindustry_validator import is_mindustry_available, validate_with_mindustry
+        from src.mindustry_validator import (
+            is_mindustry_available,
+            validate_with_mindustry,
+        )
 
         source = 'from mlog import print, printflush\nprint("Line 1")\nprint("\\n")\nprint("Line 2")\nprintflush("message1")\n'
         res = compile_py(source)
@@ -377,7 +380,7 @@ printflush("message1")
 
         # 2. Mindustry JVM engine validation if available
         if is_mindustry_available():
-            ok, msg, count = validate_with_mindustry(res.mlog)
+            ok, msg, _count = validate_with_mindustry(res.mlog)
             self.assertTrue(ok, f"Mindustry rejected print newline: {msg}")
 
         # 3. Decompile and roundtrip
@@ -388,7 +391,10 @@ printflush("message1")
 
     def test_print_crlf_normalization_prevents_unclosed_quotes(self):
         """String literals with CRLF/CR are normalized into escaped \\n to avoid Mindustry quote syntax errors."""
-        from src.mindustry_validator import is_mindustry_available, validate_with_mindustry
+        from src.mindustry_validator import (
+            is_mindustry_available,
+            validate_with_mindustry,
+        )
 
         source = 'from mlog import print\nprint("A\\r\\nB\\rC")\n'
         res = compile_py(source)
@@ -397,7 +403,7 @@ printflush("message1")
         self.assertIn('print "A\\nB\\nC"', res.mlog)
 
         if is_mindustry_available():
-            ok, msg, count = validate_with_mindustry(res.mlog)
+            ok, msg, _count = validate_with_mindustry(res.mlog)
             self.assertTrue(ok, f"Mindustry rejected normalized CRLF string: {msg}")
 
     def test_validator_rejects_unterminated_string_literal(self):
@@ -410,7 +416,10 @@ printflush("message1")
     def test_printchar_compilation_runtime_and_roundtrip(self):
         """printchar compiles, emulates character buffer append, and round-trips."""
         from src.metadata import _rt_printchar
-        from src.mindustry_validator import is_mindustry_available, validate_with_mindustry
+        from src.mindustry_validator import (
+            is_mindustry_available,
+            validate_with_mindustry,
+        )
 
         # 1. Compilation
         source = "from mlog import printchar\nprintchar(65)\nprintchar(val)\n"
@@ -430,7 +439,7 @@ printflush("message1")
 
         # 3. Mindustry JVM engine validation if available
         if is_mindustry_available():
-            ok, msg, count = validate_with_mindustry(res.mlog)
+            ok, msg, _count = validate_with_mindustry(res.mlog)
             self.assertTrue(ok, f"Mindustry rejected printchar: {msg}")
 
         # 4. Decompile and roundtrip
@@ -443,7 +452,10 @@ printflush("message1")
     def test_format_compilation_runtime_and_roundtrip(self):
         """format compiles, emulates placeholder substitution, and round-trips."""
         from src.metadata import _rt_format
-        from src.mindustry_validator import is_mindustry_available, validate_with_mindustry
+        from src.mindustry_validator import (
+            is_mindustry_available,
+            validate_with_mindustry,
+        )
 
         # 1. Compilation
         source = 'from mlog import print, format, printflush\nprint("val: {0}\\n")\nformat(42)\nprintflush("message1")\n'
@@ -464,7 +476,7 @@ printflush("message1")
 
         # 3. Mindustry JVM engine validation if available
         if is_mindustry_available():
-            ok, msg, count = validate_with_mindustry(res.mlog)
+            ok, msg, _count = validate_with_mindustry(res.mlog)
             self.assertTrue(ok, f"Mindustry rejected format: {msg}")
 
         # 4. Decompile and roundtrip
@@ -480,7 +492,10 @@ printflush("message1")
 
     def test_setrate_compilation_and_roundtrip(self):
         """setrate compiles and survives roundtrip."""
-        from src.mindustry_validator import is_mindustry_available, validate_with_mindustry
+        from src.mindustry_validator import (
+            is_mindustry_available,
+            validate_with_mindustry,
+        )
 
         # 1. Compilation
         source = "from mlog import setrate\nsetrate(60)\nsetrate(target_ipt)\n"
@@ -491,7 +506,7 @@ printflush("message1")
 
         # 2. Mindustry JVM engine validation if available
         if is_mindustry_available():
-            ok, msg, count = validate_with_mindustry(res.mlog)
+            ok, msg, _count = validate_with_mindustry(res.mlog)
             self.assertTrue(ok, f"Mindustry rejected setrate: {msg}")
 
         # 3. Decompile and roundtrip
@@ -586,7 +601,10 @@ printflush("message1")
 
     def test_mindustry_crlf_reproduction_directly(self):
         """Verify on real Mindustry JVM engine that raw CR causes quote error and normalized CRLF passes."""
-        from src.mindustry_validator import is_mindustry_available, validate_with_mindustry
+        from src.mindustry_validator import (
+            is_mindustry_available,
+            validate_with_mindustry,
+        )
 
         if not is_mindustry_available():
             self.skipTest("Mindustry engine classes not available")

@@ -1,6 +1,6 @@
 # Named Hardware Links vs Program Variables
 # Demonstrates the distinction between static device names and dynamic variables.
-from mlog import read, write, getlink, sensor
+from mlog import getlink, read, sensor, write
 
 # 1. Named hardware link (quoted string literal)
 val = read("cell1", 0)

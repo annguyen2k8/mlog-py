@@ -20,7 +20,6 @@ from mlog import (
     analyze_project,
     build_project_call_graph,
     explain_diagnostic,
-    explain_inference,
     validate_project,
 )
 
@@ -197,12 +196,12 @@ ucontrol.build(0, 0, bridge(content.blocks.salvo), 0, 0)
                 },
             )
             rep = analyze_project(root, interprocedural=True)
-            rec_a = [
+            rec_a = next(
                 r for r in rep.file_reports["caller_a.py"].inference_records if r.location.opcode == "ucontrol.build"
-            ][0]
-            rec_b = [
+            )
+            rec_b = next(
                 r for r in rep.file_reports["caller_b.py"].inference_records if r.location.opcode == "ucontrol.build"
-            ][0]
+            )
             self.assertEqual(rec_a.resolved.name, "duo")  # type: ignore[union-attr]
             self.assertEqual(rec_b.resolved.name, "salvo")  # type: ignore[union-attr]
             # Callers remain completely isolated (not merged to ambiguous)
@@ -508,9 +507,9 @@ def pick():
                 assert r4.cache_stats is not None
                 self.assertIn("utils.py", r4.file_reports)
                 self.assertNotIn("helpers.py", r4.file_reports)
-                main_rec = [
+                main_rec = next(
                     r for r in r4.file_reports["main.py"].inference_records if r.location.opcode == "ucontrol.build"
-                ][0]
+                )
                 self.assertEqual(main_rec.status, InferenceStatus.UNRESOLVED)
 
                 # Restore helpers.py for next backend loop cleanly
@@ -549,12 +548,12 @@ ucontrol.build(0, 0, get_b(), 0, 0)
             )
             # Standalone analyze_content does NOT look for external files on disk
             single = analyze_content((root / "main.py").read_text(encoding="utf-8"), mode="python", interprocedural=True)
-            single_rec = [r for r in single.inference_records if r.location.opcode == "ucontrol.build"][0]
+            single_rec = next(r for r in single.inference_records if r.location.opcode == "ucontrol.build")
             self.assertEqual(single_rec.status, InferenceStatus.UNRESOLVED)
 
             # interprocedural=False default leaves cross-module unresolved
             off = analyze_project(root, dataflow=True, interprocedural=False)
-            off_rec = [r for r in off.file_reports["main.py"].inference_records if r.location.opcode == "ucontrol.build"][0]
+            off_rec = next(r for r in off.file_reports["main.py"].inference_records if r.location.opcode == "ucontrol.build")
             self.assertEqual(off_rec.status, InferenceStatus.UNRESOLVED)
 
             # interprocedural=True resolves deterministically without executing source
@@ -565,7 +564,7 @@ ucontrol.build(0, 0, get_b(), 0, 0)
                 on1.to_json(include_explanations=True),
                 on2.to_json(include_explanations=True),
             )
-            on_rec = [r for r in on1.file_reports["main.py"].inference_records if r.location.opcode == "ucontrol.build"][0]
+            on_rec = next(r for r in on1.file_reports["main.py"].inference_records if r.location.opcode == "ucontrol.build")
             self.assertEqual(on_rec.status, InferenceStatus.RESOLVED)
             self.assertEqual(on_rec.resolved.name, "duo")  # type: ignore[union-attr]
 
@@ -647,8 +646,8 @@ ucontrol.build(0, 0, sub.ok(), 0, 0)
                 self.assertEqual(out, outs[0])
 
             rep = analyze_project(root, interprocedural=True, cache=cache)
-            bad_rec = [r for r in rep.file_reports["bad_attr.py"].inference_records if r.location.opcode == "ucontrol.build"][0]
-            good_rec = [r for r in rep.file_reports["good_from.py"].inference_records if r.location.opcode == "ucontrol.build"][0]
+            bad_rec = next(r for r in rep.file_reports["bad_attr.py"].inference_records if r.location.opcode == "ucontrol.build")
+            good_rec = next(r for r in rep.file_reports["good_from.py"].inference_records if r.location.opcode == "ucontrol.build")
             self.assertEqual(bad_rec.status, InferenceStatus.UNRESOLVED)
             self.assertEqual(good_rec.status, InferenceStatus.RESOLVED)
             self.assertEqual(good_rec.resolved.name, "duo")  # type: ignore[union-attr]
@@ -1088,10 +1087,10 @@ ucontrol.build(0, 0, use_c(), 0, 0)
                     [d.file for d in v1.diagnostics if d.code == "MLOG-C001"],
                     ["sinks.py"],
                 )
-                c_rec = [
+                c_rec = next(
                     r for r in v1.file_reports["c_user.py"].dependency_report.inference_records
                     if r.location.opcode == "ucontrol.build"
-                ][0]
+                )
                 self.assertEqual(c_rec.resolved.name, "duo")  # type: ignore[union-attr]
 
                 # 2. Edit entry.py (2 hops away from sinks.py!) -> invalidates entry, mid, sinks; unrelated hits!
@@ -1120,10 +1119,10 @@ bridge(content.blocks.duo)
                 r3 = analyze_project(root, options=opts, cache=cache)
                 assert r3.cache_stats is not None
                 self.assertEqual(r3.cache_stats.misses, 5)
-                c_rec3 = [
+                c_rec3 = next(
                     r for r in r3.file_reports["c_user.py"].inference_records
                     if r.location.opcode == "ucontrol.build"
-                ][0]
+                )
                 self.assertEqual(c_rec3.resolved.name, "ripple")  # type: ignore[union-attr]
 
                 # 4. Edit pkg/__init__.py re-export & exports.py __all__
@@ -1155,9 +1154,9 @@ bridge(content.blocks.duo)
                 # 6. Graph-only change without modifying pkg_user.py or pkg/__init__.py: create colliding pkg.py!
                 _write_files(root, {"pkg.py": "def pick(): return 1\n"})
                 r6 = analyze_project(root, options=opts, cache=cache)
-                pkg_rec6 = [
+                pkg_rec6 = next(
                     r for r in r6.file_reports["pkg_user.py"].inference_records if r.location.opcode == "ucontrol.build"
-                ][0]
+                )
                 self.assertEqual(pkg_rec6.status, InferenceStatus.UNRESOLVED)
                 r6_full = analyze_project(root, options=opts)
                 self.assertEqual(r6.to_json(include_explanations=True), r6_full.to_json(include_explanations=True))

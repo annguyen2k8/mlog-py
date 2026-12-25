@@ -5,9 +5,10 @@ backward compatibility with legacy ucontrol/ulocate calls, alias namespaces, and
 """
 
 import unittest
+
+from src import mlog
 from src.errors import CompileError
-from src.mlog import UnitControl, compile_py
-import src.mlog as mlog
+from src.mlog import compile_py
 
 
 class TestUnitControlNamespace(unittest.TestCase):
@@ -107,9 +108,9 @@ ucontrol.within(10, 20, 5, outRes)
 
     def test_legacy_unit_control_aliases_removed(self):
         """Verify legacy unitControl and unit_control aliases are completely removed."""
-        with self.assertRaises(Exception):
+        with self.assertRaises(CompileError):
             compile_py("from mlog import unitControl\nunitControl.move(1, 2)\n")
-        with self.assertRaises(Exception):
+        with self.assertRaises(CompileError):
             compile_py("from mlog import unit_control\nunit_control.move(1, 2)\n")
         self.assertFalse(hasattr(mlog, "unitControl"))
         self.assertFalse(hasattr(mlog, "unit_control"))
@@ -148,9 +149,9 @@ ulocate.spawn(outX, outY, found, b)
 
     def test_legacy_unit_locate_aliases_removed(self):
         """Verify legacy unitLocate and unit_locate aliases are completely removed."""
-        with self.assertRaises(Exception):
+        with self.assertRaises(CompileError):
             compile_py("from mlog import unitLocate\nunitLocate.ore('@copper', outX, outY, found)\n")
-        with self.assertRaises(Exception):
+        with self.assertRaises(CompileError):
             compile_py("from mlog import unit_locate\nunit_locate.spawn(outX, outY, found)\n")
         self.assertFalse(hasattr(mlog, "unitLocate"))
         self.assertFalse(hasattr(mlog, "unit_locate"))
@@ -389,7 +390,7 @@ dx, dy, dfound = ulocate.damaged()
 
     def test_pure_python_all_unpacking_variants(self):
         """Verify pure Python execution supports canonical tuple unpacking, wrappers, intermediate variables, and nested unpacking."""
-        from mlog import ulocate, LocateResult, OreLocateResult
+        from mlog import LocateResult, OreLocateResult, ulocate
 
         # Canonical unpacking
         c4_x, c4_y, c4_f, c4_b = ulocate.building("core", False)
@@ -438,10 +439,10 @@ dx, dy, dfound = ulocate.damaged()
 
         # Arity mismatches raise standard Python ValueError
         with self.assertRaises(ValueError):
-            a, b = ulocate.ore("@copper")
+            _a, _b = ulocate.ore("@copper")
 
         with self.assertRaises(ValueError):
-            a, b, c, d, e = ulocate.building("core", False)
+            _a, _b, _c, _d, _e = ulocate.building("core", False)
 
         # Mock notification docstring check
         self.assertIn("does NOT connect to or query a live Mindustry instance", LocateResult.__doc__)

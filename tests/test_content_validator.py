@@ -10,9 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests._mypy_helper import mypy_cmd
 from mlog import (
-    ContentDiagnostic,
     ContentValidationReport,
     DiagnosticSeverity,
     ProjectValidationReport,
@@ -22,6 +20,7 @@ from mlog import (
     validate_content,
     validate_project,
 )
+from tests._mypy_helper import mypy_cmd
 
 
 class TestContentValidator(unittest.TestCase):
@@ -214,6 +213,7 @@ y = content.blocks.duo
                 capture_output=True,
                 text=True,
                 cwd=str(repo_root),
+                check=False,
             )
             self.assertEqual(mypy_res.returncode, 0, mypy_res.stdout + mypy_res.stderr)
 
@@ -224,6 +224,7 @@ y = content.blocks.duo
                     capture_output=True,
                     text=True,
                     cwd=str(repo_root),
+                    check=False,
                 )
                 self.assertEqual(pr_res.returncode, 0, pr_res.stdout + pr_res.stderr)
 

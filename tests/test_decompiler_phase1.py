@@ -13,16 +13,12 @@ import os
 import unittest
 
 from src.decompiler.cfg import (
-    BasicBlock,
-    CFGBuilder,
-    CFGEdge,
-    ControlFlowGraph,
     EdgeType,
     build_cfg,
 )
-from src.decompiler.errors import DecompileError, MlogParseError
-from src.decompiler.instruction import JumpType, MlogInstruction
-from src.decompiler.parser import MlogParser, parse_mlog
+from src.decompiler.errors import MlogParseError
+from src.decompiler.instruction import JumpType
+from src.decompiler.parser import parse_mlog
 
 
 class TestDecompilerPhase1(unittest.TestCase):

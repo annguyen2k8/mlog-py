@@ -17,7 +17,6 @@ from tests.execution_trace_harness import (
     extract_comparable_vars,
 )
 
-
 CORPUS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "corpus")
 RECURSIVE_CORPUS = {"recursive_factorial.mlog", "recursion.mlog"}
 
@@ -148,19 +147,19 @@ class TestMilestoneNLoopAndFallbackFidelity(unittest.TestCase):
             (
                 "cond_break",
                 "set i 0\nset s 0\njump 6 greaterThanEq i 5\njump 6 equal i 2\n"
-                "op add i i 1\njump 2 always 0 0\nset x 1\njump 9 equal x 0\n"
-                "jump 10 equal x 1\nset res 10\nset after 20\nstop\n",
+                + "op add i i 1\njump 2 always 0 0\nset x 1\njump 9 equal x 0\n"
+                + "jump 10 equal x 1\nset res 10\nset after 20\nstop\n",
             ),
             (
                 "cond_continue",
                 "set i 0\njump 5 greaterThanEq i 3\nop add i i 1\njump 1 equal i 2\n"
-                "jump 1 always 0 0\nset x 1\njump 8 equal x 0\njump 9 equal x 1\n"
-                "set res 10\nset after 20\nstop\n",
+                + "jump 1 always 0 0\nset x 1\njump 8 equal x 0\njump 9 equal x 1\n"
+                + "set res 10\nset after 20\nstop\n",
             ),
             (
                 "cond_end",
                 "set a 0\njump 3 notEqual a 0\njump 9 equal a 1\nset x 1\n"
-                "jump 6 equal x 0\njump 7 equal x 1\nset res 10\nset after 20\nstop\n",
+                + "jump 6 equal x 0\njump 7 equal x 1\nset res 10\nset after 20\nstop\n",
             ),
         ]
         for label, mlog in cases:

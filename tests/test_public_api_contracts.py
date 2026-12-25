@@ -13,7 +13,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests._mypy_helper import mypy_cmd
 import mlog
 import mlog.beta
 import mlog.content
@@ -23,6 +22,7 @@ import mlog.content_dataflow
 import mlog.content_explain
 import mlog.content_validator
 import mlog.decompiler
+from tests._mypy_helper import mypy_cmd
 
 
 class TestPublicApiInventoryAndExports(unittest.TestCase):
@@ -317,6 +317,7 @@ class TestCliContracts(unittest.TestCase):
             [sys.executable, "-m", "mlog", "--help"],
             capture_output=True,
             text=True,
+            check=False,
         )
         self.assertEqual(proc.returncode, 0)
         self.assertIn("{compile, decompile, analyze, validate}", proc.stdout)
@@ -553,6 +554,7 @@ flare: UnitDef = units.air.flare
                 capture_output=True,
                 text=True,
                 env=env,
+                check=False,
             )
             self.assertEqual(
                 proc.returncode,

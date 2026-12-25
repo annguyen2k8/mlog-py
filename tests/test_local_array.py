@@ -1,13 +1,12 @@
 """Unit and regression tests for mlog.beta.LocalArray."""
 
 import unittest
-import ast
 
-from src.errors import CompileError
 from src.beta import LocalArray as PureLocalArray
+from src.errors import CompileError
+from src.mindustry_validator import is_mindustry_available, validate_with_mindustry
 from src.mlog import compile_py
 from src.validator import MlogValidator
-from src.mindustry_validator import is_mindustry_available, validate_with_mindustry
 
 
 class TestPureLocalArray(unittest.TestCase):
@@ -364,7 +363,7 @@ arr[3] = arr[2] * 2
 final_val = arr[3]
 """
         res = compile_py(code)
-        valid, msg, count = validate_with_mindustry(res.mlog)
+        valid, msg, _count = validate_with_mindustry(res.mlog)
         self.assertTrue(valid, f"Mindustry assembly error: {msg}")
 
 

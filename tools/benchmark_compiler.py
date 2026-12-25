@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import copy
 import dataclasses
 import gc
 import inspect
@@ -35,7 +34,7 @@ import sys
 import time
 import tracemalloc
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Optional
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -45,7 +44,7 @@ from mlog import compile_py
 from mlog.comments import transform_comments_to_print
 from mlog.compiler import Compiler, fold_constants
 from mlog.emitter import Emitter
-from mlog.ir import IRJump, IRLabel, IRNode, IROp, IRRaw, IRSet
+from mlog.ir import IRJump, IRNode, IROp, IRRaw, IRSet
 from mlog.optimizer import (
     FallthroughJumpEliminationPass,
     IROptimizerPipeline,
@@ -114,13 +113,13 @@ def _gen_branch_heavy(n_blocks: int) -> str:
     for i in range(n_blocks):
         lines.append(f"if (x + {i}) % 3 == 0:")
         lines.append(f"    acc = acc + (y * 2 + {i})")
-        lines.append(f"    x = x + 1")
+        lines.append("    x = x + 1")
         lines.append("else:")
         lines.append(f"    if (y + {i}) & 1:")
         lines.append(f"        acc = acc + (x ^ {i + 1})")
         lines.append("    else:")
         lines.append(f"        acc = acc - (x - {i})")
-        lines.append(f"    y = y + 1")
+        lines.append("    y = y + 1")
     lines.append("print(acc)")
     lines.append("stop()")
     return "\n".join(lines) + "\n"
@@ -136,11 +135,11 @@ def _gen_loop_heavy(n_loops: int, iters: int) -> str:
         lines.append(f"k{i} = 0")
         lines.append(f"while k{i} < {iters}:")
         lines.append(f"    t = (seed + k{i}) * 3 ^ {i + 5}")
-        lines.append(f"    if t % 5 == 0:")
+        lines.append("    if t % 5 == 0:")
         lines.append(f"        k{i} = k{i} + 1")
         lines.append("        continue")
-        lines.append(f"    acc = acc + (t & 31)")
-        lines.append(f"    if acc > 10000:")
+        lines.append("    acc = acc + (t & 31)")
+        lines.append("    if acc > 10000:")
         lines.append("        break")
         lines.append(f"    k{i} = k{i} + 1")
     lines.append("print(acc)")
@@ -153,7 +152,7 @@ def _gen_func_heavy(n_funcs: int, calls_per_func: int) -> str:
     for i in range(n_funcs):
         lines.append(f"def fn_{i}(p, q):")
         lines.append(f"    r = (p + {i + 1}) * (q + 2) - (p & q)")
-        lines.append(f"    if r % 2 == 0:")
+        lines.append("    if r % 2 == 0:")
         lines.append(f"        return r + {i}")
         lines.append(f"    return r ^ {i + 3}")
     lines.append("acc = 1")
@@ -176,7 +175,7 @@ def _gen_array_heavy(n_ops: int, array_len: int) -> str:
         idx = i % array_len
         lines.append(f"write(acc + {i + 1}, 'cell1', base + {idx})")
         lines.append(f"v = read('cell1', base + {idx})")
-        lines.append(f"acc = (acc + v * 2) & 1023")
+        lines.append("acc = (acc + v * 2) & 1023")
     lines.append("print(acc)")
     lines.append("stop()")
     return "\n".join(lines) + "\n"
@@ -194,11 +193,11 @@ def _gen_unstructured(n_raw: int) -> str:
         if m == 0:
             lines.append(f"raw('op add acc acc {i + 1}')")
         elif m == 1:
-            lines.append(f"raw('op xor x x y')")
+            lines.append("raw('op xor x x y')")
         elif m == 2:
             lines.append(f"set(y, (x + {i}) & 63)")
         else:
-            lines.append(f"raw('op add acc acc y')")
+            lines.append("raw('op add acc acc y')")
     lines.append("raw('set acc acc')")
     lines.append("print(acc)")
     lines.append("stop()")
@@ -244,7 +243,7 @@ def _gen_jump_chain(n_stages: int) -> str:
     return "\n".join(lines) + "\n"
 
 
-def build_workloads() -> List[Workload]:
+def build_workloads() -> list[Workload]:
     return [
         # Straight-line (fold_constants=False stresses optimizer temp propagation too)
         Workload("straight_small", "straight_line", "small", _gen_straight_line(6), fold_constants=False),
@@ -284,7 +283,7 @@ def _count_ast_nodes(tree: ast.AST) -> int:
     return sum(1 for _ in ast.walk(tree))
 
 
-def _count_unique_tmps(ir: List[IRNode]) -> int:
+def _count_unique_tmps(ir: list[IRNode]) -> int:
     tmps = set()
     for instr in ir:
         it = type(instr)
@@ -308,18 +307,18 @@ def _count_unique_tmps(ir: List[IRNode]) -> int:
     return len(tmps)
 
 
-def _count_jumps(ir: List[IRNode]) -> int:
+def _count_jumps(ir: list[IRNode]) -> int:
     return sum(1 for instr in ir if type(instr) is IRJump)
 
 
 def _run_instrumented_pipeline(
-    ir_in: List[IRNode], max_iterations: int = 8
-) -> Tuple[List[IRNode], Dict[str, Any]]:
+    ir_in: list[IRNode], max_iterations: int = 8
+) -> tuple[list[IRNode], dict[str, Any]]:
     """Run IROptimizerPipeline passes with per-pass timing and invocation counts.
 
     Mirrors IROptimizerPipeline.optimize() exactly without modifying it.
     """
-    pass_stats: Dict[str, Dict[str, Any]] = {}
+    pass_stats: dict[str, dict[str, Any]] = {}
 
     def _rec(name: str, dt_ms: float, changed: bool, before_len: int, after_len: int) -> None:
         entry = pass_stats.setdefault(
@@ -418,7 +417,7 @@ def _run_instrumented_pipeline(
     }
 
 
-def _stats_summary(samples: List[float]) -> Dict[str, float]:
+def _stats_summary(samples: list[float]) -> dict[str, float]:
     s = sorted(samples)
     p95_idx = min(len(s) - 1, int(0.95 * len(s)))
     return {
@@ -432,10 +431,10 @@ def _stats_summary(samples: List[float]) -> Dict[str, float]:
 
 def _measure_stages(
     wl: Workload, optimize: bool, warmups: int, repeats: int
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Measure each compiler stage independently across warmups + repeats."""
     # Pre-warmed stage timings
-    stage_samples: Dict[str, List[float]] = {
+    stage_samples: dict[str, list[float]] = {
         "comments": [],
         "ast_parse": [],
         "ast_validate": [],
@@ -445,16 +444,16 @@ def _measure_stages(
         "emitter": [],
         "validator": [],
     }
-    pass_acc: Dict[str, Dict[str, List[float]]] = {}
-    pass_meta: Dict[str, Dict[str, Any]] = {}
-    layout_check_samples: List[float] = []
-    cfg_samples: List[float] = []
-    liveness_samples: List[float] = []
+    pass_acc: dict[str, dict[str, list[float]]] = {}
+    pass_meta: dict[str, dict[str, Any]] = {}
+    layout_check_samples: list[float] = []
+    cfg_samples: list[float] = []
+    liveness_samples: list[float] = []
     iterations_val = 0
     layout_unsafe = False
 
     # Measure total compile_py separately (no per-stage instrumentation overhead)
-    total_samples: List[float] = []
+    total_samples: list[float] = []
     for i in range(warmups + repeats):
         t0 = time.perf_counter()
         res = compile_py(
@@ -470,8 +469,8 @@ def _measure_stages(
             total_samples.append(dt)
 
     # Per-stage breakdown
-    ir_pre_opt: List[IRNode] = []
-    ir_post_opt: List[IRNode] = []
+    ir_pre_opt: list[IRNode] = []
+    ir_post_opt: list[IRNode] = []
     ast_node_count = 0
     for i in range(warmups + repeats):
         t0 = time.perf_counter()
@@ -604,7 +603,7 @@ def _measure_stages(
         peak_opt = 0
 
     emitted_lines = len([ln for ln in res.mlog.splitlines() if ln.strip()])
-    passes_summary: Dict[str, Any] = {}
+    passes_summary: dict[str, Any] = {}
     for pname, m in pass_meta.items():
         passes_summary[pname] = {
             **m,
@@ -662,7 +661,7 @@ def _measure_stages(
     }
 
 
-def _measure_cold_start(wl: Workload) -> Dict[str, float]:
+def _measure_cold_start(wl: Workload) -> dict[str, float]:
     """Measure fresh-process cold-start latency for optimize=False and optimize=True."""
     script = (
         "import json, sys, time\n"
@@ -675,7 +674,7 @@ def _measure_cold_start(wl: Workload) -> Dict[str, float]:
         "compile_py(src, optimize=opt, validate=True, allow_functions=allow_fn, fold_constants=fold)\n"
         "print(round((time.perf_counter() - t0) * 1000.0, 4))\n"
     )
-    out: Dict[str, float] = {}
+    out: dict[str, float] = {}
     for label, flag in (("opt_false_ms", "0"), ("opt_true_ms", "1")):
         p = subprocess.run(
             [sys.executable, "-c", script, flag, "1" if wl.allow_functions else "0", "1" if wl.fold_constants else "0"],
@@ -690,11 +689,11 @@ def _measure_cold_start(wl: Workload) -> Dict[str, float]:
 
 def _measure_jvm(
     wl: Workload, base_mlog: str, opt_mlog: str, warmups: int, repeats: int
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     from mlog.mindustry_validator import run_with_mindustry
 
-    def _run_one(mlog_text: str) -> Tuple[Dict[str, Any], Any]:
-        times: List[float] = []
+    def _run_one(mlog_text: str) -> tuple[dict[str, Any], Any]:
+        times: list[float] = []
         last_res = None
         for i in range(warmups + repeats):
             t0 = time.perf_counter()
@@ -724,11 +723,11 @@ def _measure_jvm(
     base_info, base_res = _run_one(base_mlog)
     opt_info, opt_res = _run_one(opt_mlog)
 
-    def _norm_vars(v: Dict[str, Any]) -> Dict[str, Any]:
+    def _norm_vars(v: dict[str, Any]) -> dict[str, Any]:
         return {
             k: val
             for k, val in v.items()
-            if not (k.startswith("__") or k.startswith("___") or k.startswith("tmp_val_") or k.startswith("@"))
+            if not k.startswith(("__", "___", "tmp_val_", "@"))
         }
 
     equiv = (
@@ -749,13 +748,13 @@ def _default_optimize_is_false() -> bool:
     return sig.parameters["optimize"].default is False
 
 
-def _environment_info() -> Dict[str, Any]:
+def _environment_info() -> dict[str, Any]:
     git_rev = "unknown"
     try:
         git_rev = subprocess.check_output(
             ["git", "rev-parse", "--short", "HEAD"], cwd=REPO_ROOT, text=True
         ).strip()
-    except Exception:
+    except (OSError, subprocess.SubprocessError):  # git metadata is optional; keep "unknown"
         pass
     return {
         "python": platform.python_version(),
@@ -767,7 +766,7 @@ def _environment_info() -> Dict[str, Any]:
     }
 
 
-def run_benchmark(args: argparse.Namespace) -> Dict[str, Any]:
+def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
     workloads = build_workloads()
     if args.workload:
         wanted = set(args.workload)
@@ -788,13 +787,13 @@ def run_benchmark(args: argparse.Namespace) -> Dict[str, Any]:
             raise RuntimeError(f"JVM warmup failed: {warm.message}")
 
     # Measure fresh-process cold-start for one representative workload if requested.
-    cold_starts: Dict[str, Dict[str, float]] = {}
+    cold_starts: dict[str, dict[str, float]] = {}
     if args.cold_start:
         for wl in workloads:
             if wl.size in ("small", "large", "stress"):
                 cold_starts[wl.name] = _measure_cold_start(wl)
 
-    results: Dict[str, Any] = {}
+    results: dict[str, Any] = {}
     for wl in workloads:
         base = _measure_stages(wl, optimize=False, warmups=args.warmups, repeats=args.repeats)
         opt = _measure_stages(wl, optimize=True, warmups=args.warmups, repeats=args.repeats)
@@ -802,7 +801,7 @@ def run_benchmark(args: argparse.Namespace) -> Dict[str, Any]:
         base_mlog = base.pop("mlog")
         opt_mlog = opt.pop("mlog")
 
-        entry: Dict[str, Any] = {
+        entry: dict[str, Any] = {
             "category": wl.category,
             "size": wl.size,
             "fold_constants": wl.fold_constants,
@@ -875,11 +874,11 @@ def compare_reports(before_path: str, after_path: str, latency_threshold_pct: fl
     )
     print("-" * 118)
 
-    regressions: List[str] = []
+    regressions: list[str] = []
     for name in common:
         bw, aw = b_wls[name], a_wls[name]
 
-        def _fmt(bv: float, av: float) -> Tuple[str, float]:
+        def _fmt(bv: float, av: float) -> tuple[str, float]:
             pct = ((av - bv) / bv * 100.0) if bv > 0 else 0.0
             return f"{bv:6.2f}->{av:6.2f}({pct:+4.0f}%)", pct
 

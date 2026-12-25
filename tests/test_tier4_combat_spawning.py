@@ -11,15 +11,10 @@ Covers:
 """
 
 import unittest
-from src.compiler import Compiler
+
 from src.decompiler import decompile
 from src.mindustry_validator import is_mindustry_available, run_with_mindustry
 from src.mlog import compile_py
-from src.mlog_registry import (
-    StatusEffects,
-    Teams,
-    Units,
-)
 
 
 @unittest.skipUnless(is_mindustry_available(), "Mindustry validation harness unavailable")

@@ -12,7 +12,6 @@ import tempfile
 import time
 import tracemalloc
 import unittest
-from typing import Dict, List
 
 from src.decompiler import decompile, decompile_with_source_map
 from src.decompiler.cfg import build_cfg
@@ -21,7 +20,6 @@ from src.decompiler.structured_ir import UnstructuredNode
 from src.decompiler.structurer import structure_cfg
 from src.errors import CompileError
 from src.mlog import compile_py
-
 
 CORPUS_DIR = os.path.join(os.path.dirname(__file__), "corpus")
 
@@ -37,7 +35,7 @@ RECURSIVE_CORPUS = {
 class TestCorpusDecompilation(unittest.TestCase):
     """Verifies that all corpus cases decompile to valid Python DSL."""
 
-    def _get_corpus_files(self, category: str) -> List[str]:
+    def _get_corpus_files(self, category: str) -> list[str]:
         path = os.path.join(CORPUS_DIR, category, "*.mlog")
         files = sorted(glob.glob(path))
         self.assertTrue(len(files) > 0, f"No files found in {category}")
@@ -64,7 +62,7 @@ class TestCorpusDecompilation(unittest.TestCase):
                 os.remove(tmp_path)
 
         # 3. Debug mode check
-        dbg_code, dbg_sm = decompile_with_source_map(mlog_text, filename=path, debug=True)
+        dbg_code, _dbg_sm = decompile_with_source_map(mlog_text, filename=path, debug=True)
         ast.parse(dbg_code)
 
         # 4. Source map integrity
@@ -177,7 +175,7 @@ class TestCorpusSourceMapping(unittest.TestCase):
             with open(path) as f:
                 mlog_text = f.read()
 
-            py_code, sm = decompile_with_source_map(mlog_text, filename=path)
+            _py_code, sm = decompile_with_source_map(mlog_text, filename=path)
 
             for m in sm.mappings:
                 for addr in m.mlog_addresses:
@@ -206,7 +204,7 @@ class TestCorpusSourceMapping(unittest.TestCase):
         with open(path) as f:
             mlog_text = f.read()
 
-        dbg_code, sm = decompile_with_source_map(mlog_text, debug=True)
+        dbg_code, _sm = decompile_with_source_map(mlog_text, debug=True)
         for line in dbg_code.splitlines():
             if line.strip().startswith("# mlog["):
                 self.assertTrue(line.strip().endswith("]"))
@@ -223,8 +221,8 @@ class TestCorpusPerformanceAndScaling(unittest.TestCase):
             (1000, os.path.join(CORPUS_DIR, "pathological", "scale_1000_instr.mlog")),
         ]
 
-        times: Dict[int, float] = {}
-        mems: Dict[int, float] = {}
+        times: dict[int, float] = {}
+        mems: dict[int, float] = {}
 
         for n, path in scales:
             with open(path) as f:
@@ -233,7 +231,7 @@ class TestCorpusPerformanceAndScaling(unittest.TestCase):
             tracemalloc.start()
             t0 = time.perf_counter()
 
-            py_code, sm = decompile_with_source_map(text, filename=path)
+            _py_code, _sm = decompile_with_source_map(text, filename=path)
 
             t_elapsed = time.perf_counter() - t0
             _, peak_mem = tracemalloc.get_traced_memory()

@@ -20,28 +20,25 @@ Validates that:
 - Mindustry LExecutor runtime execution matches expected results.
 """
 
-import io
-import math
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 from src.compiler import (
-    Compiler,
     CompileError,
+    Compiler,
     ConstantFolder,
     fold_constants,
-    compile_source_to_ir,
-    MAX_SAFE_INT,
-    MIN_SAFE_INT,
 )
-from src.mlog import compile_py, main
-from src.optimizer import ConstantFolder as OptConstantFolder, fold_constants as opt_fold_constants
 from src.mindustry_validator import (
     is_mindustry_available,
     run_with_mindustry,
     validate_with_mindustry,
+)
+from src.mlog import compile_py, main
+from src.optimizer import (
+    ConstantFolder as OptConstantFolder,
+    fold_constants as opt_fold_constants,
 )
 
 
@@ -442,7 +439,7 @@ class TestArrayStaticResolution(unittest.TestCase):
         code = """
 arr = Array("cell1", size=2 * 8)
 """
-        res = compile_py(code)
+        compile_py(code)
         c = Compiler(fold_constants=True)
         import ast
         tree = ast.parse(code)
@@ -526,7 +523,7 @@ i = 10 > 5
 end
 """
         res = compile_py(code)
-        ok, msg, count = validate_with_mindustry(res.mlog)
+        ok, msg, _count = validate_with_mindustry(res.mlog)
         self.assertTrue(ok, f"Validation failed: {msg}")
 
         ok, vars_dict, msg = run_with_mindustry(res.mlog)
@@ -555,7 +552,7 @@ val3 = arr[3]
 end
 """
         res = compile_py(code)
-        ok, msg, count = validate_with_mindustry(res.mlog)
+        ok, msg, _count = validate_with_mindustry(res.mlog)
         self.assertTrue(ok, f"Validation failed: {msg}")
 
         self.assertIn("write 15 cell1 0", res.mlog)

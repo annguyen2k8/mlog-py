@@ -12,13 +12,12 @@ Tests verify:
 """
 
 import unittest
-from typing import List, Tuple
 
 from src.compiler import CompileError
 from src.decompiler import decompile
+from src.metadata import _rt_select
 from src.mindustry_validator import is_mindustry_available, run_with_mindustry
 from src.mlog import compile_py
-from src.metadata import _rt_select
 from src.validator import MlogValidator, ValidationError
 
 
@@ -410,7 +409,7 @@ class TestRuntimeShortCircuitAndMindustrySemantics(unittest.TestCase):
         compiled = compile_py("from mlog import print\nx = print(1) if cond else print(2)")
         lines = compiled.mlog.strip().splitlines()
         # Find jump to else target line index
-        jump_to_else = [l for l in lines if l.startswith("jump ") and "equal cond 0" in l][0]
+        jump_to_else = next(l for l in lines if l.startswith("jump ") and "equal cond 0" in l)
         else_target_idx = int(jump_to_else.split()[1])
 
         print1_idx = lines.index("print 1")
@@ -526,7 +525,7 @@ class TestRuntimeShortCircuitAndMindustrySemantics(unittest.TestCase):
 
     def test_instruction_trace_short_circuit_verification(self):
         """Simulate step-by-step instruction execution to prove non-evaluated branches are never executed."""
-        def run_mlog(code_str: str, init_vars: dict) -> Tuple[dict, List[int], List[str]]:
+        def run_mlog(code_str: str, init_vars: dict) -> tuple[dict, list[int], list[str]]:
             """Minimal MLOG interpreter for trace verification."""
             res = compile_py(code_str)
             lines = [l.strip() for l in res.mlog.strip().splitlines() if l.strip()]
@@ -572,7 +571,6 @@ class TestRuntimeShortCircuitAndMindustrySemantics(unittest.TestCase):
                     vars_state["_printed"] = vars_state.get("_printed", []) + [tokens[1]]
                 elif op == "read":
                     dest = tokens[1]
-                    cell = tokens[2]
                     idx = int(vars_state.get(tokens[3], tokens[3]))
                     if idx >= 10:
                         raise IndexError(f"out of bounds read: {idx} >= 10")

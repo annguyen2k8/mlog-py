@@ -17,6 +17,7 @@ Verifies:
 import functools
 import unittest
 
+import mlog
 from src.decompiler import decompile
 from src.decompiler.errors import MlogParseError
 from src.decompiler.parser import MlogParser
@@ -27,7 +28,6 @@ from src.mindustry_validator import (
 )
 from src.mlog import compile_py
 from src.validator import MlogValidator, ValidationError
-import mlog
 
 
 def _requires_mindustry(test):
@@ -232,14 +232,14 @@ class TestNoopSupport(unittest.TestCase):
     @_requires_mindustry
     def test_mindustry_harness_rejects_noop_with_args(self):
         """Real Mindustry engine rejects 'noop 1' as InvalidStatement."""
-        valid, msg, count = validate_with_mindustry("noop 1")
+        valid, msg, _count = validate_with_mindustry("noop 1")
         self.assertFalse(valid, "Expected noop with args to be rejected")
         self.assertIn("InvalidStatement", msg)
 
     @_requires_mindustry
     def test_mindustry_harness_rejects_invalid_opcode(self):
         """Real Mindustry engine rejects non-existent opcode as InvalidStatement."""
-        valid, msg, count = validate_with_mindustry("fake_opcode foo bar")
+        valid, msg, _count = validate_with_mindustry("fake_opcode foo bar")
         self.assertFalse(valid, "Expected non-existent opcode to be rejected")
         self.assertIn("InvalidStatement", msg)
 
@@ -282,7 +282,7 @@ class TestNoopSupport(unittest.TestCase):
     @_requires_mindustry
     def test_mindustry_harness_rejects_privileged_opcode(self):
         """Real Mindustry engine rejects privileged opcodes when unprivileged."""
-        valid, msg, count = validate_with_mindustry("spawnunit @flare 0 0")
+        valid, msg, _count = validate_with_mindustry("spawnunit @flare 0 0")
         self.assertFalse(valid, "Expected privileged opcode to be rejected in non-privileged harness")
         self.assertIn("InvalidStatement", msg)
 
@@ -290,7 +290,7 @@ class TestNoopSupport(unittest.TestCase):
     def test_mindustry_harness_prevents_index_mismatch_exploit_garbage_opcode(self):
         """Regression: index shift must never cause a garbage opcode to be accepted as noop."""
         mlog_text = 'print "a; noop ; b"\ninvalid_opcode foo'
-        valid, msg, count = validate_with_mindustry(mlog_text)
+        valid, msg, _count = validate_with_mindustry(mlog_text)
         self.assertFalse(valid, "Expected garbage opcode to be rejected even with '; noop ;' in preceding string")
         self.assertIn("InvalidStatement", msg)
         self.assertIn("invalid_opcode", msg)
@@ -299,7 +299,7 @@ class TestNoopSupport(unittest.TestCase):
     def test_mindustry_harness_prevents_index_mismatch_exploit_privileged_opcode(self):
         """Regression: index shift must never cause a privileged opcode to be accepted as noop."""
         mlog_text = 'print "a; noop ; b"\nspawnunit @flare 0 0'
-        valid, msg, count = validate_with_mindustry(mlog_text)
+        valid, msg, _count = validate_with_mindustry(mlog_text)
         self.assertFalse(valid, "Expected privileged opcode to be rejected even with '; noop ;' in preceding string")
         self.assertIn("InvalidStatement", msg)
         self.assertIn("spawnunit", msg)

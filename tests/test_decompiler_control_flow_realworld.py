@@ -11,10 +11,8 @@ Covers:
 
 import unittest
 
-from src.mlog import compile_py
 from src.decompiler import decompile
-from src.decompiler.cfg import build_cfg
-from src.decompiler.structurer import structure_cfg
+from src.mlog import compile_py
 
 
 class TestDecompilerControlFlowRealWorld(unittest.TestCase):

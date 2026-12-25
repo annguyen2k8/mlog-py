@@ -10,7 +10,6 @@ from mlog.decompiler import (
     ConstantExpr,
     DataflowTransformer,
     IfNode,
-    InstructionNode,
     PassNode,
     StructuredProgram,
     UnstructuredNode,

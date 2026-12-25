@@ -1,6 +1,6 @@
 # Sensor & Reactor Control
 # Demonstrates reading sensor properties and issuing control commands.
-from mlog import sensor, control, wait, SensorProperty
+from mlog import SensorProperty, control, sensor, wait
 
 heat = sensor("reactor1", SensorProperty.HEAT)
 if heat > 0.5:

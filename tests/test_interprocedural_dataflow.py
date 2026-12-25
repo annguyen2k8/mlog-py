@@ -329,7 +329,7 @@ apply_wet(u)
         # burning + wet opposite status effects applied (MLOG-C012)
         self.assertIn("MLOG-C012", codes)
 
-        c001 = [d for d in val.diagnostics if d.code == "MLOG-C001"][0]
+        c001 = next(d for d in val.diagnostics if d.code == "MLOG-C001")
         self.assertIsNotNone(c001.location)
         assert c001.location is not None
         self.assertEqual(c001.location.line, 5)

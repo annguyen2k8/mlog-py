@@ -6,7 +6,6 @@ step counts (RUN_OK:<steps>), scheduler ticks, registers/variables, bound unit,
 message blocks, text buffer, displays, and graphic buffers.
 """
 
-import os
 import unittest
 from pathlib import Path
 
@@ -64,7 +63,7 @@ class TestP8RemediationJvm(unittest.TestCase):
         With P8-REM-01 guard elimination, ticks and steps match 100%.
         """
         orig_mlog = _read_corpus("handwritten/turret_radar.mlog")
-        py, recompiled, before, after = self._roundtrip(orig_mlog, max_steps=300)
+        _py, _recompiled, before, after = self._roundtrip(orig_mlog, max_steps=300)
 
         self._assert_runtime_equal(before, after)
         self.assertEqual(before.message, "RUN_OK:300")
@@ -76,7 +75,7 @@ class TestP8RemediationJvm(unittest.TestCase):
     def test_flare_miner_jvm_exact_trace_and_state(self):
         """flare_miner achieves exact execution equivalence with bound flare unit."""
         orig_mlog = _read_corpus("handwritten/flare_miner.mlog")
-        py, recompiled, before, after = self._roundtrip(orig_mlog, max_steps=300)
+        _py, _recompiled, before, after = self._roundtrip(orig_mlog, max_steps=300)
 
         self._assert_runtime_equal(before, after)
         self.assertEqual(before.message, "RUN_OK:300")
@@ -90,7 +89,7 @@ class TestP8RemediationJvm(unittest.TestCase):
     def test_scale_100_jvm_exact_state(self):
         """scale_100 achieves 100% JVM state and tick equivalence."""
         orig_mlog = _read_corpus("pathological/scale_100_instr.mlog")
-        py, recompiled, before, after = self._roundtrip(orig_mlog, max_steps=300)
+        _py, _recompiled, before, after = self._roundtrip(orig_mlog, max_steps=300)
 
         self._assert_runtime_equal(before, after)
         self.assertEqual(before.ticks, 38)
@@ -101,7 +100,7 @@ class TestP8RemediationJvm(unittest.TestCase):
     def test_scale_500_jvm_exact_state(self):
         """scale_500 achieves 100% JVM state and tick equivalence."""
         orig_mlog = _read_corpus("pathological/scale_500_instr.mlog")
-        py, recompiled, before, after = self._roundtrip(orig_mlog, max_steps=300)
+        _py, _recompiled, before, after = self._roundtrip(orig_mlog, max_steps=300)
 
         self._assert_runtime_equal(before, after)
         self.assertEqual(before.ticks, 38)
@@ -112,7 +111,7 @@ class TestP8RemediationJvm(unittest.TestCase):
     def test_scale_1000_jvm_exact_state(self):
         """scale_1000 achieves 100% JVM state and tick equivalence."""
         orig_mlog = _read_corpus("pathological/scale_1000_instr.mlog")
-        py, recompiled, before, after = self._roundtrip(orig_mlog, max_steps=300)
+        _py, _recompiled, before, after = self._roundtrip(orig_mlog, max_steps=300)
 
         self._assert_runtime_equal(before, after)
         self.assertEqual(before.ticks, 38)
@@ -170,7 +169,7 @@ class TestP8RemediationJvm(unittest.TestCase):
         and scheduler ticks than the unrotated baseline.
         """
         orig_mlog = _read_corpus("compiler_generated/large_compiler_program.mlog")
-        py, recompiled, before, after = self._roundtrip(orig_mlog, max_steps=1000)
+        _py, _recompiled, before, after = self._roundtrip(orig_mlog, max_steps=1000)
 
         self.assertEqual(before.bound_unit, after.bound_unit)
         self.assertEqual(_comparable_vars(before), _comparable_vars(after))
@@ -201,7 +200,7 @@ class TestP8RemediationJvm(unittest.TestCase):
         orig_mlog = _read_corpus("control_flow/empty_branches.mlog")
 
         # Case 1: val <= 100 (val = 42 default) -> enters then block, val becomes 200
-        py, recompiled, before, after = self._roundtrip(orig_mlog, max_steps=100)
+        _py, _recompiled, before, after = self._roundtrip(orig_mlog, max_steps=100)
         self._assert_runtime_equal(before, after)
         self.assertEqual(before.message, "RUN_OK:6")
         self.assertEqual(after.message, "RUN_OK:6")
@@ -211,7 +210,7 @@ class TestP8RemediationJvm(unittest.TestCase):
 
         # Case 2: val > 100 (val = 150) -> skips then block, val stays 150
         orig_150 = orig_mlog.replace("set val 42", "set val 150")
-        py_150, recompiled_150, before_150, after_150 = self._roundtrip(orig_150, max_steps=100)
+        _py_150, _recompiled_150, before_150, after_150 = self._roundtrip(orig_150, max_steps=100)
         self._assert_runtime_equal(before_150, after_150)
         self.assertEqual(before_150.message, "RUN_OK:4")
         self.assertEqual(after_150.message, "RUN_OK:4")

@@ -9,17 +9,10 @@ import ast
 import unittest
 
 from src.decompiler import (
-    BreakNode,
-    ContinueNode,
     IfNode,
-    InstructionNode,
     PassNode,
-    StructuredProgram,
-    UnstructuredNode,
     WhileNode,
-    build_cfg,
     decompile_to_structured,
-    structure_cfg,
 )
 from src.mlog import compile_py
 

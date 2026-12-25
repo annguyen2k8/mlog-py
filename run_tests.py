@@ -68,8 +68,7 @@ def _split_suite(suite, pure_suite, jvm_suite):
             _split_suite(item, pure_suite, jvm_suite)
         else:
             mod = item.__class__.__module__
-            if mod.startswith("tests."):
-                mod = mod[len("tests."):]
+            mod = mod.removeprefix("tests.")
             if mod in JVM_TEST_MODULES:
                 jvm_suite.addTest(item)
             else:

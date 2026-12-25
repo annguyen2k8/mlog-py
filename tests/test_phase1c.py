@@ -1,6 +1,7 @@
 """Tests for Phase 1C: if, if/else, elif, comparisons, and short-circuit boolean conditions."""
 
 import unittest
+
 from src.compiler import compile_source_to_ir
 from src.emitter import Emitter
 
@@ -10,7 +11,7 @@ class TestPhase1C(unittest.TestCase):
     def test_simple_if(self):
         source = "if x == 0:\n    x = 1"
         ir = compile_source_to_ir(source, "test.py")
-        mlog, label_table = Emitter(ir).emit()
+        mlog, _label_table = Emitter(ir).emit()
         expected = [
             "jump 2 notEqual x 0",
             "set x 1",
@@ -20,7 +21,7 @@ class TestPhase1C(unittest.TestCase):
     def test_if_else(self):
         source = "if x == 0:\n    x = 1\nelse:\n    x = 2"
         ir = compile_source_to_ir(source, "test.py")
-        mlog, label_table = Emitter(ir).emit()
+        mlog, _label_table = Emitter(ir).emit()
         expected = [
             "jump 3 notEqual x 0",
             "set x 1",
@@ -39,7 +40,7 @@ class TestPhase1C(unittest.TestCase):
             "    x = 3"
         )
         ir = compile_source_to_ir(source, "test.py")
-        mlog, label_table = Emitter(ir).emit()
+        mlog, _label_table = Emitter(ir).emit()
         expected = [
             "jump 3 notEqual x 0",
             "set x 1",

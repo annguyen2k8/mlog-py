@@ -67,7 +67,6 @@ op max x a b
 
 def main():
     print("=== MLOG -> PYTHON DSL -> MLOG ROUND-TRIP VERIFICATION ===\n")
-    all_passed = True
 
     for name, mlog in TEST_CASES:
         print(f"--- Case: {name} ---")

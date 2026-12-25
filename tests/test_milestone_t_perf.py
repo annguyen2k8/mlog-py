@@ -15,12 +15,12 @@ from pathlib import Path
 
 from mlog import compile_py
 from mlog.compiler import Compiler
-from mlog.emitter import Emitter, MAX_INSTRUCTIONS, MAX_JUMPS
+from mlog.emitter import MAX_INSTRUCTIONS, MAX_JUMPS, Emitter
 from mlog.errors import CompileError
 from mlog.ir import IRJump, IRLabel, IROp, IRRaw, IRSet
 from mlog.optimizer import (
-    IRBasicBlock,
     IRCFG,
+    IRBasicBlock,
     IROptimizerPipeline,
     LivenessResult,
     SingleUseTempPropagationPass,
@@ -32,7 +32,7 @@ from mlog.optimizer import (
     build_ir_cfg,
 )
 from mlog.parser import get_loc
-from mlog.validator import MlogValidator, OPCODE_ARG_COUNTS, ValidationError
+from mlog.validator import OPCODE_ARG_COUNTS, MlogValidator, ValidationError
 from tools import benchmark_compiler
 
 

@@ -131,9 +131,8 @@ sz = 3
             "from mlog import ubind\nfrom mlog.content import content\nubind(content.units.flar)\n",
         ]
         for src in bad_programs:
-            with self.subTest(src=src):
-                with self.assertRaises(CompileError):
-                    compile_py(src)
+            with self.subTest(src=src), self.assertRaises(CompileError):
+                compile_py(src)
 
     def test_decompiler_roundtrip_with_content_dsl(self) -> None:
         source = """

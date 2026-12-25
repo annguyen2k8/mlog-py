@@ -13,7 +13,6 @@ from contextlib import redirect_stdout
 
 from src.mlog import compile_py, main
 
-
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXAMPLES_DIR = os.path.join(REPO_ROOT, "examples", "compiler")
 

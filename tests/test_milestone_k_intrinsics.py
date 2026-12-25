@@ -168,9 +168,8 @@ class TestMilestoneKIntrinsics(unittest.TestCase):
             "def f(op):\n    return op.add(1, 2)\n",
         ]
         for bad_src in bad_cases:
-            with self.subTest(bad_src=bad_src.strip()):
-                with self.assertRaises(CompileError):
-                    compile_py(bad_src, allow_functions=True)
+            with self.subTest(bad_src=bad_src.strip()), self.assertRaises(CompileError):
+                compile_py(bad_src, allow_functions=True)
 
     def test_compiler_instance_reuse_clears_functions(self):
         import ast

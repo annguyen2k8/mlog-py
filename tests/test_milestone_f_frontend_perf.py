@@ -1,12 +1,20 @@
 """Regression tests for Milestone F2: SourceLocation accuracy & ConstantFolder parity."""
 
 import ast
-from dataclasses import FrozenInstanceError, is_dataclass
 import sys
 import unittest
+from dataclasses import FrozenInstanceError, is_dataclass
 
 from mlog import compile_py
-from mlog.compiler import Compiler, ConstantFolder, MAX_INT64, MAX_SAFE_INT, MIN_INT64, MIN_SAFE_INT, fold_constants
+from mlog.compiler import (
+    MAX_INT64,
+    MAX_SAFE_INT,
+    MIN_INT64,
+    MIN_SAFE_INT,
+    Compiler,
+    ConstantFolder,
+    fold_constants,
+)
 from mlog.constants import NamedConstantRegistry
 from mlog.errors import CompileError, SourceLocation
 from mlog.parser import get_loc

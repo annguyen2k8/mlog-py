@@ -2,11 +2,11 @@
 
 import unittest
 
-from src.errors import CompileError
 from src.beta import BlockArray as PureBlockArray
+from src.errors import CompileError
+from src.mindustry_validator import is_mindustry_available, validate_with_mindustry
 from src.mlog import compile_py
 from src.validator import MlogValidator
-from src.mindustry_validator import is_mindustry_available, validate_with_mindustry
 
 
 class TestPureBlockArray(unittest.TestCase):
@@ -413,7 +413,7 @@ buf2[0] = buf1[0] + buf1[1]
 val = buf2[0]
 """
         res = compile_py(code)
-        valid, msg, count = validate_with_mindustry(res.mlog)
+        valid, msg, _count = validate_with_mindustry(res.mlog)
         self.assertTrue(valid, f"Mindustry assembly error: {msg}")
 
     def test_jvm_dynamic_loop_execution(self):
@@ -430,7 +430,7 @@ for i in range(16):
     total += arr[i]
 """
         res = compile_py(code)
-        valid, msg, count = validate_with_mindustry(res.mlog)
+        valid, msg, _count = validate_with_mindustry(res.mlog)
         self.assertTrue(valid, f"Mindustry assembly error: {msg}")
 
 

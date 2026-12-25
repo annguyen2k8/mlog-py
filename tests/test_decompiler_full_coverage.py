@@ -4,6 +4,8 @@ Covers all opcode categories, edge cases, round-trips, and error scenarios.
 """
 
 import unittest
+from typing import Optional
+
 from src.decompiler import decompile
 from src.decompiler.errors import DecompileError, MlogParseError
 from src.mlog import compile_py
@@ -12,7 +14,7 @@ from src.mlog import compile_py
 class TestDecompilerFullCoverage(unittest.TestCase):
     """Full coverage test for Mindustry Logic decompiler."""
 
-    def _verify_roundtrip(self, mlog_in: str, expected_snippet: str = None):
+    def _verify_roundtrip(self, mlog_in: str, expected_snippet: Optional[str] = None):
         """Helper to decompile mlog -> Python DSL -> recompile to mlog, ensuring valid logic."""
         py_code = decompile(mlog_in)
         if expected_snippet:
@@ -30,7 +32,7 @@ wait 1.5
 stop
 end
 """
-        py_code, recompiled = self._verify_roundtrip(mlog)
+        py_code, _recompiled = self._verify_roundtrip(mlog)
         self.assertIn("noop()", py_code)
         self.assertIn("a = 42", py_code)
         self.assertIn("wait(1.5)", py_code)
@@ -43,7 +45,7 @@ end
 read val cell1 5
 write 100 cell1 5
 """
-        py_code, recompiled = self._verify_roundtrip(mlog)
+        py_code, _recompiled = self._verify_roundtrip(mlog)
         self.assertIn('b = getlink(0)', py_code)
         self.assertIn('val = read("cell1", 5)', py_code)
         self.assertIn('write(100, "cell1", 5)', py_code)
@@ -55,20 +57,13 @@ lookup item out_item 0
 radar enemy any any distance turret1 1 target1
 uradar enemy any any distance 0 1 target2
 """
-        py_code, recompiled = self._verify_roundtrip(mlog)
+        py_code, _recompiled = self._verify_roundtrip(mlog)
         self.assertIn('hp = sensor("vault1", raw("@health"))', py_code)
         self.assertIn("out_item = lookup(\"item\", 0)", py_code)
         self.assertIn('target2 = uradar("enemy", "any", "any", "distance", 1)', py_code)
 
     def test_graphics_and_color_opcodes(self):
         """Test draw, drawflush, packcolor, unpackcolor opcodes."""
-        mlog = """draw clear 0 0 0 0 0 0
-draw color 255 128 0 255 0 0
-draw print 10 20 center 0 0 0
-drawflush display1
-col = packcolor(1, 0, 0, 1)
-unpackcolor r g b a col
-"""
         mlog_raw = """draw clear 0 0 0 0 0 0
 draw color 255 128 0 255 0 0
 draw print 10 20 center 0 0 0
@@ -76,7 +71,7 @@ drawflush display1
 packcolor col 1 0 0 1
 unpackcolor r g b a col
 """
-        py_code, recompiled = self._verify_roundtrip(mlog_raw)
+        py_code, _recompiled = self._verify_roundtrip(mlog_raw)
         self.assertIn('draw.clear(0, 0, 0)', py_code)
         self.assertIn('draw.color(255, 128, 0)', py_code)
         self.assertIn('draw.print(10, 20, Align.CENTER)', py_code)
@@ -94,7 +89,7 @@ bullet spawned_bullet @flare 0 10 20 5 @sharded null -1 1 1 -1 -1
 explosion @sharded 100 200 50 100 1 1 0 1
 status false @status-burning @unit 5
 """
-        py_code, recompiled = self._verify_roundtrip(mlog)
+        py_code, _recompiled = self._verify_roundtrip(mlog)
         self.assertIn('ubind("@flare")', py_code)
         self.assertIn('ucontrol.move(100, 200)', py_code)
 
@@ -116,7 +111,7 @@ sync my_sync_var
 setrule buildSpeed 2 @sharded 0 0 0
 setrate 1000
 """
-        py_code, recompiled = self._verify_roundtrip(mlog)
+        py_code, _recompiled = self._verify_roundtrip(mlog)
         self.assertIn('getblock("floor", tile_res, 10, 20)', py_code)
         self.assertIn('setblock("floor", "@stone", 10, 20, "@sharded", 0)', py_code)
         self.assertIn('getflag(flag_val, 1)', py_code)
@@ -134,7 +129,7 @@ weatherset @snowing 1
 spawnwave 50 60 1
 effect explosion 100 200 0 @white 0
 """
-        py_code, recompiled = self._verify_roundtrip(mlog)
+        py_code, _recompiled = self._verify_roundtrip(mlog)
         self.assertIn('weathersense(is_snowing, "@snowing")', py_code)
         self.assertIn('weatherset("@snowing", 1)', py_code)
         self.assertIn('spawnwave(50, 60, 1)', py_code)
@@ -149,7 +144,7 @@ cutscene shake 5 1 0 0
 cutscene setHud 1 0 0 0
 cutscene stop 0 0 0 0
 """
-        py_code, recompiled = self._verify_roundtrip(mlog)
+        py_code, _recompiled = self._verify_roundtrip(mlog)
         self.assertIn('message("announce")', py_code)
         self.assertIn('cutscene.pan(100, 200)', py_code)
         self.assertIn('cutscene.zoom(2.5)', py_code)
@@ -164,7 +159,7 @@ playmusic "game1" true
 makemarker shape 1 50 50 true
 setmarker pos 1 100 100 0
 """
-        py_code, recompiled = self._verify_roundtrip(mlog)
+        py_code, _recompiled = self._verify_roundtrip(mlog)
         self.assertIn('playsound(False, "@sfx-shoot", 1, 1, 0, 0, 0, True)', py_code)
         self.assertIn('playmusic("game1", True)', py_code)
         self.assertIn('makemarker("shape", 1, 50, 50, True)', py_code)

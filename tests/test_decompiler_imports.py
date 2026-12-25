@@ -13,14 +13,8 @@ Verifies:
 import ast
 import unittest
 
-from src.mlog import compile_py
 from src.decompiler import decompile, decompile_with_source_map
-from src.decompiler.dsl_symbols import (
-    collect_used_dsl_symbols,
-    extract_dsl_symbols_from_ast,
-    format_import_header,
-    get_required_dsl_imports,
-)
+from src.mlog import compile_py
 
 
 class TestDecompilerImports(unittest.TestCase):

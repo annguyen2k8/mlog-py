@@ -12,9 +12,9 @@ Verifies:
 
 import unittest
 
-from src.mlog import compile_py
 from src.errors import CompileError
 from src.mindustry_validator import is_mindustry_available, validate_with_mindustry
+from src.mlog import compile_py
 from src.validator import MlogValidator
 
 

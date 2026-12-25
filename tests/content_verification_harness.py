@@ -14,16 +14,14 @@ Provides:
 from __future__ import annotations
 
 import random
-import shutil
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Optional
 
 from mlog import (
     AnalysisCache,
     AnalysisOptions,
     CacheOptions,
     CallGraph,
-    ContentInferenceRecord,
     ExplanationStep,
     InferenceStatus,
     ProjectContentReport,
@@ -31,13 +29,12 @@ from mlog import (
     ProvenanceKind,
     analyze_project,
     build_analysis_trace,
-    explain_diagnostic,
     explain_inference,
     validate_project,
 )
 
 
-def normalize_call_graph(cg: Optional[CallGraph]) -> Optional[Dict[str, Any]]:
+def normalize_call_graph(cg: Optional[CallGraph]) -> Optional[dict[str, Any]]:
     """Normalize a CallGraph into a deterministic JSON-comparable dict."""
     if cg is None:
         return None
@@ -75,7 +72,7 @@ def normalize_call_graph(cg: Optional[CallGraph]) -> Optional[Dict[str, Any]]:
     }
 
 
-def _normalize_step_dag(step: Optional[ExplanationStep]) -> Optional[Dict[str, Any]]:
+def _normalize_step_dag(step: Optional[ExplanationStep]) -> Optional[dict[str, Any]]:
     """Normalize an ExplanationStep DAG preserving exact parent-child topology."""
     if step is None:
         return None
@@ -97,7 +94,7 @@ def normalize_analysis_report(
     report: ProjectContentReport,
     *,
     include_provenance_dag: bool = True,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Extract all semantically meaningful fields from ProjectContentReport."""
     payload = report.to_dict(include_explanations=True, include_cache_stats=False)
     payload["call_graph"] = normalize_call_graph(report.call_graph)
@@ -122,7 +119,7 @@ def normalize_validation_report(
     report: ProjectValidationReport,
     *,
     include_provenance_dag: bool = True,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Extract all semantically meaningful fields from ProjectValidationReport."""
     payload = report.to_dict(include_explanations=True, include_cache_stats=False)
     payload["analysis"] = normalize_analysis_report(
@@ -148,7 +145,7 @@ def normalize_validation_report(
     return payload
 
 
-def sync_project_files(root: Path, files: Dict[str, str]) -> None:
+def sync_project_files(root: Path, files: dict[str, str]) -> None:
     """Synchronize *root* on disk to match *files* exactly (supporting deletes/renames)."""
     root.mkdir(parents=True, exist_ok=True)
     for existing in list(root.rglob("*")):
@@ -181,7 +178,7 @@ def verify_differential_step(
     sqlite_cache_dir: Path,
     json_cache: Optional[AnalysisCache] = None,
     sqlite_cache: Optional[AnalysisCache] = None,
-) -> Tuple[ProjectContentReport, ProjectValidationReport]:
+) -> tuple[ProjectContentReport, ProjectValidationReport]:
     """Compare uncached full analysis/validation against memory, JSON, and SQLite caches."""
     full_a = analyze_project(root, options=options)
     full_a2 = analyze_project(root, options=options)
@@ -232,10 +229,10 @@ def verify_provenance_dag_integrity(report: ProjectContentReport) -> None:
             if prov is None:
                 continue
             # 1. Iterative cycle check & depth/node inspection
-            visiting: Set[int] = set()
-            visited: Set[int] = set()
-            stack: List[Tuple[ExplanationStep, int]] = [(prov, 0)]
-            leaves: List[ExplanationStep] = []
+            visiting: set[int] = set()
+            visited: set[int] = set()
+            stack: list[tuple[ExplanationStep, int]] = [(prov, 0)]
+            leaves: list[ExplanationStep] = []
             while stack:
                 node, state = stack.pop()
                 nid = id(node)
@@ -299,10 +296,10 @@ def generate_random_project(
     *,
     n_modules: int = 5,
     include_cycles: bool = True,
-) -> Dict[str, str]:
+) -> dict[str, str]:
     """Generate a deterministic synthetic multi-module Python DSL project."""
-    files: Dict[str, str] = {}
-    mod_names: List[str] = []
+    files: dict[str, str] = {}
+    mod_names: list[str] = []
     for i in range(n_modules):
         if i > 0 and rng.random() < 0.4:
             pkg = f"pkg{i % 2}"
@@ -313,12 +310,12 @@ def generate_random_project(
 
     for idx, mod in enumerate(mod_names):
         rel = mod.replace(".", "/") + ".py"
-        lines: List[str] = [
+        lines: list[str] = [
             "from typing import TYPE_CHECKING",
             "from mlog import content, ucontrol, ubind, status",
         ]
-        imported_fns: List[str] = []
-        imported_consts: List[str] = []
+        imported_fns: list[str] = []
+        imported_consts: list[str] = []
         for j in range(idx):
             if rng.random() < 0.55:
                 other = mod_names[j]
@@ -404,7 +401,7 @@ def generate_random_project(
     return files
 
 
-def mutate_random_project(rng: random.Random, files: Dict[str, str]) -> Dict[str, str]:
+def mutate_random_project(rng: random.Random, files: dict[str, str]) -> dict[str, str]:
     """Apply a random structural or content mutation to a generated project."""
     out = dict(files)
     py_keys = [k for k in sorted(out) if k.endswith(".py") and not k.endswith("__init__.py")]
@@ -458,13 +455,13 @@ def mutate_random_project(rng: random.Random, files: Dict[str, str]) -> Dict[str
 
 
 def shrink_failing_project(
-    files: Dict[str, str],
-    predicate: Callable[[Dict[str, str]], bool],
-) -> Dict[str, str]:
+    files: dict[str, str],
+    predicate: Callable[[dict[str, str]], bool],
+) -> dict[str, str]:
     """Delta-debugging shrinker: minimize files & lines while preserving failure predicate."""
     current = dict(files)
     # 1. Remove unnecessary files
-    for fname in sorted(list(current.keys())):
+    for fname in sorted(current.keys()):
         if len(current) <= 1:
             break
         trial = {k: v for k, v in current.items() if k != fname}
@@ -472,7 +469,7 @@ def shrink_failing_project(
             current = trial
 
     # 2. Remove unnecessary lines in each remaining file
-    for fname in sorted(list(current.keys())):
+    for fname in sorted(current.keys()):
         lines = current[fname].splitlines()
         changed = True
         while changed and len(lines) > 1:

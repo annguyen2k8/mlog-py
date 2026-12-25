@@ -29,7 +29,6 @@ from src.decompiler.naming import RENAMED_TEMPORARY_PREFIX
 from src.decompiler.semantics import format_semantic_argument, is_safe_inline_expression
 from src.mlog import compile_py
 
-
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 RESERVED_PREFIX = "__tmp"

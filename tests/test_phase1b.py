@@ -1,6 +1,7 @@
 """Tests for Phase 1B: Expression lowering and arithmetic op generation."""
 
 import unittest
+
 from src.compiler import compile_source_to_ir
 from src.emitter import Emitter
 

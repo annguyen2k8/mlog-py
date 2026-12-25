@@ -7,11 +7,11 @@ operands, validation errors, opcode serialization, and decompiler round-trips.
 
 import unittest
 
+from src import mlog
 from src.decompiler import decompile
 from src.errors import CompileError
 from src.ir import IRRaw
-from src.mlog import ControlProperty, Items, compile_py
-import src.mlog as mlog
+from src.mlog import compile_py
 
 
 class TestControlNamespaceCompilation(unittest.TestCase):

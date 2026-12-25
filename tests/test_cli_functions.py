@@ -18,7 +18,6 @@ import unittest
 from src.errors import CompileError
 from src.mlog import compile_py, main
 
-
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 FUNCTION_SOURCE = """\
@@ -165,6 +164,7 @@ class TestCliFunctionSupport(unittest.TestCase):
                 cwd=tmp,
                 env=env,
                 timeout=120,
+                check=False,
             )
 
         self.assertEqual(proc.returncode, 0, proc.stderr)

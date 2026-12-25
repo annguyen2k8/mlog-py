@@ -6,13 +6,11 @@ jump targets, dynamic condition guards, break/continue semantics, and
 byte-identical corpus roundtrips across all 5 affected files.
 """
 
-import os
 import unittest
 from pathlib import Path
 
 from mlog import compile_py
 from mlog.decompiler import decompile
-from mlog.errors import CompileError
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CORPUS_DIR = REPO_ROOT / "tests" / "corpus"

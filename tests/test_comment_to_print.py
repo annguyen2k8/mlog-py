@@ -7,8 +7,6 @@ import unittest
 
 from src.comments import (
     MAX_MINDUSTRY_TEXT_BUFFER,
-    has_comments_to_print_pragma,
-    transform_comments_to_print,
 )
 from src.decompiler import decompile
 from src.mlog import compile_py
@@ -211,7 +209,7 @@ class TestCommentToPrint(unittest.TestCase):
                 "--comments-to-print",
                 "--no-clipboard",
             ]
-            run_res = subprocess.run(cmd, capture_output=True, text=True)
+            run_res = subprocess.run(cmd, capture_output=True, text=True, check=False)
             self.assertEqual(run_res.returncode, 0, msg=run_res.stderr)
 
             with open(mlog_path, "r", encoding="utf-8") as f:

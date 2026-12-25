@@ -15,7 +15,6 @@ from mlog import (
     AnalysisOptions,
     CacheOptions,
     ContentReferenceLocation,
-    DiagnosticSeverity,
     ExplanationStep,
     InferenceStatus,
     ProvenanceKind,
@@ -31,15 +30,14 @@ from mlog.content_dataflow import (
     BOTTOM_VAL,
     UNKNOWN_VAL,
     _AmbiguousVal,
-    _BottomVal,
     _ContentVal,
     _DictVal,
     _ParamVal,
+    _same_semantic_value,
     _ScalarVal,
     _SequenceVal,
     _SummaryBranchVal,
     _UnknownVal,
-    _same_semantic_value,
     join_values,
 )
 from tests.content_verification_harness import (
@@ -233,7 +231,7 @@ outer()
                 },
             )
             rep = analyze_project(root, interprocedural=True)
-            rec = [r for r in rep.file_reports["main.py"].inference_records if r.location.opcode == "ucontrol.build"][0]
+            rec = next(r for r in rep.file_reports["main.py"].inference_records if r.location.opcode == "ucontrol.build")
             self.assertEqual(rec.status, InferenceStatus.UNRESOLVED)
 
 

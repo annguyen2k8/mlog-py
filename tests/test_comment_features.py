@@ -8,11 +8,9 @@
 
 import unittest
 
-import src.metadata as metadata
-import src.mlog as mlog
+from src import metadata, mlog
 from src.errors import CompileError
 from src.mlog import Align, compile_py
-from src.mlog_registry import REG_ALIGN
 
 
 class TestGetlinkSyntax(unittest.TestCase):

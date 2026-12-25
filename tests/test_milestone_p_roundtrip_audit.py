@@ -15,11 +15,14 @@ from mlog.decompiler import (
     decompile_program,
     parse_mlog,
 )
-from mlog.decompiler.semantics import is_numeric_literal, parse_mlog_float, parse_mlog_int
+from mlog.decompiler.semantics import (
+    is_numeric_literal,
+    parse_mlog_float,
+    parse_mlog_int,
+)
 from mlog.decompiler.sourcemap import SourceMap
 from mlog.errors import CompileError
 from mlog.validator import MlogValidator, ValidationError
-
 
 CORPUS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "corpus")
 RECURSIVE_CORPUS = {"recursive_factorial.mlog", "recursion.mlog"}
@@ -168,23 +171,23 @@ class TestMilestonePOpcodeDestinationsAndFallbacks(unittest.TestCase):
             (
                 "if_pass_dropped_jump",
                 "set a 1\njump 3 equal a 0\njump 3 always 0 0\nset x 1\n"
-                "jump 7 equal x 0\njump 8 equal x 1\nset res 10\nset after 20\nset hit 99\nstop\n",
+                + "jump 7 equal x 0\njump 8 equal x 1\nset res 10\nset after 20\nset hit 99\nstop\n",
             ),
             (
                 "const_if_folded",
                 "set a 1\njump 3 equal true 0\nset b 2\nset x 1\n"
-                "jump 7 equal x 0\njump 8 equal x 1\nset res 10\nset after 20\nset hit 99\nstop\n",
+                + "jump 7 equal x 0\njump 8 equal x 1\nset res 10\nset after 20\nset hit 99\nstop\n",
             ),
             (
                 "fn_entry1_if_pass",
                 "jump 11 always 0 0\nset a 1\njump 4 equal a 0\njump 4 always 0 0\n"
-                "set x 1\njump 8 equal x 0\njump 9 equal x 1\nset res 10\nset after 20\n"
-                "set hit 99\nset @counter __ret_f\nset __ret_f 13\njump 1 always 0 0\nstop\n",
+                + "set x 1\njump 8 equal x 0\njump 9 equal x 1\nset res 10\nset after 20\n"
+                + "set hit 99\nset @counter __ret_f\nset __ret_f 13\njump 1 always 0 0\nstop\n",
             ),
             (
                 "counter_after_shift",
                 "set a 1\njump 3 equal a 0\njump 3 always 0 0\n"
-                "set @counter 5\nset bad 99\nset good 42\nstop\n",
+                + "set @counter 5\nset bad 99\nset good 42\nstop\n",
             ),
         ]
         for label, mlog in cases:

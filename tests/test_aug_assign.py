@@ -13,7 +13,7 @@ Covers:
 import unittest
 
 from src.compiler import CompileError
-from src.metadata import Array, SensorProperty
+from src.metadata import Array
 from src.mindustry_validator import (
     is_mindustry_available,
     run_with_mindustry,

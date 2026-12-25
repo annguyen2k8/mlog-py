@@ -23,12 +23,11 @@ Covers:
   - getblock (TileLayer layers floor/ore/block/building on world processor, out-of-bounds null, standard processor sandbox rejection)
 """
 
-import math
 import unittest
 
 from src.decompiler import decompile
 from src.mindustry_validator import is_mindustry_available, run_with_mindustry
-from src.mlog import SensorProperty, compile_py
+from src.mlog import compile_py
 
 
 class TestTier3Runtime(unittest.TestCase):

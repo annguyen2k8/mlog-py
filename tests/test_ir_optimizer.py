@@ -18,7 +18,6 @@ from mlog.optimizer import (
     SingleUseTempPropagationPass,
     TempRegisterReusePass,
     analyze_liveness,
-    build_ir_cfg,
 )
 
 

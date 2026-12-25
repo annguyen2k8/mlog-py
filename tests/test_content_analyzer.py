@@ -10,14 +10,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mlog import (
-    ContentDependency,
     ContentDependencyReport,
-    ContentReferenceLocation,
-    UnknownContentReference,
     analyze_content,
     compile_py,
 )
-from mlog.content import ContentType
 from tests._mypy_helper import mypy_cmd
 
 

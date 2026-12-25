@@ -18,7 +18,8 @@ Guarantees:
 """
 
 import dataclasses
-from typing import Any, Collection, Dict, List, Optional, Tuple
+from collections.abc import Collection
+from typing import Any, Optional
 
 from mlog import compile_py
 from mlog.ir import IRNode
@@ -32,7 +33,6 @@ from mlog.optimizer import (
     _check_safe_layout,
 )
 from tests.execution_trace_harness import (
-    ExecutionTrace,
     ExecutionTraceHarness,
     ObservableSnapshot,
     TraceComparisonResult,
@@ -61,8 +61,8 @@ class CheckpointDiff:
     opt_len: int
     base_step: Optional[int]
     opt_step: Optional[int]
-    base_state: Optional[Dict[str, Any]]
-    opt_state: Optional[Dict[str, Any]]
+    base_state: Optional[dict[str, Any]]
+    opt_state: Optional[dict[str, Any]]
 
 
 @dataclasses.dataclass
@@ -75,11 +75,11 @@ class OptimizerMismatchReport:
     source: str
     base_mlog: str
     opt_mlog: str
-    pass_context: List[PassActivation]
+    pass_context: list[PassActivation]
     layout_unsafe: bool
     first_observable_diff: Optional[CheckpointDiff]
     first_io_diff: Optional[CheckpointDiff]
-    mismatch_reasons: List[str]
+    mismatch_reasons: list[str]
 
     def format(self) -> str:
         lines = [
@@ -128,7 +128,7 @@ class OptimizerDiffResult:
     category: str
     seed: Optional[int]
     comparison: TraceComparisonResult
-    pass_context: List[PassActivation]
+    pass_context: list[PassActivation]
     layout_unsafe: bool
     base_mlog: str
     opt_mlog: str
@@ -142,8 +142,8 @@ class OptimizerDiffResult:
 
 
 def trace_optimizer_passes(
-    ir_in: List[IRNode], *, max_iterations: int = 8
-) -> Tuple[List[PassActivation], bool]:
+    ir_in: list[IRNode], *, max_iterations: int = 8
+) -> tuple[list[PassActivation], bool]:
     """Replay IROptimizerPipeline pass-by-pass to record which passes mutated IR."""
     ir = list(ir_in)
     if not ir:
@@ -159,7 +159,7 @@ def trace_optimizer_passes(
     fallthrough = FallthroughJumpEliminationPass()
     reg_reuse = TempRegisterReusePass()
 
-    log: List[PassActivation] = []
+    log: list[PassActivation] = []
     need_temp_pass = True
     for it in range(max_iterations):
         c2b = False
@@ -190,7 +190,7 @@ def trace_optimizer_passes(
     return log, False
 
 
-def _snapshot_to_obs_dict(snap: ObservableSnapshot) -> Dict[str, Any]:
+def _snapshot_to_obs_dict(snap: ObservableSnapshot) -> dict[str, Any]:
     return {
         "vars": dict(snap.vars),
         "memory": {m: dict(slots) for m, slots in snap.memory},
@@ -202,7 +202,7 @@ def _snapshot_to_obs_dict(snap: ObservableSnapshot) -> Dict[str, Any]:
     }
 
 
-def _snapshot_to_io_dict(snap: ObservableSnapshot) -> Dict[str, Any]:
+def _snapshot_to_io_dict(snap: ObservableSnapshot) -> dict[str, Any]:
     return {
         "memory": {m: dict(slots) for m, slots in snap.memory},
         "text_buffer": snap.text_buffer,
@@ -215,8 +215,8 @@ def _snapshot_to_io_dict(snap: ObservableSnapshot) -> Dict[str, Any]:
 
 def _find_first_checkpoint_diff(
     kind: str,
-    base_cps: List[TracePoint],
-    opt_cps: List[TracePoint],
+    base_cps: list[TracePoint],
+    opt_cps: list[TracePoint],
 ) -> Optional[CheckpointDiff]:
     limit = max(len(base_cps), len(opt_cps))
     for i in range(limit):

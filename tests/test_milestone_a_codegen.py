@@ -1,6 +1,5 @@
 """Regression tests for Milestone A compiler codegen optimizations (pure Python)."""
 
-import re
 import unittest
 
 from mlog import compile_py, decompile

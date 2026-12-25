@@ -172,7 +172,7 @@ class TestMilestoneFJVM(unittest.TestCase):
         )
         for opt in (False, True):
             with self.subTest(optimize=opt):
-                py_rt, _, rt_run = self._assert_roundtrip_jvm(src, optimize=opt)
+                _py_rt, _, rt_run = self._assert_roundtrip_jvm(src, optimize=opt)
                 self.assertEqual(rt_run.vars.get("r1"), 4.0)
                 self.assertEqual(rt_run.vars.get("r2"), 9.0)
                 self.assertEqual(rt_run.vars.get("r3"), 39.0)

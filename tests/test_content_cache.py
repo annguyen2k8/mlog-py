@@ -15,20 +15,18 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from unittest import mock
 
-from tests._mypy_helper import mypy_cmd
 from mlog import (
     AnalysisCache,
     AnalysisOptions,
     CacheOptions,
     analyze_project,
     build_analysis_trace,
-    explain_diagnostic,
+    content_cache as _cc,
     explain_inference,
     main as cli_main,
     validate_project,
 )
-from mlog import content_cache as _cc
-
+from tests._mypy_helper import mypy_cmd
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -201,102 +199,103 @@ class TestIncrementalAnalysisCache(unittest.TestCase):
 
     def test_persistent_cache_across_processes_corrupt_recovery_and_eviction(self) -> None:
         for backend in ("json", "sqlite"):
-            with self.subTest(backend=backend):
-                with tempfile.TemporaryDirectory() as tmp:
-                    root = Path(tmp) / "proj"
-                    root.mkdir()
-                    cache_dir = Path(tmp) / "cache_store"
-                    (root / "p.py").write_text(
-                        "from mlog import content, ubind\n"
-                        "a = content.items.copper\n"
-                        "b = a\n"
-                        "ubind(b)\n",
-                        encoding="utf-8",
-                    )
+            with self.subTest(backend=backend), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / "proj"
+                root.mkdir()
+                cache_dir = Path(tmp) / "cache_store"
+                (root / "p.py").write_text(
+                    "from mlog import content, ubind\n"
+                    "a = content.items.copper\n"
+                    "b = a\n"
+                    "ubind(b)\n",
+                    encoding="utf-8",
+                )
 
-                    sub1 = subprocess.run(
-                        [
-                            sys.executable,
-                            "-c",
-                            (
-                                "from mlog import AnalysisCache, AnalysisOptions, CacheOptions, validate_project\n"
-                                f"c = AnalysisCache(CacheOptions(persist=True, cache_dir={str(cache_dir)!r}, backend={backend!r}))\n"
-                                f"r = validate_project({str(root)!r}, options=AnalysisOptions(dataflow=True, explain=True), cache=c)\n"
-                                "assert r.cache_stats.misses == 1 and r.cache_stats.hits == 0\n"
-                            ),
-                        ],
-                        cwd=str(REPO_ROOT),
-                        capture_output=True,
-                        text=True,
-                    )
-                    self.assertEqual(sub1.returncode, 0, sub1.stdout + sub1.stderr)
+                sub1 = subprocess.run(
+                    [
+                        sys.executable,
+                        "-c",
+                        (
+                            "from mlog import AnalysisCache, AnalysisOptions, CacheOptions, validate_project\n"
+                            f"c = AnalysisCache(CacheOptions(persist=True, cache_dir={str(cache_dir)!r}, backend={backend!r}))\n"
+                            f"r = validate_project({str(root)!r}, options=AnalysisOptions(dataflow=True, explain=True), cache=c)\n"
+                            "assert r.cache_stats.misses == 1 and r.cache_stats.hits == 0\n"
+                        ),
+                    ],
+                    cwd=str(REPO_ROOT),
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(sub1.returncode, 0, sub1.stdout + sub1.stderr)
 
-                    sub2 = subprocess.run(
-                        [
-                            sys.executable,
-                            "-c",
-                            (
-                                "from mlog import AnalysisCache, AnalysisOptions, CacheOptions, explain_diagnostic, validate_project\n"
-                                f"c = AnalysisCache(CacheOptions(persist=True, cache_dir={str(cache_dir)!r}, backend={backend!r}))\n"
-                                f"r = validate_project({str(root)!r}, options=AnalysisOptions(dataflow=True, explain=True), cache=c)\n"
-                                "assert r.cache_stats.hits == 1 and r.cache_stats.misses == 0\n"
-                                "assert r.cache_stats.validation_hits == 1\n"
-                                "d_exp = explain_diagnostic(r.errors[0], r)\n"
-                                "assert [s.location.line for s in d_exp.linked_inferences[0].steps] == [2, 2, 3, 4]\n"
-                            ),
-                        ],
-                        cwd=str(REPO_ROOT),
-                        capture_output=True,
-                        text=True,
-                    )
-                    self.assertEqual(sub2.returncode, 0, sub2.stdout + sub2.stderr)
+                sub2 = subprocess.run(
+                    [
+                        sys.executable,
+                        "-c",
+                        (
+                            "from mlog import AnalysisCache, AnalysisOptions, CacheOptions, explain_diagnostic, validate_project\n"
+                            f"c = AnalysisCache(CacheOptions(persist=True, cache_dir={str(cache_dir)!r}, backend={backend!r}))\n"
+                            f"r = validate_project({str(root)!r}, options=AnalysisOptions(dataflow=True, explain=True), cache=c)\n"
+                            "assert r.cache_stats.hits == 1 and r.cache_stats.misses == 0\n"
+                            "assert r.cache_stats.validation_hits == 1\n"
+                            "d_exp = explain_diagnostic(r.errors[0], r)\n"
+                            "assert [s.location.line for s in d_exp.linked_inferences[0].steps] == [2, 2, 3, 4]\n"
+                        ),
+                    ],
+                    cwd=str(REPO_ROOT),
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(sub2.returncode, 0, sub2.stdout + sub2.stderr)
 
-                    if backend == "json":
-                        entries_dir = cache_dir / "entries"
-                        entry_files = list(entries_dir.glob("*.json"))
-                        self.assertGreaterEqual(len(entry_files), 2)
-                        for ef in entry_files:
-                            ef.write_text("{corrupt json!!!", encoding="utf-8")
-                    else:
-                        (cache_dir / "cache.sqlite3").write_bytes(b"NOT A SQLITE DB" * 16)
+                if backend == "json":
+                    entries_dir = cache_dir / "entries"
+                    entry_files = list(entries_dir.glob("*.json"))
+                    self.assertGreaterEqual(len(entry_files), 2)
+                    for ef in entry_files:
+                        ef.write_text("{corrupt json!!!", encoding="utf-8")
+                else:
+                    (cache_dir / "cache.sqlite3").write_bytes(b"NOT A SQLITE DB" * 16)
 
-                    c_recover = AnalysisCache(
-                        CacheOptions(persist=True, cache_dir=cache_dir, backend=backend)
-                    )
-                    rep_rec = validate_project(
-                        root,
-                        options=AnalysisOptions(dataflow=True, explain=True),
-                        cache=c_recover,
-                    )
-                    assert rep_rec.cache_stats is not None
-                    self.assertEqual(rep_rec.cache_stats.misses, 1)
-                    self.assertFalse(rep_rec.is_valid)
+                c_recover = AnalysisCache(
+                    CacheOptions(persist=True, cache_dir=cache_dir, backend=backend)
+                )
+                rep_rec = validate_project(
+                    root,
+                    options=AnalysisOptions(dataflow=True, explain=True),
+                    cache=c_recover,
+                )
+                assert rep_rec.cache_stats is not None
+                self.assertEqual(rep_rec.cache_stats.misses, 1)
+                self.assertFalse(rep_rec.is_valid)
 
-                    # Eviction limit on disk & clear() does not delete user project files
-                    c_small = AnalysisCache(
-                        CacheOptions(
-                            persist=True,
-                            cache_dir=cache_dir,
-                            backend=backend,
-                            max_entries=1,
-                            max_disk_entries=1,
-                        )
+                # Eviction limit on disk & clear() does not delete user project files
+                c_small = AnalysisCache(
+                    CacheOptions(
+                        persist=True,
+                        cache_dir=cache_dir,
+                        backend=backend,
+                        max_entries=1,
+                        max_disk_entries=1,
                     )
-                    (root / "q.py").write_text(
-                        "from mlog import content\nx = content.items.lead\n",
-                        encoding="utf-8",
-                    )
-                    analyze_project(root, cache=c_small)
-                    if backend == "json":
-                        self.assertLessEqual(len(list((cache_dir / "entries").glob("*.json"))), 1)
-                    else:
-                        con = sqlite3.connect(str(cache_dir / "cache.sqlite3"))
-                        cnt = con.execute("SELECT COUNT(*) FROM entries").fetchone()[0]
-                        con.close()
-                        self.assertLessEqual(cnt, 1)
-                    c_small.clear()
-                    self.assertTrue((root / "p.py").exists())
-                    self.assertTrue((root / "q.py").exists())
+                )
+                (root / "q.py").write_text(
+                    "from mlog import content\nx = content.items.lead\n",
+                    encoding="utf-8",
+                )
+                analyze_project(root, cache=c_small)
+                if backend == "json":
+                    self.assertLessEqual(len(list((cache_dir / "entries").glob("*.json"))), 1)
+                else:
+                    con = sqlite3.connect(str(cache_dir / "cache.sqlite3"))
+                    cnt = con.execute("SELECT COUNT(*) FROM entries").fetchone()[0]
+                    con.close()
+                    self.assertLessEqual(cnt, 1)
+                c_small.clear()
+                self.assertTrue((root / "p.py").exists())
+                self.assertTrue((root / "q.py").exists())
 
     def test_checksum_tampering_schema_corruption_and_version_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -539,88 +538,87 @@ class TestIncrementalAnalysisCache(unittest.TestCase):
 
     def test_multiprocess_concurrent_reads_writes_and_clear(self) -> None:
         for backend in ("json", "sqlite"):
-            with self.subTest(backend=backend):
-                with tempfile.TemporaryDirectory() as tmp:
-                    cdir = Path(tmp) / f"shared_{backend}"
-                    proj_main = Path(tmp) / "main_proj"
-                    proj_main.mkdir()
-                    _create_sample_project(proj_main)
-                    expected_main = validate_project(
-                        proj_main, options=AnalysisOptions(dataflow=True, explain=True)
-                    ).to_json(include_explanations=True)
+            with self.subTest(backend=backend), tempfile.TemporaryDirectory() as tmp:
+                cdir = Path(tmp) / f"shared_{backend}"
+                proj_main = Path(tmp) / "main_proj"
+                proj_main.mkdir()
+                _create_sample_project(proj_main)
+                expected_main = validate_project(
+                    proj_main, options=AnalysisOptions(dataflow=True, explain=True)
+                ).to_json(include_explanations=True)
 
-                    # 1. Concurrent writes to SAME key from 4 processes
-                    with ProcessPoolExecutor(max_workers=4) as ex:
-                        same_res = list(
-                            ex.map(
-                                _worker_validate_project,
-                                [(str(proj_main), str(cdir), backend)] * 4,
-                            )
+                # 1. Concurrent writes to SAME key from 4 processes
+                with ProcessPoolExecutor(max_workers=4) as ex:
+                    same_res = list(
+                        ex.map(
+                            _worker_validate_project,
+                            [(str(proj_main), str(cdir), backend)] * 4,
                         )
-                    for _h, _m, _vh, d_err, out_json in same_res:
-                        self.assertEqual(d_err, 0)
+                    )
+                for _h, _m, _vh, d_err, out_json in same_res:
+                    self.assertEqual(d_err, 0)
+                    self.assertEqual(out_json, expected_main)
+
+                # 2. Concurrent reads from 4 processes -> all hits!
+                with ProcessPoolExecutor(max_workers=4) as ex:
+                    read_res = list(
+                        ex.map(
+                            _worker_validate_project,
+                            [(str(proj_main), str(cdir), backend)] * 4,
+                        )
+                    )
+                for hits, misses, vhits, d_err, out_json in read_res:
+                    self.assertEqual(hits, 2)
+                    self.assertEqual(misses, 0)
+                    self.assertEqual(vhits, 2)
+                    self.assertEqual(d_err, 0)
+                    self.assertEqual(out_json, expected_main)
+
+                # 3. Concurrent writes to DISTINCT keys from 4 processes -> zero lost updates!
+                cdir_distinct = Path(tmp) / f"distinct_{backend}"
+                shards = []
+                for w in range(4):
+                    sp = Path(tmp) / f"shard_{w}"
+                    sp.mkdir()
+                    (sp / f"mod_{w}.py").write_text(
+                        f"from mlog import content, ubind\nx = content.items.copper\nubind(x)\n# w{w}\n",
+                        encoding="utf-8",
+                    )
+                    shards.append(sp)
+
+                with ProcessPoolExecutor(max_workers=4) as ex:
+                    list(
+                        ex.map(
+                            _worker_put_distinct,
+                            [(str(sp), str(cdir_distinct), backend, idx) for idx, sp in enumerate(shards)],
+                        )
+                    )
+                # Every shard must now hit cleanly in a fresh process!
+                for sp in shards:
+                    c_check = AnalysisCache(
+                        CacheOptions(persist=True, cache_dir=cdir_distinct, backend=backend)
+                    )
+                    r_check = validate_project(
+                        sp,
+                        options=AnalysisOptions(dataflow=True, explain=True),
+                        cache=c_check,
+                    )
+                    assert r_check.cache_stats is not None
+                    self.assertEqual(r_check.cache_stats.hits, 1)
+                    self.assertEqual(r_check.cache_stats.misses, 0)
+                    self.assertEqual(r_check.cache_stats.validation_hits, 1)
+
+                # 4. Concurrent clear/invalidate alongside concurrent read/write
+                with ProcessPoolExecutor(max_workers=4) as ex:
+                    f_clear = ex.submit(_worker_clear_loop, (str(cdir), backend, 6))
+                    f_rw = [
+                        ex.submit(_worker_validate_project, (str(proj_main), str(cdir), backend))
+                        for _ in range(3)
+                    ]
+                    self.assertEqual(f_clear.result(), 6)
+                    for fut in f_rw:
+                        _h, _m, _vh, _d_err, out_json = fut.result()
                         self.assertEqual(out_json, expected_main)
-
-                    # 2. Concurrent reads from 4 processes -> all hits!
-                    with ProcessPoolExecutor(max_workers=4) as ex:
-                        read_res = list(
-                            ex.map(
-                                _worker_validate_project,
-                                [(str(proj_main), str(cdir), backend)] * 4,
-                            )
-                        )
-                    for hits, misses, vhits, d_err, out_json in read_res:
-                        self.assertEqual(hits, 2)
-                        self.assertEqual(misses, 0)
-                        self.assertEqual(vhits, 2)
-                        self.assertEqual(d_err, 0)
-                        self.assertEqual(out_json, expected_main)
-
-                    # 3. Concurrent writes to DISTINCT keys from 4 processes -> zero lost updates!
-                    cdir_distinct = Path(tmp) / f"distinct_{backend}"
-                    shards = []
-                    for w in range(4):
-                        sp = Path(tmp) / f"shard_{w}"
-                        sp.mkdir()
-                        (sp / f"mod_{w}.py").write_text(
-                            f"from mlog import content, ubind\nx = content.items.copper\nubind(x)\n# w{w}\n",
-                            encoding="utf-8",
-                        )
-                        shards.append(sp)
-
-                    with ProcessPoolExecutor(max_workers=4) as ex:
-                        list(
-                            ex.map(
-                                _worker_put_distinct,
-                                [(str(sp), str(cdir_distinct), backend, idx) for idx, sp in enumerate(shards)],
-                            )
-                        )
-                    # Every shard must now hit cleanly in a fresh process!
-                    for sp in shards:
-                        c_check = AnalysisCache(
-                            CacheOptions(persist=True, cache_dir=cdir_distinct, backend=backend)
-                        )
-                        r_check = validate_project(
-                            sp,
-                            options=AnalysisOptions(dataflow=True, explain=True),
-                            cache=c_check,
-                        )
-                        assert r_check.cache_stats is not None
-                        self.assertEqual(r_check.cache_stats.hits, 1)
-                        self.assertEqual(r_check.cache_stats.misses, 0)
-                        self.assertEqual(r_check.cache_stats.validation_hits, 1)
-
-                    # 4. Concurrent clear/invalidate alongside concurrent read/write
-                    with ProcessPoolExecutor(max_workers=4) as ex:
-                        f_clear = ex.submit(_worker_clear_loop, (str(cdir), backend, 6))
-                        f_rw = [
-                            ex.submit(_worker_validate_project, (str(proj_main), str(cdir), backend))
-                            for _ in range(3)
-                        ]
-                        self.assertEqual(f_clear.result(), 6)
-                        for fut in f_rw:
-                            _h, _m, _vh, _d_err, out_json = fut.result()
-                            self.assertEqual(out_json, expected_main)
 
     def test_repeated_incremental_cycles_and_provenance_dag_fidelity(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -665,7 +663,7 @@ class TestIncrementalAnalysisCache(unittest.TestCase):
                 elif step % 3 == 1:
                     (root / "dag.py").write_text(
                         "from mlog import content, ubind\n"
-                        f"src = content.units.flare\n"
+                        "src = content.units.flare\n"
                         "left = src\n"
                         "right = left\n"
                         "ubind(right)\n",
@@ -806,7 +804,11 @@ class TestIncrementalAnalysisCache(unittest.TestCase):
                     results = []
                     lock = threading.Lock()
 
-                    def _read_deep() -> None:
+                    def _read_deep(
+                        dp_recs=dp_recs,
+                        lock=lock,
+                        results=results,
+                    ) -> None:
                         exp = explain_inference(dp_recs[-1])
                         with lock:
                             results.append(exp)
@@ -864,6 +866,7 @@ class TestIncrementalAnalysisCache(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 cwd=str(REPO_ROOT),
+                check=False,
             )
             self.assertEqual(mypy_res.returncode, 0, mypy_res.stdout + mypy_res.stderr)
 
@@ -874,6 +877,7 @@ class TestIncrementalAnalysisCache(unittest.TestCase):
                     capture_output=True,
                     text=True,
                     cwd=str(REPO_ROOT),
+                    check=False,
                 )
                 self.assertEqual(pr_res.returncode, 0, pr_res.stdout + pr_res.stderr)
 

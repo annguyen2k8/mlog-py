@@ -4,14 +4,12 @@ import ast
 import unittest
 
 from mlog import compile_py, decompile, decompile_with_source_map
+from mlog.decompiler.cfg import build_cfg
 from mlog.decompiler.dsl_symbols import (
-    collect_used_dsl_symbols,
     extract_dsl_symbols_from_ast,
-    get_required_dsl_imports,
 )
 from mlog.decompiler.structured_ir import UnstructuredNode
 from mlog.decompiler.structurer import CFGStructurer
-from mlog.decompiler.cfg import build_cfg
 from mlog.metadata import DSL_SYMBOLS, MLOG_EXPORTS
 
 

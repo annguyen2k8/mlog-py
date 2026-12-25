@@ -66,7 +66,7 @@ class TestCliDecompileStdin(unittest.TestCase):
     def test_interactive_mode_stops_at_eof_sentinel(self):
         """Typing 'EOF' on an empty line cleanly stops input reading."""
         mlog = "set x 100\nEOF\nset x 999\n"
-        code, stdout, stderr = self._run_cli_capture(["decompile"], stdin_data=mlog, is_tty=True)
+        code, stdout, _stderr = self._run_cli_capture(["decompile"], stdin_data=mlog, is_tty=True)
         self.assertEqual(code, 0)
         self.assertIn("x = 100", stdout)
         self.assertNotIn("999", stdout)
@@ -74,7 +74,7 @@ class TestCliDecompileStdin(unittest.TestCase):
     def test_interactive_mode_stops_at_double_underscore_eof_sentinel(self):
         """Typing '__EOF__' on an empty line cleanly stops input reading."""
         mlog = "set msg \"hello\"\n__EOF__\nignored code\n"
-        code, stdout, stderr = self._run_cli_capture(["decompile"], stdin_data=mlog, is_tty=True)
+        code, stdout, _stderr = self._run_cli_capture(["decompile"], stdin_data=mlog, is_tty=True)
         self.assertEqual(code, 0)
         self.assertIn('msg = "hello"', stdout)
         self.assertNotIn("ignored", stdout)
@@ -88,7 +88,7 @@ class TestCliDecompileStdin(unittest.TestCase):
 
     def test_whitespace_only_stdin_reports_error(self):
         """Whitespace/blank lines only input exits with code 1 and error on stderr."""
-        code, stdout, stderr = self._run_cli_capture(["decompile"], stdin_data="   \n\n\t  \n", is_tty=False)
+        code, _stdout, stderr = self._run_cli_capture(["decompile"], stdin_data="   \n\n\t  \n", is_tty=False)
         self.assertEqual(code, 1)
         self.assertIn("Decompilation error: input is empty", stderr)
 
@@ -97,7 +97,7 @@ class TestCliDecompileStdin(unittest.TestCase):
         mlog = "set val 5\n"
         with tempfile.TemporaryDirectory() as tmp:
             out_file = os.path.join(tmp, "out.py")
-            code, stdout, stderr = self._run_cli_capture(
+            code, stdout, _stderr = self._run_cli_capture(
                 ["decompile", "-o", out_file],
                 stdin_data=mlog,
                 is_tty=False,
@@ -115,13 +115,13 @@ class TestCliDecompileStdin(unittest.TestCase):
             mlog_file = os.path.join(tmp, "input.mlog")
             with open(mlog_file, "w", encoding="utf-8") as f:
                 f.write("set alpha 99\n")
-            code, stdout, stderr = self._run_cli_capture(["decompile", mlog_file], is_tty=False)
+            code, stdout, _stderr = self._run_cli_capture(["decompile", mlog_file], is_tty=False)
             self.assertEqual(code, 0)
             self.assertIn("alpha = 99", stdout)
 
     def test_nonexistent_file_argument_reports_error(self):
         """Providing a nonexistent file path exits with code 1 and error message on stderr."""
-        code, stdout, stderr = self._run_cli_capture(["decompile", "non_existent_file_12345.mlog"], is_tty=False)
+        code, _stdout, stderr = self._run_cli_capture(["decompile", "non_existent_file_12345.mlog"], is_tty=False)
         self.assertEqual(code, 1)
         self.assertIn("Error reading file", stderr)
 
@@ -149,7 +149,7 @@ class TestCliDecompileStdin(unittest.TestCase):
     def test_tty_prompt_shows_correct_platform_eof_key(self):
         """Prompt instructs Ctrl+D on Linux/Android/Termux and omits Ctrl+Z unless on Windows."""
         mlog = "set count 1\n"
-        code, stdout, stderr = self._run_cli_capture(["decompile"], stdin_data=mlog, is_tty=True)
+        code, _stdout, stderr = self._run_cli_capture(["decompile"], stdin_data=mlog, is_tty=True)
         self.assertEqual(code, 0)
         if sys.platform == "win32":
             self.assertIn("Ctrl+Z", stderr)
@@ -200,7 +200,7 @@ class TestCliDecompileStdin(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             target_py = os.path.join(tmp, "flag_saved.py")
             try:
-                code, stdout, stderr = self._run_cli_capture(["decompile", "-o", target_py], stdin_data=mlog, is_tty=True)
+                code, _stdout, stderr = self._run_cli_capture(["decompile", "-o", target_py], stdin_data=mlog, is_tty=True)
             finally:
                 mlog_module._interactive_prompt_hook = None
 
@@ -217,7 +217,7 @@ class TestCliDecompileStdin(unittest.TestCase):
             raise KeyboardInterrupt()
         mlog_module._interactive_prompt_hook = interrupt_hook
         try:
-            code, stdout, stderr = self._run_cli_capture(["decompile"], stdin_data=mlog, is_tty=True)
+            code, _stdout, stderr = self._run_cli_capture(["decompile"], stdin_data=mlog, is_tty=True)
         finally:
             mlog_module._interactive_prompt_hook = None
 
@@ -237,7 +237,7 @@ class TestCliDecompileStdin(unittest.TestCase):
             target = os.path.join(blocker, "cannot_write_here.py")
             mlog_module._interactive_prompt_hook = lambda prompt: target
             try:
-                code, stdout, stderr = self._run_cli_capture(["decompile"], stdin_data=mlog, is_tty=True)
+                code, _stdout, stderr = self._run_cli_capture(["decompile"], stdin_data=mlog, is_tty=True)
             finally:
                 mlog_module._interactive_prompt_hook = None
 

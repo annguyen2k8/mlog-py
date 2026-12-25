@@ -11,7 +11,6 @@ from mlog.decompiler.expression import BinaryExpr, ConstantExpr, UnaryExpr, Vari
 from mlog.decompiler.sourcemap import SourceMap
 from mlog.errors import CompileError
 
-
 CORPUS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "corpus")
 RECURSIVE_CORPUS = {"recursive_factorial.mlog", "recursion.mlog"}
 

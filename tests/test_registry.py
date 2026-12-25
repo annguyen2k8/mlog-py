@@ -1,26 +1,15 @@
 """Tests for Mindustry Logic Registry, DSL Enums, Property Validation, and Raw Bypass."""
 
 import unittest
+
 from src.errors import CompileError
+from src.metadata import INTRINSICS
 from src.mlog import compile_py
 from src.mlog_registry import (
-    Condition,
-    ControlProperty,
-    DrawType,
-    Items,
-    Liquids,
-    LogicOp,
-    LookupType,
-    RadarSort,
-    RadarTarget,
-    SensorProperty,
-    Teams,
-    UnitControl,
-    Units,
     REG_OPCODES,
+    SensorProperty,
 )
-from src.metadata import INTRINSICS
-from src.validator import MlogValidator, OPCODE_ARG_COUNTS
+from src.validator import OPCODE_ARG_COUNTS, MlogValidator
 
 
 class TestRegistryAndEnums(unittest.TestCase):
@@ -103,12 +92,6 @@ class TestRegistryAndEnums(unittest.TestCase):
         self.assertEqual(lines[2], "op mod z a b")
 
     def test_condition_dsl_enum(self):
-        source = (
-            "from mlog import Condition\n"
-            "jump(dest, Condition.EQUAL, a, b)\n"
-            "jump(dest, Condition.NOT_EQUAL, a, b)\n"
-            "jump(dest, Condition.LESS_THAN, a, b)\n"
-        )
         # We need a label 'dest' or numeric target
         source_with_label = (
             "from mlog import Condition\n"

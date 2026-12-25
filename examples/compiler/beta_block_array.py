@@ -11,7 +11,7 @@ Key Characteristics:
 - Built-in helper methods such as .fill(value) for fast memory initialization.
 """
 
-from mlog.beta import Array, BlockArray
+from mlog.beta import Array
 
 # Hardware memory bank backed storage (capacity 512, size 16, dtype=int)
 # Direct O(1) read/write instructions on bank1

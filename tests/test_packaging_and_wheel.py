@@ -16,7 +16,6 @@ import tempfile
 import unittest
 import zipfile
 
-
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -36,6 +35,7 @@ class TestPackagingAndWheel(unittest.TestCase):
             [sys.executable, "-m", "build", "--wheel", "--outdir", cls.wheel_dir, REPO_ROOT],
             capture_output=True,
             text=True,
+            check=False,
         )
         if proc.returncode != 0:
             shutil.rmtree(cls.temp_dir, ignore_errors=True)
@@ -70,6 +70,7 @@ class TestPackagingAndWheel(unittest.TestCase):
             [cls.venv_pip, "install", cls.wheel_path],
             capture_output=True,
             text=True,
+            check=False,
         )
         if install_proc.returncode != 0:
             shutil.rmtree(cls.temp_dir, ignore_errors=True)
@@ -141,6 +142,7 @@ class TestPackagingAndWheel(unittest.TestCase):
                 cwd=proj_dir,
                 capture_output=True,
                 text=True,
+                check=False,
             )
             self.assertEqual(proc.returncode, 0)
             self.assertIn("SRC_NOT_FOUND_AS_EXPECTED", proc.stdout)
@@ -162,6 +164,7 @@ class TestPackagingAndWheel(unittest.TestCase):
             [self.venv_python, "-c", check_code],
             capture_output=True,
             text=True,
+            check=False,
         )
         self.assertEqual(proc.returncode, 0, f"Public API test failed:\n{proc.stderr}")
 
@@ -175,6 +178,7 @@ class TestPackagingAndWheel(unittest.TestCase):
             [self.venv_python, "-m", "mlog", "--version"],
             capture_output=True,
             text=True,
+            check=False,
         )
         self.assertEqual(proc_mod.returncode, 0)
         self.assertIn("0.10.0", proc_mod.stdout + proc_mod.stderr)
@@ -184,6 +188,7 @@ class TestPackagingAndWheel(unittest.TestCase):
             [mlog_py_cmd, "--help"],
             capture_output=True,
             text=True,
+            check=False,
         )
         self.assertEqual(proc_py.returncode, 0)
         self.assertIn("usage:", proc_py.stdout)
@@ -193,6 +198,7 @@ class TestPackagingAndWheel(unittest.TestCase):
             [mlog_cmd, "--help"],
             capture_output=True,
             text=True,
+            check=False,
         )
         self.assertEqual(proc_alias.returncode, 0)
         self.assertIn("usage:", proc_alias.stdout)
@@ -223,6 +229,7 @@ class TestPackagingAndWheel(unittest.TestCase):
                 cwd=proj_dir,
                 capture_output=True,
                 text=True,
+                check=False,
             )
             self.assertEqual(
                 proc.returncode,
@@ -350,6 +357,7 @@ class TestPackagingAndWheel(unittest.TestCase):
                 pyright_cmd + ["--project", run_dir],
                 capture_output=True,
                 text=True,
+                check=False,
             )
             self.assertEqual(
                 proc.returncode,

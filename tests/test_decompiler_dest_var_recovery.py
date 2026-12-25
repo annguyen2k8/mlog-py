@@ -296,7 +296,10 @@ ulocate building core 0 @copper kx ky kfound kblock
     def test_unpackcolor_semantic_read_vars_recovery(self):
         """unpackcolor must recognize r, g, b, a as definitions, and only value as read."""
         from src.decompiler.parser import parse_mlog
-        from src.decompiler.semantics import get_instruction_dest_vars, get_instruction_read_vars
+        from src.decompiler.semantics import (
+            get_instruction_dest_vars,
+            get_instruction_read_vars,
+        )
         instr = parse_mlog("unpackcolor r g b a col\n")[0]
         self.assertEqual(get_instruction_dest_vars(instr), ["r", "g", "b", "a"])
         self.assertEqual(get_instruction_read_vars(instr), ["col"])

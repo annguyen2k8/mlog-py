@@ -18,16 +18,14 @@ as a correctness criterion:
 import dataclasses
 import math
 import unittest
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 from mlog import compile_py, decompile
 from mlog.metadata import _eval_condition_op
 from src.mindustry_validator import (
     get_mindustry_unavailable_reason,
-    is_mindustry_available,
     run_with_mindustry,
 )
-
 
 _LINK_NAMES = frozenset(
     {
@@ -47,15 +45,15 @@ _LINK_NAMES = frozenset(
 class VMRunResult:
     """Observable execution result from the pure-Python Mindustry v160.7 VM."""
 
-    vars: Dict[str, Any]
-    memory: Dict[str, Dict[int, Any]]
+    vars: dict[str, Any]
+    memory: dict[str, dict[int, Any]]
     text_buffer: str
-    messages: Dict[str, str]
+    messages: dict[str, str]
     halted: bool
     steps: int
 
 
-def _parse_vm_operand(tok: str, env: Dict[str, Any]) -> Any:
+def _parse_vm_operand(tok: str, env: dict[str, Any]) -> Any:
     if tok == "true":
         return 1.0
     if tok == "false":
@@ -101,13 +99,13 @@ def _vm_format_print(val: Any) -> str:
         return val
     f = float(val)
     if abs(f - round(f)) < 1e-12 and abs(f) < 1e15:
-        return str(int(round(f)))
+        return str(round(f))
     return str(f)
 
 
-def _tokenize_mlog_line(line: str) -> List[str]:
+def _tokenize_mlog_line(line: str) -> list[str]:
     """Tokenize an mlog instruction line while preserving quoted string tokens."""
-    tokens: List[str] = []
+    tokens: list[str] = []
     i = 0
     n = len(line)
     while i < n:
@@ -146,10 +144,10 @@ def run_mlog_vm_full(
         if line.strip() and not line.strip().startswith("#")
     ]
     n_lines = len(lines)
-    env: Dict[str, Any] = {}
-    memory: Dict[str, Dict[int, Any]] = {}
-    text_buf: List[str] = []
-    messages: Dict[str, str] = {}
+    env: dict[str, Any] = {}
+    memory: dict[str, dict[int, Any]] = {}
+    text_buf: list[str] = []
+    messages: dict[str, str] = {}
     pc = 0
     steps = 0
     halted = False
@@ -308,7 +306,7 @@ def run_mlog_vm_full(
     )
 
 
-def _mlog_lines(mlog_text: str) -> List[str]:
+def _mlog_lines(mlog_text: str) -> list[str]:
     return [line.strip() for line in mlog_text.strip().splitlines() if line.strip()]
 
 
@@ -429,9 +427,9 @@ class TestLoopJvmDifferential(unittest.TestCase):
         allow_functions: bool = False,
         max_steps: int = 10_000,
         expect_halted: bool = True,
-        check_vars: Optional[Dict[str, Any]] = None,
-        check_memory: Optional[Dict[str, Dict[int, Any]]] = None,
-        check_messages: Optional[Dict[str, str]] = None,
+        check_vars: Optional[dict[str, Any]] = None,
+        check_memory: Optional[dict[str, dict[int, Any]]] = None,
+        check_messages: Optional[dict[str, str]] = None,
     ):
         res = compile_py(code, allow_functions=allow_functions, validate=True)
         vm, jvm = self._assert_vm_jvm_equal(
@@ -1034,43 +1032,37 @@ printflush("message1")
             (
                 "for_101",
                 "s = 0\nfor i in range(101):\n    s = s + 1\n",
-                "\n".join(
-                    [
-                        "set s 0",
-                        "set i 0",
-                        "jump 6 greaterThanEq i 101",
-                        "op add s s 1",
-                        "op add i i 1",
-                        "jump 2 always 0 0",
-                    ]
+                (
+                    "set s 0\n"
+                    + "set i 0\n"
+                    + "jump 6 greaterThanEq i 101\n"
+                    + "op add s s 1\n"
+                    + "op add i i 1\n"
+                    + "jump 2 always 0 0"
                 ),
             ),
             (
                 "while_101",
                 "i = 0\ns = 0\nwhile i < 101:\n    s = s + i\n    i = i + 1\n",
-                "\n".join(
-                    [
-                        "set i 0",
-                        "set s 0",
-                        "jump 6 greaterThanEq i 101",
-                        "op add s s i",
-                        "op add i i 1",
-                        "jump 2 always 0 0",
-                    ]
+                (
+                    "set i 0\n"
+                    + "set s 0\n"
+                    + "jump 6 greaterThanEq i 101\n"
+                    + "op add s s i\n"
+                    + "op add i i 1\n"
+                    + "jump 2 always 0 0"
                 ),
             ),
             (
                 "for_zero_iter",
                 "s = 0\nfor i in range(0):\n    s = s + 1\n",
-                "\n".join(
-                    [
-                        "set s 0",
-                        "set i 0",
-                        "jump 6 greaterThanEq i 0",
-                        "op add s s 1",
-                        "op add i i 1",
-                        "jump 2 always 0 0",
-                    ]
+                (
+                    "set s 0\n"
+                    + "set i 0\n"
+                    + "jump 6 greaterThanEq i 0\n"
+                    + "op add s s 1\n"
+                    + "op add i i 1\n"
+                    + "jump 2 always 0 0"
                 ),
             ),
         ]

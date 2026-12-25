@@ -23,12 +23,6 @@ import unittest
 from pathlib import Path
 
 from src.decompiler import (
-    CallNode,
-    FunctionAnalyzer,
-    FunctionDef,
-    FunctionProgram,
-    Parameter,
-    ReturnNode,
     decompile,
     decompile_program,
 )

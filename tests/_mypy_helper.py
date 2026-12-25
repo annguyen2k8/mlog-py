@@ -1,12 +1,11 @@
 """Shared mypy CLI compatibility helper for tests."""
 
-from functools import lru_cache
 import subprocess
-from typing import List, Tuple
+from functools import lru_cache
 
 
 @lru_cache(maxsize=8)
-def _supports_no_native_parser(cmd: Tuple[str, ...]) -> bool:
+def _supports_no_native_parser(cmd: tuple[str, ...]) -> bool:
     proc = subprocess.run(
         [*cmd, "--help"],
         capture_output=True,
@@ -16,7 +15,7 @@ def _supports_no_native_parser(cmd: Tuple[str, ...]) -> bool:
     return "--no-native-parser" in (proc.stdout + proc.stderr)
 
 
-def mypy_cmd(*base_cmd: str) -> List[str]:
+def mypy_cmd(*base_cmd: str) -> list[str]:
     """Return mypy command with ``--no-native-parser`` only when supported.
 
     mypy 1.19.x (the last release supporting Python 3.9) predates the

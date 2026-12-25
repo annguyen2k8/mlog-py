@@ -6,8 +6,9 @@ Validates exact behavior and executes through Mindustry's real LParser & LAssemb
 """
 
 import unittest
-from src.mlog import compile_py
+
 from src.mindustry_validator import is_mindustry_available, validate_with_mindustry
+from src.mlog import compile_py
 
 
 class TestPhase2Golden(unittest.TestCase):
@@ -17,7 +18,7 @@ class TestPhase2Golden(unittest.TestCase):
         res = compile_py(code)
         self.assertTrue(len(res.mlog.strip()) > 0)
         if is_mindustry_available():
-            ok, msg, count = validate_with_mindustry(res.mlog)
+            ok, msg, _count = validate_with_mindustry(res.mlog)
             self.assertTrue(ok, f"Mindustry validation failed: {msg}\nMLOG:\n{res.mlog}")
         return res
 

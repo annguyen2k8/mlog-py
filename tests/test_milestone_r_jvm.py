@@ -1,8 +1,8 @@
 """Mindustry v160.7 JVM differential verification suite for Milestone R."""
 
 import ast
-from pathlib import Path
 import unittest
+from pathlib import Path
 
 from mlog import compile_py, decompile_with_source_map
 from mlog.emitter import Emitter

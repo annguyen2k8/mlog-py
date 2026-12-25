@@ -22,7 +22,6 @@ import mlog.metadata
 import mlog.optimizer
 import mlog.validator
 
-
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -169,9 +168,7 @@ class TestMilestoneUStubAndPython39Compatibility(unittest.TestCase):
                 continue
             for node in ast.walk(tree):
                 ann = None
-                if isinstance(node, ast.AnnAssign):
-                    ann = node.annotation
-                elif isinstance(node, ast.arg):
+                if isinstance(node, (ast.AnnAssign, ast.arg)):
                     ann = node.annotation
                 elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     ann = node.returns
@@ -188,9 +185,13 @@ class TestMilestoneUStubAndPython39Compatibility(unittest.TestCase):
         for py_file in sorted(mlog_dir.rglob("*.py")):
             tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
             for node in ast.walk(tree):
-                if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "dataclass":
-                    if any(kw.arg == "slots" for kw in node.keywords):
-                        violations.append((py_file.name, node.lineno))
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id == "dataclass"
+                    and any(kw.arg == "slots" for kw in node.keywords)
+                ):
+                    violations.append((py_file.name, node.lineno))
         self.assertEqual(violations, [], f"Unconditional slots= breaks Python 3.9: {violations}")
 
 
@@ -341,6 +342,7 @@ class TestMilestoneUSourceMapAndCLI(unittest.TestCase):
                 cwd=str(REPO_ROOT),
                 capture_output=True,
                 text=True,
+                check=False,
             )
             self.assertEqual(proc.returncode, 0)
             self.assertEqual(proc.stdout, out_default.read_text(encoding="utf-8"))

@@ -54,7 +54,7 @@ def build_harness(output_dir: str = "build") -> bool:
 
     cmd = [javac_bin, "-cp", classpath, java_src, "-d", out_path]
     print(f"Compiling {os.path.relpath(java_src, repo_root)} -> {os.path.relpath(out_path, repo_root)}...")
-    res = subprocess.run(cmd)
+    res = subprocess.run(cmd, check=False)
 
     if res.returncode == 0:
         print(f"Successfully compiled MindustryHarness to {out_path}")
@@ -103,9 +103,8 @@ def main():
     if not success:
         sys.exit(1)
 
-    if args.test:
-        if not test_harness(args.output):
-            sys.exit(1)
+    if args.test and not test_harness(args.output):
+        sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -7,12 +7,15 @@ from mlog import compile_py, decompile, decompile_with_source_map
 from mlog.decompiler.content_resolver import is_content_shadowed
 from mlog.decompiler.dsl_symbols import (
     _DSLSymbolASTVisitor,
-    collect_used_dsl_symbols,
     extract_dsl_symbols_from_ast,
-    get_required_dsl_imports,
 )
-from mlog.decompiler.expression import BinaryExpr, CallExpr, ConstantExpr, VariableExpr
-from mlog.decompiler.function_ir import CallNode, FunctionDef, FunctionProgram, ReturnNode
+from mlog.decompiler.expression import CallExpr, ConstantExpr, VariableExpr
+from mlog.decompiler.function_ir import (
+    CallNode,
+    FunctionDef,
+    FunctionProgram,
+    ReturnNode,
+)
 from mlog.decompiler.parser import parse_mlog
 from mlog.decompiler.structured_ir import (
     AssignNode,

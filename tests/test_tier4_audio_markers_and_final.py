@@ -12,11 +12,11 @@ Validates exact Mindustry v160.7 engine semantics for:
 """
 
 import unittest
-from src.compiler import Compiler
+
 from src.decompiler import decompile
+from src.errors import CompileError
 from src.mindustry_validator import is_mindustry_available, run_with_mindustry
 from src.mlog import compile_py
-from src.mlog_registry import MarkerControl, MarkerType
 
 
 class TestMarkerTextureCompilation(unittest.TestCase):
@@ -38,7 +38,7 @@ marker.texture(3, "var-tex", flag)
         self.assertIn('setmarker texture 3 flag "var-tex" 0', lines)
 
     def test_texture_requires_name(self):
-        with self.assertRaises(Exception):
+        with self.assertRaises(CompileError):
             compile_py('from mlog import marker\nmarker.texture(0)')
 
 
@@ -239,31 +239,29 @@ clientdata "chat" 999 1
 
     def test_invalid_arguments_validation(self):
         """Verify compiler rejects invalid arguments, invalid counts, or unmapped types."""
-        c = Compiler()
-
         # Invalid makemarker arg count
-        with self.assertRaises(Exception):
-            c.compile("makemarker('shape', 1)")
+        with self.assertRaises(CompileError):
+            compile_py("makemarker('shape', 1)")
 
         # Invalid playsound arg count
-        with self.assertRaises(Exception):
-            c.compile("playsound('true')")
+        with self.assertRaises(CompileError):
+            compile_py("playsound('true')")
 
         # Invalid playmusic arg count
-        with self.assertRaises(Exception):
-            c.compile("playmusic('game1', True, 3)")
+        with self.assertRaises(CompileError):
+            compile_py("playmusic('game1', True, 3)")
 
         # Invalid setmarker arg count
-        with self.assertRaises(Exception):
-            c.compile("setmarker('pos')")
+        with self.assertRaises(CompileError):
+            compile_py("setmarker('pos')")
 
         # Invalid localeprint arg count
-        with self.assertRaises(Exception):
-            c.compile("localeprint()")
+        with self.assertRaises(CompileError):
+            compile_py("localeprint()")
 
         # Invalid clientdata arg count
-        with self.assertRaises(Exception):
-            c.compile("clientdata('channel')")
+        with self.assertRaises(CompileError):
+            compile_py("clientdata('channel')")
 
 
 if __name__ == "__main__":

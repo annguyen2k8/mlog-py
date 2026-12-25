@@ -1,9 +1,10 @@
 """Tests for Phase 1D: while, break, continue, and nested loops."""
 
 import unittest
-from src.errors import CompileError
+
 from src.compiler import compile_source_to_ir
 from src.emitter import Emitter
+from src.errors import CompileError
 
 
 class TestPhase1D(unittest.TestCase):
@@ -15,7 +16,7 @@ class TestPhase1D(unittest.TestCase):
             "    i = i + 1"
         )
         ir = compile_source_to_ir(source, "test.py")
-        mlog, label_table = Emitter(ir).emit()
+        mlog, _label_table = Emitter(ir).emit()
         expected = [
             "set i 0",
             "jump 4 greaterThanEq i 10",
@@ -32,7 +33,7 @@ class TestPhase1D(unittest.TestCase):
             "    i = i + 1"
         )
         ir = compile_source_to_ir(source, "test.py")
-        mlog, label_table = Emitter(ir).emit()
+        mlog, _label_table = Emitter(ir).emit()
         expected = [
             "jump 5 greaterThanEq i 10",
             "jump 3 notEqual x 5",
@@ -50,7 +51,7 @@ class TestPhase1D(unittest.TestCase):
             "    i = i + 1"
         )
         ir = compile_source_to_ir(source, "test.py")
-        mlog, label_table = Emitter(ir).emit()
+        mlog, _label_table = Emitter(ir).emit()
         expected = [
             "jump 5 greaterThanEq i 10",
             "jump 3 notEqual x 5",
@@ -72,7 +73,7 @@ class TestPhase1D(unittest.TestCase):
             "    i = i + 1"
         )
         ir = compile_source_to_ir(source, "test.py")
-        mlog, label_table = Emitter(ir).emit()
+        mlog, _label_table = Emitter(ir).emit()
         lines = mlog.strip().splitlines()
         # Verify instructions (guarded post-test loop rotation):
         # 0: set i 0

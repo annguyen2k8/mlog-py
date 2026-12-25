@@ -7,22 +7,17 @@
 """
 
 import unittest
+
 from mlog import (
     compile_py,
-    sensor,
     read,
-    uradar,
+    sensor,
     ucontrol,
-    ulocate,
-    status,
-    StatusEffects,
-    Items,
-    RadarTarget,
-    RadarSort,
+    uradar,
 )
 from mlog.errors import CompileError
-from mlog.validator import MlogValidator
 from mlog.mindustry_validator import is_mindustry_available, validate_with_mindustry
+from mlog.validator import MlogValidator
 
 
 class TestP3Ergonomics(unittest.TestCase):

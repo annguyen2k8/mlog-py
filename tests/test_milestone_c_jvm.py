@@ -1,7 +1,7 @@
 """Mindustry v160.7 JVM differential verification tests for Milestone C IR Optimizer."""
 
-from pathlib import Path
 import unittest
+from pathlib import Path
 
 from mlog import compile_py
 from mlog.decompiler import decompile

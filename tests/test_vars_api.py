@@ -16,12 +16,15 @@ Verifies:
 """
 
 import unittest
+
 from src.errors import CompileError
-from src.mindustry_validator import is_mindustry_available, run_with_mindustry, validate_with_mindustry
+from src.mindustry_validator import (
+    is_mindustry_available,
+    run_with_mindustry,
+    validate_with_mindustry,
+)
 from src.mlog import compile_py
 from src.mlog_registry import (
-    BuiltinVarToken,
-    LookupType,
     Vars,
 )
 from src.validator import MlogValidator

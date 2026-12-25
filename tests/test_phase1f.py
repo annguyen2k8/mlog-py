@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
 from src.mlog import compile_py
 from src.validator import MlogValidator, ValidationError
 
@@ -333,6 +334,7 @@ class TestPhase1F(unittest.TestCase):
             [sys.executable, "compiler.py", "--help"],
             capture_output=True,
             text=True,
+            check=False,
         )
         self.assertEqual(res.returncode, 0)
         self.assertIn("Compile a controlled Python subset into Mindustry Logic", res.stdout)
@@ -344,6 +346,7 @@ class TestPhase1F(unittest.TestCase):
             [sys.executable, "compiler.py", "compile", "--help"],
             capture_output=True,
             text=True,
+            check=False,
         )
         self.assertEqual(res_comp.returncode, 0)
         self.assertIn("Compile Python DSL into Mindustry Logic", res_comp.stdout)
@@ -353,6 +356,7 @@ class TestPhase1F(unittest.TestCase):
             [sys.executable, "compiler.py", "decompile", "--help"],
             capture_output=True,
             text=True,
+            check=False,
         )
         self.assertEqual(res_decomp.returncode, 0)
         self.assertIn("Decompile Mindustry Logic (mlog) into structured Python DSL", res_decomp.stdout)
@@ -366,6 +370,7 @@ class TestPhase1F(unittest.TestCase):
                 [sys.executable, "compiler.py", in_path],
                 capture_output=True,
                 text=True,
+                check=False,
             )
             self.assertEqual(res_run.returncode, 0)
             self.assertEqual(res_run.stdout.strip(), "set x 10")
@@ -381,6 +386,7 @@ class TestPhase1F(unittest.TestCase):
                 [sys.executable, "compiler.py", "decompile", mlog_path],
                 capture_output=True,
                 text=True,
+                check=False,
             )
             self.assertEqual(res_decomp_run.returncode, 0)
             self.assertIn("x = 10", res_decomp_run.stdout)

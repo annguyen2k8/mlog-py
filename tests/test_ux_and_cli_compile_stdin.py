@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import mlog
 from mlog import compile_py, main
-from mlog.errors import CompileError, SourceLocation
+from mlog.errors import CompileError
 
 
 class TestCliCompileStdin(unittest.TestCase):
@@ -87,14 +87,14 @@ class TestCliCompileStdin(unittest.TestCase):
 
     def test_piped_stdin_whitespace_reports_error(self):
         """Whitespace-only stdin exits with code 1 and error on stderr."""
-        exit_code, stdout, stderr = self._run_cli_capture(["compile"], stdin_data="   \n\n  \t  \n", is_tty=False)
+        exit_code, _stdout, stderr = self._run_cli_capture(["compile"], stdin_data="   \n\n  \t  \n", is_tty=False)
         self.assertEqual(exit_code, 1)
         self.assertIn("Compilation error: input is empty", stderr)
 
     def test_piped_stdin_syntax_error_reports_location_and_exits_1(self):
         """Python syntax error from stdin reports <stdin> location and exits with code 1."""
         code = "def broken(\n"
-        exit_code, stdout, stderr = self._run_cli_capture(["compile"], stdin_data=code, is_tty=False)
+        exit_code, _stdout, stderr = self._run_cli_capture(["compile"], stdin_data=code, is_tty=False)
         self.assertEqual(exit_code, 1)
         self.assertIn("<stdin>:", stderr)
         self.assertIn("syntax error:", stderr)
@@ -113,7 +113,7 @@ class TestCliCompileStdin(unittest.TestCase):
         """Typing 'EOF' on an empty line cleanly stops input reading."""
         code = "x = 100\nEOF\nx = 999\n"
         with patch("mlog._read_interactive_line", return_value=""):
-            exit_code, stdout, stderr = self._run_cli_capture(["compile"], stdin_data=code, is_tty=True)
+            exit_code, stdout, _stderr = self._run_cli_capture(["compile"], stdin_data=code, is_tty=True)
         self.assertEqual(exit_code, 0)
         self.assertIn("set x 100", stdout)
         self.assertNotIn("999", stdout)
@@ -122,7 +122,7 @@ class TestCliCompileStdin(unittest.TestCase):
         """Typing '__EOF__' on an empty line cleanly stops input reading."""
         code = "val = 7\n__EOF__\nignored code\n"
         with patch("mlog._read_interactive_line", return_value=""):
-            exit_code, stdout, stderr = self._run_cli_capture(["compile"], stdin_data=code, is_tty=True)
+            exit_code, stdout, _stderr = self._run_cli_capture(["compile"], stdin_data=code, is_tty=True)
         self.assertEqual(exit_code, 0)
         self.assertIn("set val 7", stdout)
         self.assertNotIn("ignored", stdout)
@@ -132,7 +132,7 @@ class TestCliCompileStdin(unittest.TestCase):
         code = "out_val = 123\n"
         with tempfile.TemporaryDirectory() as tmp:
             out_file = os.path.join(tmp, "subdir", "compiled.mlog")
-            exit_code, stdout, stderr = self._run_cli_capture(
+            exit_code, _stdout, _stderr = self._run_cli_capture(
                 ["compile", "-", "-o", out_file],
                 stdin_data=code,
                 is_tty=False,
@@ -149,7 +149,7 @@ class TestCliCompileStdin(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out_file = os.path.join(tmp, "out.mlog")
             mlog._interactive_prompt_hook = lambda prompt: out_file
-            exit_code, stdout, stderr = self._run_cli_capture(["compile"], stdin_data=code, is_tty=True)
+            exit_code, _stdout, stderr = self._run_cli_capture(["compile"], stdin_data=code, is_tty=True)
             self.assertEqual(exit_code, 0)
             self.assertTrue(os.path.isfile(out_file))
             self.assertIn(f"[mlog-py] Saved compiled bytecode to '{out_file}'.", stderr)
@@ -161,7 +161,7 @@ class TestCliCompileStdin(unittest.TestCase):
             raise KeyboardInterrupt()
 
         mlog._interactive_prompt_hook = interrupt
-        exit_code, stdout, stderr = self._run_cli_capture(["compile"], stdin_data=code, is_tty=True)
+        exit_code, _stdout, stderr = self._run_cli_capture(["compile"], stdin_data=code, is_tty=True)
         self.assertEqual(exit_code, 130)
         self.assertIn("Compilation aborted by user.", stderr)
 
@@ -169,7 +169,7 @@ class TestCliCompileStdin(unittest.TestCase):
         """KeyboardInterrupt during compile_py execution returns exit code 130."""
         code = "x = 10\n"
         with patch("mlog.compile_py", side_effect=KeyboardInterrupt):
-            exit_code, stdout, stderr = self._run_cli_capture(["compile"], stdin_data=code, is_tty=False)
+            exit_code, _stdout, stderr = self._run_cli_capture(["compile"], stdin_data=code, is_tty=False)
         self.assertEqual(exit_code, 130)
         self.assertIn("Compilation aborted by user.", stderr)
 

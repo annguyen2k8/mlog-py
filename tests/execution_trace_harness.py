@@ -39,7 +39,8 @@ Limitations:
 import ast
 import dataclasses
 import re
-from typing import Any, Collection, Dict, List, Optional, Sequence, Tuple
+from collections.abc import Collection
+from typing import Any, Optional
 
 from mlog import compile_py, decompile
 from mlog.mindustry_validator import (
@@ -48,7 +49,6 @@ from mlog.mindustry_validator import (
     trace_with_mindustry,
 )
 
-
 _RUN_OK_RE = re.compile(r"^RUN_OK:(\d+)$")
 
 
@@ -56,7 +56,7 @@ def extract_comparable_vars(
     run: RunResult,
     *,
     ignored_vars: Collection[str] = (),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Filter RunResult.vars down to user-observable variables."""
     ignored = set(ignored_vars)
     return {
@@ -80,11 +80,11 @@ def parse_step_count(run: RunResult) -> int:
 class ObservableSnapshot:
     """User-observable machine state at a given execution step."""
 
-    vars: Tuple[Tuple[str, Any], ...]
-    memory: Tuple[Tuple[str, Tuple[Tuple[int, Any], ...]], ...]
+    vars: tuple[tuple[str, Any], ...]
+    memory: tuple[tuple[str, tuple[tuple[int, Any], ...]], ...]
     text_buffer: str
-    messages: Tuple[Tuple[str, str], ...]
-    displays: Tuple[Tuple[str, Tuple[Tuple[str, int], ...]], ...]
+    messages: tuple[tuple[str, str], ...]
+    displays: tuple[tuple[str, tuple[tuple[str, int], ...]], ...]
     graphics_buffer_size: int
     bound_unit: Optional[str]
     halted: Optional[bool]
@@ -157,18 +157,18 @@ class ExecutionTrace:
     """Captured JVM execution trace for one MLOG program."""
 
     mlog: str
-    points: List[TracePoint]
+    points: list[TracePoint]
     final_result: RunResult
     final_snapshot: ObservableSnapshot
     total_steps: int
     total_ticks: int
     halted: bool
     timed_out_budget: bool
-    pc_steps: List[Tuple[int, int, int, int]] = dataclasses.field(default_factory=list)
+    pc_steps: list[tuple[int, int, int, int]] = dataclasses.field(default_factory=list)
 
-    def observable_checkpoints(self) -> List[TracePoint]:
+    def observable_checkpoints(self) -> list[TracePoint]:
         """Return stuttering-reduced trace points where observable state changed."""
-        checkpoints: List[TracePoint] = []
+        checkpoints: list[TracePoint] = []
         last_sig: Optional[tuple] = None
         for pt in self.points:
             sig = pt.snapshot.state_signature()
@@ -177,9 +177,9 @@ class ExecutionTrace:
                 last_sig = sig
         return checkpoints
 
-    def io_checkpoints(self) -> List[TracePoint]:
+    def io_checkpoints(self) -> list[TracePoint]:
         """Return trace points where memory, text buffer, messages, displays, or unit changed."""
-        checkpoints: List[TracePoint] = []
+        checkpoints: list[TracePoint] = []
         last_sig: Optional[tuple] = None
         for pt in self.points:
             sig = pt.snapshot.io_signature()
@@ -188,9 +188,9 @@ class ExecutionTrace:
                 last_sig = sig
         return checkpoints
 
-    def variable_checkpoints(self, var_name: str) -> List[Tuple[int, Any]]:
+    def variable_checkpoints(self, var_name: str) -> list[tuple[int, Any]]:
         """Return (step, value) sequence whenever ``var_name`` changes."""
-        history: List[Tuple[int, Any]] = []
+        history: list[tuple[int, Any]] = []
         sentinel = object()
         last_val: Any = sentinel
         for pt in self.points:
@@ -214,7 +214,7 @@ class TraceComparisonResult:
     rt_trace: ExecutionTrace
     py_source: str
     recompiled_mlog: str
-    mismatch_reasons: List[str]
+    mismatch_reasons: list[str]
 
     @property
     def is_equivalent(self) -> bool:
@@ -242,7 +242,7 @@ class ExecutionTraceHarness:
         JVM round-trip for up to ``max_steps`` instructions) and falls back to
         step-prefix ``RUN`` queries if an older harness build lacks ``TRACE``.
         """
-        pc_steps: List[Tuple[int, int, int, int]] = []
+        pc_steps: list[tuple[int, int, int, int]] = []
         if sample_steps:
             final_run, pc_steps, snapshots = trace_with_mindustry(
                 mlog_text, max_steps=max_steps
@@ -304,10 +304,10 @@ class ExecutionTraceHarness:
         halted = bool(final_run.halted)
         timed_out_budget = (not halted) and (total_steps >= max_steps or final_run.ticks >= max_steps)
 
-        points: List[TracePoint] = []
+        points: list[TracePoint] = []
         if sample_steps and total_steps > 0 and total_steps <= max_trace_steps:
             stride = max(1, int(step_stride))
-            sampled_steps: List[int] = list(range(1, total_steps + 1, stride))
+            sampled_steps: list[int] = list(range(1, total_steps + 1, stride))
             if sampled_steps[-1] != total_steps:
                 sampled_steps.append(total_steps)
             for k in sampled_steps:
@@ -376,7 +376,7 @@ class ExecutionTraceHarness:
             max_trace_steps=max_trace_steps,
         )
 
-        reasons: List[str] = []
+        reasons: list[str] = []
         eq_final = (
             orig_trace.final_snapshot.state_signature()
             == rt_trace.final_snapshot.state_signature()

@@ -5,11 +5,6 @@ import unittest
 
 from mlog import compile_py
 from mlog.decompiler import (
-    BreakNode,
-    ContinueNode,
-    IfNode,
-    UnstructuredNode,
-    WhileNode,
     decompile,
     decompile_program,
     decompile_with_source_map,

@@ -16,9 +16,9 @@ Covers:
 import ast
 import unittest
 
-from src.mlog import compile_py
 from src.decompiler import decompile, decompile_program
 from src.decompiler.structurer import decompile_to_structured
+from src.mlog import compile_py
 
 
 class TestDecompilerLoops(unittest.TestCase):

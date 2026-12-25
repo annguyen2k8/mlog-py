@@ -1,10 +1,11 @@
 """Regression tests for draw.clear(r=0, g=0, b=0, a=0) API, compiler, decompiler, and runtime."""
 
 import unittest
+
+from src import mlog
 from src.compiler import CompileError
 from src.decompiler import decompile
 from src.mlog import compile_py
-import src.mlog as mlog
 
 
 class TestDrawClear(unittest.TestCase):

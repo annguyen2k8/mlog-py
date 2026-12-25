@@ -10,16 +10,17 @@ Covers:
 """
 
 import unittest
+from typing import Optional
 
 from src.decompiler import decompile
-from src.decompiler.errors import DecompileError, MlogParseError
+from src.decompiler.errors import MlogParseError
 from src.mlog import compile_py
 
 
 class TestDecompilerAPICoverage(unittest.TestCase):
     """Full API coverage test across all 53 Mindustry Logic opcodes and subcommands."""
 
-    def _assert_roundtrip(self, mlog_in: str, expected_snippet: str = None) -> str:
+    def _assert_roundtrip(self, mlog_in: str, expected_snippet: Optional[str] = None) -> str:
         """Decompile mlog -> verify snippet in Python DSL -> recompile to mlog and assert exact equality."""
         py = decompile(mlog_in.strip() + "\n")
         if expected_snippet:

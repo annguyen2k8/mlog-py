@@ -6,9 +6,10 @@ and processor limit enforcement (1000 instructions, 500 jumps).
 """
 
 import unittest
+
 from src.errors import CompileError
-from src.mlog import compile_py
 from src.mindustry_validator import is_mindustry_available, validate_with_mindustry
+from src.mlog import compile_py
 
 
 class TestPhase2Semantics(unittest.TestCase):
@@ -17,7 +18,7 @@ class TestPhase2Semantics(unittest.TestCase):
         """Helper to compile and validate against real Mindustry engine."""
         res = compile_py(code)
         if is_mindustry_available():
-            ok, msg, count = validate_with_mindustry(res.mlog)
+            ok, msg, _count = validate_with_mindustry(res.mlog)
             self.assertTrue(ok, f"Mindustry validation failed: {msg}\nMLOG:\n{res.mlog}")
         return res
 

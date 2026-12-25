@@ -1,6 +1,7 @@
 """Regression tests for decompiler modern aliases (ucontrol, draw) and FLAG RESET fixture."""
 
 import unittest
+
 from src.decompiler import decompile
 from src.mlog import compile_py
 

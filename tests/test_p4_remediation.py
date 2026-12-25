@@ -7,15 +7,17 @@
 """
 
 import unittest
+
 from mlog import (
     compile_py,
-    Vars,
-    Teams,
-    Units,
 )
 from mlog.errors import CompileError
+from mlog.mindustry_validator import (
+    is_mindustry_available,
+    run_with_mindustry,
+    validate_with_mindustry,
+)
 from mlog.validator import MlogValidator
-from mlog.mindustry_validator import is_mindustry_available, validate_with_mindustry, run_with_mindustry
 
 
 class TestP4Remediation(unittest.TestCase):

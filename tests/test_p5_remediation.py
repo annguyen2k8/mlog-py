@@ -14,15 +14,15 @@ import ast
 import unittest
 from pathlib import Path
 
-from src.mlog import compile_py
 from src.decompiler import decompile, decompile_program, decompile_with_source_map
-from src.decompiler.expression import BinaryExpr, CallExpr, ConstantExpr, VariableExpr
+from src.decompiler.expression import BinaryExpr, VariableExpr
 from src.decompiler.parser import parse_mlog
 from src.mindustry_validator import (
     get_mindustry_unavailable_reason,
     is_mindustry_available,
     run_with_mindustry,
 )
+from src.mlog import compile_py
 
 
 class TestP5Remediation(unittest.TestCase):

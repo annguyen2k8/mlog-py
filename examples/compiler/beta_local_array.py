@@ -12,7 +12,7 @@ Key Characteristics:
 - Size limit: 1 <= size <= 64 elements.
 """
 
-from mlog.beta import Array, LocalArray
+from mlog.beta import Array
 
 # In-register 2D coordinates (size=2, dtype=float) using generic syntax
 # Zero memory cell or bank required on the map!

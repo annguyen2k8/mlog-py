@@ -18,14 +18,14 @@ Covers:
 import math
 import time
 import unittest
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Optional
 
 from mlog import compile_py, decompile
 from mlog.metadata import _eval_condition_op
 from mlog.mindustry_validator import is_mindustry_available, run_with_mindustry
 
 
-def _parse_operand(tok: str, env: Dict[str, Any]) -> Any:
+def _parse_operand(tok: str, env: dict[str, Any]) -> Any:
     """Resolve an MLOG operand token to its Mindustry runtime value."""
     if tok == "true":
         return 1.0
@@ -45,11 +45,11 @@ def _parse_operand(tok: str, env: Dict[str, Any]) -> Any:
 
 def run_mlog_vm(
     mlog_text: str,
-    init_vars: Optional[Dict[str, Any]] = None,
+    init_vars: Optional[dict[str, Any]] = None,
     *,
     max_steps: int = 50_000,
-    sensor_seq: Optional[List[float]] = None,
-) -> Tuple[Dict[str, Any], int, List[str]]:
+    sensor_seq: Optional[list[float]] = None,
+) -> tuple[dict[str, Any], int, list[str]]:
     """Minimal Mindustry v160.7 semantics VM for loop verification & benchmarking.
 
     Returns ``(vars_dict, executed_instruction_count, printed_tokens)``.
@@ -58,9 +58,9 @@ def run_mlog_vm(
     """
     lines = [line.strip() for line in mlog_text.strip().splitlines() if line.strip()]
     n_lines = len(lines)
-    env: Dict[str, Any] = dict(init_vars) if init_vars else {}
-    printed: List[str] = []
-    mem: Dict[Tuple[str, int], Any] = {}
+    env: dict[str, Any] = dict(init_vars) if init_vars else {}
+    printed: list[str] = []
+    mem: dict[tuple[str, int], Any] = {}
     sensor_idx = 0
     pc = 0
     steps = 0
@@ -175,7 +175,7 @@ def run_mlog_vm(
     return env, steps, printed
 
 
-def _lines(mlog_text: str) -> List[str]:
+def _lines(mlog_text: str) -> list[str]:
     return [line.strip() for line in mlog_text.strip().splitlines() if line.strip()]
 
 
@@ -185,11 +185,11 @@ class TestLoopCodegenSemantics(unittest.TestCase):
     def _run(
         self,
         code: str,
-        init_vars: Optional[Dict[str, Any]] = None,
+        init_vars: Optional[dict[str, Any]] = None,
         *,
         allow_functions: bool = False,
-        sensor_seq: Optional[List[float]] = None,
-    ) -> Tuple[str, Dict[str, Any], int, List[str]]:
+        sensor_seq: Optional[list[float]] = None,
+    ) -> tuple[str, dict[str, Any], int, list[str]]:
         res = compile_py(code, allow_functions=allow_functions, validate=True)
         env, steps, printed = run_mlog_vm(
             res.mlog, init_vars=init_vars, sensor_seq=sensor_seq
@@ -700,14 +700,14 @@ for i in range(5):
         for_mlog = compile_py(for_src).mlog
         for_lines = _lines(for_mlog)
 
-        old_for_mlog = "\n".join([
-            "set s 0",
-            "set i 0",
-            "jump 6 greaterThanEq i 101",
-            "op add s s 1",
-            "op add i i 1",
-            "jump 2 always 0 0",
-        ])
+        old_for_mlog = (
+            "set s 0\n"
+            + "set i 0\n"
+            + "jump 6 greaterThanEq i 101\n"
+            + "op add s s 1\n"
+            + "op add i i 1\n"
+            + "jump 2 always 0 0"
+        )
 
         # Static: 5 instructions (down from 6), zero unconditional jumps
         self.assertEqual(len(for_lines), 5)
@@ -729,12 +729,12 @@ for i in range(5):
         while_mlog = compile_py(while_src).mlog
         while_lines = _lines(while_mlog)
 
-        old_while_mlog = "\n".join([
-            "set i 0",
-            "jump 4 greaterThanEq i 101",
-            "op add i i 1",
-            "jump 1 always 0 0",
-        ])
+        old_while_mlog = (
+            "set i 0\n"
+            + "jump 4 greaterThanEq i 101\n"
+            + "op add i i 1\n"
+            + "jump 1 always 0 0"
+        )
 
         # Static: 4 instructions (zero bloat), zero unconditional jumps
         self.assertEqual(len(while_lines), 4)
@@ -753,15 +753,15 @@ for i in range(5):
         dyn_src = "n = 101\ns = 0\nfor i in range(n):\n    s = s + 1\n"
         dyn_mlog = compile_py(dyn_src).mlog
         dyn_lines = _lines(dyn_mlog)
-        old_dyn_mlog = "\n".join([
-            "set n 101",
-            "set s 0",
-            "set i 0",
-            "jump 7 greaterThanEq i n",
-            "op add s s 1",
-            "op add i i 1",
-            "jump 3 always 0 0",
-        ])
+        old_dyn_mlog = (
+            "set n 101\n"
+            + "set s 0\n"
+            + "set i 0\n"
+            + "jump 7 greaterThanEq i n\n"
+            + "op add s s 1\n"
+            + "op add i i 1\n"
+            + "jump 3 always 0 0"
+        )
         self.assertEqual(len(dyn_lines), 7)
         self.assertFalse(any(" always " in line for line in dyn_lines))
         new_d_env, new_d_steps, _ = run_mlog_vm(dyn_mlog)
@@ -773,14 +773,14 @@ for i in range(5):
     def test_runtime_benchmark_rotated_faster_than_pretest(self):
         """Benchmark old pre-test vs new post-test 101-increment loops in MLOG VM."""
         new_mlog = compile_py("s = 0\nfor i in range(101):\n    s = s + 1\n").mlog
-        old_mlog = "\n".join([
-            "set s 0",
-            "set i 0",
-            "jump 6 greaterThanEq i 101",
-            "op add s s 1",
-            "op add i i 1",
-            "jump 2 always 0 0",
-        ])
+        old_mlog = (
+            "set s 0\n"
+            + "set i 0\n"
+            + "jump 6 greaterThanEq i 101\n"
+            + "op add s s 1\n"
+            + "op add i i 1\n"
+            + "jump 2 always 0 0"
+        )
 
         trials = 50
         t0 = time.perf_counter()

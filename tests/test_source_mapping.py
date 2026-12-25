@@ -32,14 +32,9 @@ import unittest
 from pathlib import Path
 
 from src.decompiler import (
-    MlogInstruction,
-    MlogSourceLocation,
     SourceMap,
-    SourceMapping,
     decompile,
-    decompile_program,
     decompile_with_source_map,
-    format_mlog_address_comment,
 )
 
 
@@ -548,8 +543,8 @@ set x 1
 op add y x 2
 print y
 """
-        code1, sm1 = decompile_with_source_map(mlog)
-        code2, sm2 = decompile_with_source_map(mlog)
+        _code1, sm1 = decompile_with_source_map(mlog)
+        _code2, sm2 = decompile_with_source_map(mlog)
 
         json1 = sm1.to_json()
         json2 = sm2.to_json()
@@ -575,7 +570,7 @@ set y 200
 op mul z x y
 print z
 """
-        code, sm = decompile_with_source_map(mlog)
+        _code, sm = decompile_with_source_map(mlog)
         json_str = sm.to_json()
 
         # Restore SourceMap from JSON

@@ -1,23 +1,20 @@
 """Tests for Python DSL official import API, IDE typing stubs, and SSOT metadata synchronization."""
 
-import inspect
 import os
 import unittest
 from enum import Enum
 
+import mlog
 from src.errors import CompileError
 from src.metadata import (
     ALL_REGISTRY_ENUMS,
     ALLOWED_INTRINSICS,
-    INTRINSICS,
-    MLOG_EXPORTS,
     generate_pyi,
     generate_registry_pyi,
 )
 from src.mlog import compile_py
 from src.validator import MlogValidator
 from tests._mypy_helper import mypy_cmd
-import mlog
 
 
 class TestImportsAndIdeStub(unittest.TestCase):
@@ -143,9 +140,8 @@ class TestImportsAndIdeStub(unittest.TestCase):
             "from subprocess import Popen\n",
         ]
         for src in bad_imports:
-            with self.subTest(src=src):
-                with self.assertRaises(CompileError):
-                    compile_py(src, filename="bad.py")
+            with self.subTest(src=src), self.assertRaises(CompileError):
+                compile_py(src, filename="bad.py")
 
     def test_aliased_import_rejected(self):
         """Verify import aliasing ('as') is rejected to prevent symbol confusion."""
@@ -240,6 +236,7 @@ class TestImportsAndIdeStub(unittest.TestCase):
     def test_registry_and_submodule_stubs_in_sync_and_complete(self):
         """Verify mlog_registry.pyi, beta/__init__.pyi, and decompiler/__init__.pyi are valid and complete."""
         import ast
+
         import mlog.beta
         import mlog.decompiler
 
@@ -292,7 +289,6 @@ class TestImportsAndIdeStub(unittest.TestCase):
         """Verify public stubs type-check cleanly with mypy when available."""
         import shutil
         import subprocess
-        import sys
         import tempfile
 
         mypy_bin = shutil.which("mypy")
@@ -392,6 +388,7 @@ t_val: Any = Vars.this
                 capture_output=True,
                 text=True,
                 env=env,
+                check=False,
             )
             self.assertEqual(
                 proc.returncode,
@@ -473,6 +470,7 @@ t_val: Any = Vars.this
             [sys.executable, "-m", "mlog", "--help"],
             capture_output=True,
             text=True,
+            check=False,
         )
         self.assertEqual(proc.returncode, 0)
         self.assertIn("usage: mlog", proc.stdout)
@@ -481,10 +479,10 @@ t_val: Any = Vars.this
         """Verify backward-compatible 'src' shim guarantees module and exception identity."""
         import src
         import src.compiler
-        import src.errors
         import src.decompiler
         import src.decompiler.cfg
         import src.decompiler.errors
+        import src.errors
         import src.metadata
 
         # Module & Class identity

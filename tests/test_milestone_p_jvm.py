@@ -13,7 +13,6 @@ from mlog.mindustry_validator import (
 )
 from tests.execution_trace_harness import ExecutionTraceHarness
 
-
 CORPUS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "corpus")
 RECURSIVE_CORPUS = {"recursive_factorial.mlog", "recursion.mlog"}
 
@@ -81,26 +80,26 @@ class TestMilestonePJVM(unittest.TestCase):
             (
                 "if_pass_shift_real_target",
                 "set a 1\njump 3 equal a 0\njump 3 always 0 0\nset x 1\n"
-                "jump 7 equal x 0\njump 8 equal x 1\nset res 10\nset after 20\nset hit 99\nstop\n",
+                + "jump 7 equal x 0\njump 8 equal x 1\nset res 10\nset after 20\nset hit 99\nstop\n",
                 {"hit": 99.0, "res": "null", "after": "null"},
             ),
             (
                 "multi_unstructured_and_structured",
                 "set a 1\njump 3 equal a 0\njump 3 always 0 0\nset b 2\n"
-                "set x 1\njump 8 equal x 0\njump 9 equal x 1\nset res 10\nset after 20\nset hit 99\nstop\n",
+                + "set x 1\njump 8 equal x 0\njump 9 equal x 1\nset res 10\nset after 20\nset hit 99\nstop\n",
                 {"b": 2.0, "hit": 99.0, "res": "null", "after": "null"},
             ),
             (
                 "fn_at_entry1_if_pass_before_unstr",
                 "jump 11 always 0 0\nset a 1\njump 4 equal a 0\njump 4 always 0 0\n"
-                "set x 1\njump 8 equal x 0\njump 9 equal x 1\nset res 10\nset after 20\n"
-                "set hit 99\nset @counter __ret_f\nset __ret_f 13\njump 1 always 0 0\nstop\n",
+                + "set x 1\njump 8 equal x 0\njump 9 equal x 1\nset res 10\nset after 20\n"
+                + "set hit 99\nset @counter __ret_f\nset __ret_f 13\njump 1 always 0 0\nstop\n",
                 {"hit": 99.0, "res": "null", "after": "null"},
             ),
             (
                 "const_if_before_unstr",
                 "set a 1\njump 3 equal true 0\nset b 2\nset x 1\n"
-                "jump 7 equal x 0\njump 8 equal x 1\nset res 10\nset after 20\nset hit 99\nstop\n",
+                + "jump 7 equal x 0\njump 8 equal x 1\nset res 10\nset after 20\nset hit 99\nstop\n",
                 {"b": 2.0, "hit": 99.0, "res": "null", "after": "null"},
             ),
             (
@@ -111,7 +110,7 @@ class TestMilestonePJVM(unittest.TestCase):
             (
                 "counter_after_shift",
                 "set a 1\njump 3 equal a 0\njump 3 always 0 0\n"
-                "set @counter 5\nset bad 99\nset good 42\nstop\n",
+                + "set @counter 5\nset bad 99\nset good 42\nstop\n",
                 {"a": 1.0, "bad": "null", "good": 42.0},
             ),
         ]
@@ -157,7 +156,7 @@ class TestMilestonePJVM(unittest.TestCase):
             (
                 "bitwise_edge_ops",
                 "op shl s63 1 63\nop shl s64 1 64\nop shl sneg 8 -1\n"
-                "op and bflt 1.5 3\nop not nflt 1.5 0\nstop\n",
+                + "op and bflt 1.5 3\nop not nflt 1.5 0\nstop\n",
                 {"s64": 1.0, "bflt": 1.0, "nflt": -2.0},
             ),
             (
@@ -195,43 +194,43 @@ class TestMilestonePJVM(unittest.TestCase):
             (
                 "early_return_two_calls",
                 "def f(n):\n"
-                "    for i in range(n):\n"
-                "        if i == 2:\n"
-                "            return 99\n"
-                "    return -1\n"
-                "a = f(5)\n"
-                "b = f(2)\n"
-                "stop()\n",
+                + "    for i in range(n):\n"
+                + "        if i == 2:\n"
+                + "            return 99\n"
+                + "    return -1\n"
+                + "a = f(5)\n"
+                + "b = f(2)\n"
+                + "stop()\n",
             ),
             (
                 "fn_void_early_return",
                 "def log_pos(x):\n"
-                "    if x <= 0:\n"
-                "        return\n"
-                "    print(x)\n"
-                "log_pos(-1)\n"
-                "log_pos(7)\n"
-                "printflush('message1')\n"
-                "stop()\n",
+                + "    if x <= 0:\n"
+                + "        return\n"
+                + "    print(x)\n"
+                + "log_pos(-1)\n"
+                + "log_pos(7)\n"
+                + "printflush('message1')\n"
+                + "stop()\n",
             ),
             (
                 "local_array",
                 "from mlog.beta import Array\n"
-                "arr = Array(4)\n"
-                "arr[0] = 10\narr[1] = 20\narr[2] = 30\narr[3] = 40\n"
-                "s = arr[0] + arr[1] + arr[2] + arr[3]\n"
-                "stop()\n",
+                + "arr = Array(4)\n"
+                + "arr[0] = 10\narr[1] = 20\narr[2] = 30\narr[3] = 40\n"
+                + "s = arr[0] + arr[1] + arr[2] + arr[3]\n"
+                + "stop()\n",
             ),
             (
                 "block_array",
                 "from mlog.beta import Array\n"
-                "arr = Array('cell1', 4)\n"
-                "for i in range(4):\n"
-                "    arr[i] = i * 10\n"
-                "s = 0\n"
-                "for i in range(4):\n"
-                "    s = s + arr[i]\n"
-                "stop()\n",
+                + "arr = Array('cell1', 4)\n"
+                + "for i in range(4):\n"
+                + "    arr[i] = i * 10\n"
+                + "s = 0\n"
+                + "for i in range(4):\n"
+                + "    s = s + arr[i]\n"
+                + "stop()\n",
             ),
         ]
         for label, py_src in py_programs:

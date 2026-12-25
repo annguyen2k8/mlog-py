@@ -7,14 +7,12 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Dict
 
 from mlog import (
     AnalysisCache,
     AnalysisOptions,
     CacheOptions,
     InferenceStatus,
-    analyze_project,
     validate_project,
 )
 from tests.content_verification_harness import (
@@ -70,7 +68,7 @@ class TestPropertyBasedProjects(unittest.TestCase):
                                 self.assertGreater(len(rec.candidates), 1)
 
     def test_delta_debugging_shrinker_minimizes_counterexample(self) -> None:
-        files: Dict[str, str] = {
+        files: dict[str, str] = {
             "unused_a.py": "from mlog import content\nx = content.items.copper\n",
             "unused_b.py": "from mlog import content\ny = content.items.lead\n",
             "target.py": (
@@ -81,7 +79,7 @@ class TestPropertyBasedProjects(unittest.TestCase):
             ),
         }
 
-        def _has_c001(candidate: Dict[str, str]) -> bool:
+        def _has_c001(candidate: dict[str, str]) -> bool:
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 sync_project_files(root, candidate)
@@ -103,7 +101,7 @@ class TestCacheAndIncrementalVerification(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "proj"
             root.mkdir()
-            files: Dict[str, str] = {
+            files: dict[str, str] = {
                 "pkg/__init__.py": "from .a import fn\n",
                 "pkg/a.py": "from mlog import content\ndef fn(): return content.blocks.duo\n",
                 "pkg/b.py": "from mlog import content\ndef fn(): return content.items.copper\n",
@@ -140,7 +138,7 @@ class TestCacheAndIncrementalVerification(unittest.TestCase):
                 self.assertEqual(v2.to_json(include_explanations=True), validate_project(root, options=opts).to_json(include_explanations=True))
 
                 # Concurrent readers against warm cache
-                def _read_worker(_idx: int) -> str:
+                def _read_worker(_idx: int, cdir=cdir, backend=backend) -> str:
                     c = AnalysisCache(CacheOptions(persist=True, cache_dir=cdir, backend=backend))
                     return validate_project(root, options=opts, cache=c).to_json(include_explanations=True)
 

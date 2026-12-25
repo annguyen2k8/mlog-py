@@ -104,7 +104,7 @@ class TestMilestoneDDecompilerJVM(unittest.TestCase):
                     "set y 3\n"
                 )
                 # Note: running without stop() wraps at EOF; restrict max_steps=6 so single pass is checked
-                py, orig_r, rt_r = self._assert_roundtrip_jvm(mlog, allow_functions=False, max_steps=6)
+                py, _orig_r, rt_r = self._assert_roundtrip_jvm(mlog, allow_functions=False, max_steps=6)
                 self.assertIn("end()", py)
 
         # Case 2: conditional jump to EOF when stop_address == n_instructions - 1
@@ -118,7 +118,7 @@ class TestMilestoneDDecompilerJVM(unittest.TestCase):
                     "set a 1\n"
                     "set y 3\n"
                 )
-                py, orig_r, rt_r = self._assert_roundtrip_jvm(mlog, allow_functions=False, max_steps=6)
+                py, _orig_r, rt_r = self._assert_roundtrip_jvm(mlog, allow_functions=False, max_steps=6)
                 self.assertEqual(rt_r.vars.get("y"), expected_y)
 
     def test_d13_nested_loops_break_continue_memory_jvm(self):

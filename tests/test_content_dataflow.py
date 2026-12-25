@@ -10,16 +10,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests._mypy_helper import mypy_cmd
 from mlog import (
     AnalysisOptions,
-    InferenceStatus,
     analyze_content,
     analyze_project,
     main as cli_main,
     validate_content,
     validate_project,
 )
+from tests._mypy_helper import mypy_cmd
 
 
 class TestDataflowContentAnalysis(unittest.TestCase):
@@ -305,6 +304,7 @@ ucontrol.build(lid, 10, content.blocks.conveyor, 0, 0)
                 capture_output=True,
                 text=True,
                 cwd=str(repo_root),
+                check=False,
             )
             self.assertEqual(mypy_res.returncode, 0, mypy_res.stdout + mypy_res.stderr)
 
@@ -315,6 +315,7 @@ ucontrol.build(lid, 10, content.blocks.conveyor, 0, 0)
                     capture_output=True,
                     text=True,
                     cwd=str(repo_root),
+                    check=False,
                 )
                 self.assertEqual(pr_res.returncode, 0, pr_res.stdout + pr_res.stderr)
 

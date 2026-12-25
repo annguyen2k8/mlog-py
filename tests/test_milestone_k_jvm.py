@@ -170,9 +170,9 @@ class TestMilestoneKJVM(unittest.TestCase):
             fh_lines.extend([
                 f"def fn_{i}(x, y):",
                 f"    t = (x + {i + 1}) * (y + Mode.B)",
-                f"    if t > 10:",
-                f"        return t + Mode.A",
-                f"    return t - Mode.C",
+                "    if t > 10:",
+                "        return t + Mode.A",
+                "    return t - Mode.C",
             ])
         fh_lines.append("acc = 1")
         for i in range(10):

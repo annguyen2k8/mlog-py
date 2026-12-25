@@ -6,7 +6,7 @@ cases record their explicit PRNG seed so every failure is 100% reproducible.
 
 import dataclasses
 import random
-from typing import List, Optional
+from typing import Optional
 
 
 @dataclasses.dataclass(frozen=True)
@@ -25,7 +25,7 @@ class CorpusCase:
     note: str = ""
 
 
-def _build_curated_cases() -> List[CorpusCase]:
+def _build_curated_cases() -> list[CorpusCase]:
     return [
         # --- 1. Arithmetic & constant folding ---
         CorpusCase(
@@ -566,7 +566,7 @@ def _build_curated_cases() -> List[CorpusCase]:
     ]
 
 
-def _gen_expr(rng: random.Random, vars_pool: List[str], depth: int = 0) -> str:
+def _gen_expr(rng: random.Random, vars_pool: list[str], depth: int = 0) -> str:
     if depth >= 2 or rng.random() < 0.35:
         if rng.random() < 0.55 and vars_pool:
             return rng.choice(vars_pool)
@@ -586,7 +586,7 @@ def _gen_expr(rng: random.Random, vars_pool: List[str], depth: int = 0) -> str:
 
 def _gen_seeded_program(seed: int) -> CorpusCase:
     rng = random.Random(seed)
-    lines: List[str] = [
+    lines: list[str] = [
         "from mlog import print, printflush, read, write, stop",
     ]
     vars_pool = ["a", "b", "c", "acc"]
@@ -594,7 +594,7 @@ def _gen_seeded_program(seed: int) -> CorpusCase:
         lines.append(f"{v} = {rng.randint(-5, 9)}")
 
     # Optionally emit 1-2 helper functions
-    fn_names: List[str] = []
+    fn_names: list[str] = []
     if rng.random() < 0.65:
         n_fns = rng.randint(1, 2)
         for fi in range(n_fns):
@@ -681,7 +681,7 @@ def _gen_seeded_program(seed: int) -> CorpusCase:
     )
 
 
-def build_cross_feature_cases() -> List[CorpusCase]:
+def build_cross_feature_cases() -> list[CorpusCase]:
     """Curated cross-feature programs where multiple optimizer passes interact."""
     return [
         CorpusCase(
@@ -847,7 +847,7 @@ def build_cross_feature_cases() -> List[CorpusCase]:
     ]
 
 
-def build_corpus(*, num_generated: int = 40, base_seed: int = 20261223) -> List[CorpusCase]:
+def build_corpus(*, num_generated: int = 40, base_seed: int = 20261223) -> list[CorpusCase]:
     cases = _build_curated_cases()
     for offset in range(num_generated):
         cases.append(_gen_seeded_program(base_seed + offset))

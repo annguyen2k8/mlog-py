@@ -761,7 +761,7 @@ for i in range(16):
     blk[i] = loc[0] * i
 """
         res = compile_py(code)
-        valid, msg, count = validate_with_mindustry(res.mlog)
+        valid, msg, _count = validate_with_mindustry(res.mlog)
         self.assertTrue(valid, f"Mindustry assembly error: {msg}")
 
     def test_jvm_legacy_and_beta_coexistence(self):
@@ -782,7 +782,7 @@ beta_loc[0] = 222
 beta_blk[0] = 333
 """
         res = compile_py(code)
-        valid, msg, count = validate_with_mindustry(res.mlog)
+        valid, msg, _count = validate_with_mindustry(res.mlog)
         self.assertTrue(valid, f"Mindustry assembly error: {msg}")
 
 

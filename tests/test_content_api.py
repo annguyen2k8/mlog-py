@@ -7,7 +7,6 @@ import sys
 import tempfile
 import unittest
 
-from tests._mypy_helper import mypy_cmd
 from mlog import content
 from mlog.content import (
     MINDUSTRY_VERSION,
@@ -21,7 +20,6 @@ from mlog.content import (
     StatusEffectDef,
     TeamDef,
     UnitCategory,
-    UnitDef,
     UnknownContentError,
     WeatherDef,
     blocks,
@@ -41,6 +39,7 @@ from mlog.content import (
     units,
     weathers,
 )
+from tests._mypy_helper import mypy_cmd
 
 
 class TestContentAPI(unittest.TestCase):
@@ -275,6 +274,7 @@ class TestContentAPI(unittest.TestCase):
                 cwd=repo_root,
                 capture_output=True,
                 text=True,
+                check=False,
             )
             self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
         finally:

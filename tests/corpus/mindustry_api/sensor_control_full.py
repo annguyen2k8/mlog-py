@@ -1,4 +1,4 @@
-from mlog import getlink, sensor, control
+from mlog import control, getlink, sensor
 
 link_count = 4
 idx = 0

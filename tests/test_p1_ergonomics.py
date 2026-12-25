@@ -5,11 +5,11 @@
 """
 
 import unittest
-import mlog
-from mlog import compile_py, status, fetch, uradar
+
+from mlog import compile_py, fetch, status, uradar
 from mlog.errors import CompileError
-from mlog.validator import MlogValidator
 from mlog.mindustry_validator import is_mindustry_available, validate_with_mindustry
+from mlog.validator import MlogValidator
 
 
 class TestP1Ergonomics(unittest.TestCase):

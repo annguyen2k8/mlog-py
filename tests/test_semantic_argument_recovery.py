@@ -14,19 +14,17 @@ Verifies:
 import ast
 import unittest
 
-from src.mlog import compile_py
 from src.decompiler import (
     ArgumentSemanticRole,
-    collect_program_defined_variables,
+    MlogInstruction,
     decompile,
-    format_semantic_argument,
     get_argument_semantic_role,
     get_instruction_dest_vars,
     get_instruction_read_vars,
     instruction_to_python,
-    MlogInstruction,
     parse_mlog,
 )
+from src.mlog import compile_py
 
 
 class TestSemanticArgumentRecovery(unittest.TestCase):

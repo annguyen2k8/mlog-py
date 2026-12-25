@@ -5,27 +5,23 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
 from mlog import (
     AnalysisCache,
     AnalysisOptions,
     CacheOptions,
     InferenceStatus,
-    analyze_project,
     validate_project,
 )
 from tests.content_verification_harness import (
-    normalize_analysis_report,
-    normalize_call_graph,
-    normalize_validation_report,
     sync_project_files,
     verify_differential_step,
     verify_provenance_dag_integrity,
 )
 
 
-def _semantic_signature(root: Path, opts: AnalysisOptions) -> Dict[str, Any]:
+def _semantic_signature(root: Path, opts: AnalysisOptions) -> dict[str, Any]:
     """Semantic signature ignoring exact line numbers, local alias names, and call-hop depth."""
     val = validate_project(root, options=opts)
     rep = val.project_report
@@ -76,7 +72,7 @@ class TestDifferentialVerification(unittest.TestCase):
             json_cache = AnalysisCache(CacheOptions(persist=True, cache_dir=jdir, backend="json"))
             sqlite_cache = AnalysisCache(CacheOptions(persist=True, cache_dir=sdir, backend="sqlite"))
 
-            files: Dict[str, str] = {
+            files: dict[str, str] = {
                 "pkg/__init__.py": (
                     "from .impl_a import pick_blk, CONST_BLK\n"
                     "__all__ = ['pick_blk', 'CONST_BLK']\n"
@@ -119,7 +115,7 @@ class TestDifferentialVerification(unittest.TestCase):
                 ),
             }
 
-            def _check_step() -> Tuple[Any, Any]:
+            def _check_step() -> tuple[Any, Any]:
                 sync_project_files(root, files)
                 rep_a, rep_v = verify_differential_step(
                     root,
@@ -253,7 +249,7 @@ class TestDifferentialVerification(unittest.TestCase):
 class TestMetamorphicInvariants(unittest.TestCase):
     """Metamorphic transformations with explicit semantic invariants."""
 
-    def _base_project(self) -> Dict[str, str]:
+    def _base_project(self) -> dict[str, str]:
         return {
             "pkg/__init__.py": "",
             "pkg/helpers.py": (
@@ -279,7 +275,7 @@ class TestMetamorphicInvariants(unittest.TestCase):
             ),
         }
 
-    def _run_sig(self, files: Dict[str, str]) -> Dict[str, Any]:
+    def _run_sig(self, files: dict[str, str]) -> dict[str, Any]:
         opts = AnalysisOptions(interprocedural=True, explain=True)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

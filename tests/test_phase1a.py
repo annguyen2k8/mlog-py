@@ -1,10 +1,11 @@
 """Tests for Phase 1A: parser, validation, IR, set, and emitter basics."""
 
 import unittest
-from src.errors import CompileError
+
 from src.compiler import compile_source_to_ir
 from src.emitter import Emitter
-from src.ir import IRLabel, IRJump, IRSet
+from src.errors import CompileError
+from src.ir import IRJump, IRLabel, IRSet
 
 
 class TestPhase1A(unittest.TestCase):

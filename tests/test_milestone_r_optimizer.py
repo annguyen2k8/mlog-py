@@ -7,9 +7,9 @@ import unittest
 from mlog import compile_py, decompile_with_source_map
 from mlog.ir import IROp, IRRaw, IRSet
 from mlog.optimizer import (
+    _RAW_KEYWORD_INDICES,
     IROptimizerPipeline,
     SingleUseTempPropagationPass,
-    _RAW_KEYWORD_INDICES,
     _classify_ir_raw,
     _get_ir_defs_uses,
     analyze_liveness,

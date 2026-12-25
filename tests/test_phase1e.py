@@ -1,6 +1,7 @@
 """Tests for Phase 1E: Compiler intrinsics and raw mlog instructions."""
 
 import unittest
+
 from src.compiler import compile_source_to_ir
 from src.emitter import Emitter
 

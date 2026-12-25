@@ -12,7 +12,6 @@ from mlog.mindustry_validator import (
     run_with_mindustry,
 )
 
-
 CORPUS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "corpus")
 RECURSIVE_CORPUS = {"recursive_factorial.mlog", "recursion.mlog"}
 

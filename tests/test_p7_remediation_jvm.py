@@ -181,7 +181,7 @@ class TestP7RemediationJvm(unittest.TestCase):
         )
         self.assertNotEqual(variant, original)
 
-        py, recompiled, before, after = self._roundtrip(variant)
+        py, _recompiled, before, after = self._roundtrip(variant)
         self.assertIn("Loop exit at address 22", py)
         self.assertIn("Loop exit at address 36", py)
         self._assert_runtime_equal(before, after)

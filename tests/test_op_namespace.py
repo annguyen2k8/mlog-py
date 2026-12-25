@@ -15,9 +15,10 @@ Verifies:
 """
 
 import unittest
-from src.mlog import compile_py
-from src.errors import CompileError
+
 import mlog
+from src.errors import CompileError
+from src.mlog import compile_py
 
 
 class TestOpNamespace(unittest.TestCase):
@@ -336,8 +337,8 @@ class TestOpNamespace(unittest.TestCase):
 
     def test_all_42_namespace_operations_coverage(self):
         """Verify all 42 Mindustry v160.7 operations available via op.<method>, and 3 keyword ops via legacy op()."""
-        from src.mlog_registry_data import LOGIC_OPERATIONS
         from src.mlog_registry import UNARY_LOGIC_OPS
+        from src.mlog_registry_data import LOGIC_OPERATIONS
         for mlog_op in LOGIC_OPERATIONS:
             if mlog_op in ("not", "and", "or"):
                 # Keyword operations are not available as namespace methods; verified via legacy op()

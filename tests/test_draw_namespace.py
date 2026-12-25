@@ -5,9 +5,10 @@ with legacy draw(...) syntax, error checking for arity/unknown methods, and runt
 """
 
 import unittest
+
+from src import mlog
 from src.errors import CompileError
-from src.mlog import DrawType, compile_py
-import src.mlog as mlog
+from src.mlog import compile_py
 
 
 class TestDrawCallableNamespace(unittest.TestCase):

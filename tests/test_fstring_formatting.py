@@ -15,9 +15,10 @@ Verifies:
 """
 
 import unittest
-from src.mlog import compile_py, CompileError
+
 from src.decompiler import decompile
 from src.mindustry_validator import is_mindustry_available, validate_with_mindustry
+from src.mlog import CompileError, compile_py
 
 
 class TestFStringCompilation(unittest.TestCase):
@@ -281,7 +282,7 @@ class TestFStringDecompilationAndRoundtrip(unittest.TestCase):
             self.skipTest("Mindustry Java runtime not available")
         source = 'from mlog import print, printflush\nx = 42\nprint(f"Result: {x}\\n")\nprintflush("message1")\n'
         res = compile_py(source)
-        ok, msg, count = validate_with_mindustry(res.mlog)
+        ok, msg, _count = validate_with_mindustry(res.mlog)
         self.assertTrue(ok, f"Mindustry JVM rejected f-string MLog: {msg}")
 
 

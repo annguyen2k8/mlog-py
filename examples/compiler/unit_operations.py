@@ -6,11 +6,11 @@
 # - ucontrol: commanding unit movement, weapon targeting, and flags
 
 from mlog import (
+    sensor,
     ubind,
     ucontrol,
-    uradar,
     ulocate,
-    sensor,
+    uradar,
 )
 
 # 1. Bind an available flying unit (@flare)

@@ -130,9 +130,9 @@ def _isolated_discovery(tmp: str):
     root = Path(tmp)
     repo = root / "repo"
     repo.mkdir(parents=True, exist_ok=True)
-    with patch.object(mindustry_discovery.Path, "home", return_value=root):
-        with patch.object(mindustry_discovery.Path, "cwd", return_value=repo):
-            yield repo
+    with patch.object(mindustry_discovery.Path, "home", return_value=root), \
+         patch.object(mindustry_discovery.Path, "cwd", return_value=repo):
+        yield repo
 
 
 class TestHarnessClasspath(unittest.TestCase):
@@ -153,11 +153,11 @@ class TestHarnessClasspath(unittest.TestCase):
                 MINDUSTRY_HARNESS_BUILD=str(harness),
                 MINDUSTRY_ASSETS_PATH=str(assets),
             )
-            with patch.dict(os.environ, env, clear=False):
-                # Use a sentinel so the assertion also catches a hard-coded
-                # colon when the tests run on POSIX.
-                with patch.object(mindustry_validator.os, "pathsep", "|"):
-                    classpath = mindustry_validator._find_classpath()
+            # Use a sentinel so the assertion also catches a hard-coded
+            # colon when the tests run on POSIX.
+            with patch.dict(os.environ, env, clear=False), \
+                 patch.object(mindustry_validator.os, "pathsep", "|"):
+                classpath = mindustry_validator._find_classpath()
 
         self.assertIsNotNone(classpath)
         entries = classpath.split("|")
@@ -177,14 +177,14 @@ class TestHarnessClasspath(unittest.TestCase):
                 MINDUSTRY_CORE_PATH=str(core),
                 ARC_JARS_PATH=str(root / "Arc"),
             )
-            with patch.dict(os.environ, env, clear=False):
-                with patch.object(build_harness.shutil, "which", return_value="javac"):
-                    with patch.object(build_harness.subprocess, "run") as run:
-                        run.return_value = subprocess.CompletedProcess(
-                            args=[], returncode=0
-                        )
-                        with patch.object(build_harness.os, "pathsep", "|"):
-                            ok = build_harness.build_harness(output_dir=str(output))
+            with patch.dict(os.environ, env, clear=False), \
+                 patch.object(build_harness.shutil, "which", return_value="javac"), \
+                 patch.object(build_harness.subprocess, "run") as run:
+                run.return_value = subprocess.CompletedProcess(
+                    args=[], returncode=0
+                )
+                with patch.object(build_harness.os, "pathsep", "|"):
+                    ok = build_harness.build_harness(output_dir=str(output))
 
         self.assertTrue(ok)
         cmd = run.call_args.args[0]
@@ -234,24 +234,22 @@ class TestMindustryDaemonProtocol(unittest.TestCase):
         writer = threading.Thread(target=write_all, daemon=True)
         writer.start()
 
-        with patch.object(mindustry_validator, "get_classpath", return_value="cp"):
-            with patch.object(
-                mindustry_validator.shutil, "which", return_value="java"
-            ):
-                with patch.object(
-                    mindustry_validator,
-                    "_java_command",
-                    return_value=["java", "--daemon"],
-                ):
-                    with patch.object(
-                        mindustry_validator.subprocess, "Popen", return_value=proc
-                    ):
-                        try:
-                            self.assertTrue(client._ensure_started())
-                            lines, timed_out = client._read_response(1.0)
-                        finally:
-                            client._stop()
-                            writer.join(timeout=1.0)
+        with patch.object(mindustry_validator, "get_classpath", return_value="cp"), \
+             patch.object(mindustry_validator.shutil, "which", return_value="java"), \
+             patch.object(
+                 mindustry_validator,
+                 "_java_command",
+                 return_value=["java", "--daemon"],
+             ), \
+             patch.object(
+                 mindustry_validator.subprocess, "Popen", return_value=proc
+             ):
+            try:
+                self.assertTrue(client._ensure_started())
+                lines, timed_out = client._read_response(1.0)
+            finally:
+                client._stop()
+                writer.join(timeout=1.0)
 
         self.assertFalse(timed_out)
         self.assertEqual(lines, ["RESULT:OK"])
@@ -332,23 +330,21 @@ class TestMindustryDaemonProtocol(unittest.TestCase):
         writer = threading.Thread(target=write_ready, daemon=True)
         writer.start()
 
-        with patch.object(mindustry_validator, "get_classpath", return_value="cp"):
-            with patch.object(
-                mindustry_validator.shutil, "which", return_value="java"
-            ):
-                with patch.object(
-                    mindustry_validator,
-                    "_java_command",
-                    return_value=["java", "--daemon"],
-                ):
-                    with patch.object(
-                        mindustry_validator.subprocess, "Popen", return_value=proc
-                    ):
-                        try:
-                            self.assertTrue(client._ensure_started())
-                        finally:
-                            client._stop()
-                            writer.join(timeout=1.0)
+        with patch.object(mindustry_validator, "get_classpath", return_value="cp"), \
+             patch.object(mindustry_validator.shutil, "which", return_value="java"), \
+             patch.object(
+                 mindustry_validator,
+                 "_java_command",
+                 return_value=["java", "--daemon"],
+             ), \
+             patch.object(
+                 mindustry_validator.subprocess, "Popen", return_value=proc
+             ):
+            try:
+                self.assertTrue(client._ensure_started())
+            finally:
+                client._stop()
+                writer.join(timeout=1.0)
 
         old_proc.stdin.close.assert_called_once()
         old_proc.stdout.close.assert_called_once()
@@ -642,68 +638,66 @@ class TestMindustryDiscovery(unittest.TestCase):
             )
 
     def test_invalid_explicit_paths_do_not_fall_back(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            with _isolated_discovery(tmp) as repo:
-                checkout = Path(tmp) / "Mindustry-source"
-                core = _make_core(checkout)
-                assets = _make_assets(checkout)
-                arc = Path(tmp) / "Arc"
-                _make_arc(arc)
-                harness = _make_harness(repo)
-                bad = Path(tmp) / "bad"
-                bad.mkdir()
-                base_env = {
-                    "MINDUSTRY_CORE_PATH": str(core),
-                    "ARC_JARS_PATH": str(arc),
-                    "MINDUSTRY_HARNESS_BUILD": str(harness),
-                    "MINDUSTRY_ASSETS_PATH": str(assets),
-                }
+        with tempfile.TemporaryDirectory() as tmp, _isolated_discovery(tmp) as repo:
+            checkout = Path(tmp) / "Mindustry-source"
+            core = _make_core(checkout)
+            assets = _make_assets(checkout)
+            arc = Path(tmp) / "Arc"
+            _make_arc(arc)
+            harness = _make_harness(repo)
+            bad = Path(tmp) / "bad"
+            bad.mkdir()
+            base_env = {
+                "MINDUSTRY_CORE_PATH": str(core),
+                "ARC_JARS_PATH": str(arc),
+                "MINDUSTRY_HARNESS_BUILD": str(harness),
+                "MINDUSTRY_ASSETS_PATH": str(assets),
+            }
 
-                for key, attr in (
-                    ("MINDUSTRY_CORE_PATH", "core_path"),
-                    ("ARC_JARS_PATH", "arc_entries"),
-                    ("MINDUSTRY_HARNESS_BUILD", "harness_build"),
-                    ("MINDUSTRY_ASSETS_PATH", "assets_path"),
-                ):
-                    env = _empty_discovery_env(**base_env)
-                    env[key] = str(bad)
-                    with self.subTest(key=key):
-                        with patch.dict(os.environ, env, clear=False):
-                            result = mindustry_discovery.discover(repo)
-                        self.assertFalse(result.available, result.error)
-                        self.assertIn(key, result.error)
-                        self.assertIn(str(bad), result.error)
-                        self.assertFalse(getattr(result, attr), result.error)
+            for key, attr in (
+                ("MINDUSTRY_CORE_PATH", "core_path"),
+                ("ARC_JARS_PATH", "arc_entries"),
+                ("MINDUSTRY_HARNESS_BUILD", "harness_build"),
+                ("MINDUSTRY_ASSETS_PATH", "assets_path"),
+            ):
+                env = _empty_discovery_env(**base_env)
+                env[key] = str(bad)
+                with self.subTest(key=key):
+                    with patch.dict(os.environ, env, clear=False):
+                        result = mindustry_discovery.discover(repo)
+                    self.assertFalse(result.available, result.error)
+                    self.assertIn(key, result.error)
+                    self.assertIn(str(bad), result.error)
+                    self.assertFalse(getattr(result, attr), result.error)
 
     def test_invalid_configured_paths_do_not_fall_back(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            with _isolated_discovery(tmp) as repo:
-                checkout = Path(tmp) / "Mindustry-source"
-                _make_core(checkout)
-                _make_assets(checkout)
-                _make_arc(Path(tmp) / "Arc")
-                _make_harness(repo)
-                bad = Path(tmp) / "bad"
-                bad.mkdir()
+        with tempfile.TemporaryDirectory() as tmp, _isolated_discovery(tmp) as repo:
+            checkout = Path(tmp) / "Mindustry-source"
+            _make_core(checkout)
+            _make_assets(checkout)
+            _make_arc(Path(tmp) / "Arc")
+            _make_harness(repo)
+            bad = Path(tmp) / "bad"
+            bad.mkdir()
 
-                for key, attr in (
-                    ("core_path", "core_path"),
-                    ("arc_path", "arc_entries"),
-                    ("harness_build", "harness_build"),
-                    ("assets_path", "assets_path"),
-                ):
-                    (repo / ".mindustry.json").write_text(
-                        json.dumps({key: str(bad)}), encoding="utf-8"
-                    )
-                    with self.subTest(key=key):
-                        with patch.dict(
-                            os.environ, _empty_discovery_env(), clear=False
-                        ):
-                            result = mindustry_discovery.discover(repo)
-                        self.assertFalse(result.available, result.error)
-                        self.assertIn(key, result.error)
-                        self.assertIn(str(bad), result.error)
-                        self.assertFalse(getattr(result, attr), result.error)
+            for key, attr in (
+                ("core_path", "core_path"),
+                ("arc_path", "arc_entries"),
+                ("harness_build", "harness_build"),
+                ("assets_path", "assets_path"),
+            ):
+                (repo / ".mindustry.json").write_text(
+                    json.dumps({key: str(bad)}), encoding="utf-8"
+                )
+                with self.subTest(key=key):
+                    with patch.dict(
+                        os.environ, _empty_discovery_env(), clear=False
+                    ):
+                        result = mindustry_discovery.discover(repo)
+                    self.assertFalse(result.available, result.error)
+                    self.assertIn(key, result.error)
+                    self.assertIn(str(bad), result.error)
+                    self.assertFalse(getattr(result, attr), result.error)
 
     def test_missing_explicit_config_is_reported(self):
         with tempfile.TemporaryDirectory() as tmp:

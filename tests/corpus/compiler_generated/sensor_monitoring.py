@@ -1,4 +1,4 @@
-from mlog import sensor, control, print, printflush, wait
+from mlog import control, print, printflush, sensor, wait
 
 heat = sensor("reactor1", "@heat")
 cryo = sensor("reactor1", "@cryofluid")

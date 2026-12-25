@@ -1,19 +1,17 @@
 """Mindustry v160.7 JVM differential execution-trace tests for Milestone N."""
 
-import ast
 import glob
 import os
 import unittest
 from unittest.mock import patch
 
-from mlog import compile_py, decompile
+from mlog import compile_py
 from mlog.mindustry_validator import (
     RunResult,
     get_mindustry_unavailable_reason,
     is_mindustry_available,
 )
 from tests.execution_trace_harness import ExecutionTraceHarness
-
 
 CORPUS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "corpus")
 RECURSIVE_CORPUS = {"recursive_factorial.mlog", "recursion.mlog"}
@@ -86,19 +84,19 @@ class TestMilestoneNExecutionTraceJVM(unittest.TestCase):
             (
                 "partial_inline",
                 "set a 0\nset x 0\nop add x x 1\nop add __tmp0 a 1\n"
-                "jump 7 greaterThan __tmp0 3\nop add a a 1\njump 2 always 0 0\nstop\n",
+                + "jump 7 greaterThan __tmp0 3\nop add a a 1\njump 2 always 0 0\nstop\n",
                 {"a": 3.0, "x": 4.0},
             ),
             (
                 "intervening_overwrite",
                 "set a 0\nset sum 0\nop add __tmp0 a 1\nop add a a 1\n"
-                "jump 7 greaterThan __tmp0 3\nop add sum sum a\njump 2 always 0 0\nstop\n",
+                + "jump 7 greaterThan __tmp0 3\nop add sum sum a\njump 2 always 0 0\nstop\n",
                 {"a": 4.0, "sum": 6.0},
             ),
             (
                 "later_temp_write",
                 "set a 0\nop add __tmp0 __tmp1 1\nset __tmp1 1\n"
-                "jump 6 equal __tmp0 __tmp1\nop add a a 1\njump 1 always 0 0\nstop\n",
+                + "jump 6 equal __tmp0 __tmp1\nop add a a 1\njump 1 always 0 0\nstop\n",
                 {"a": 0.0},
             ),
         ]
@@ -114,29 +112,29 @@ class TestMilestoneNExecutionTraceJVM(unittest.TestCase):
             (
                 "cond_break_shift",
                 "set i 0\nset s 0\njump 6 greaterThanEq i 5\njump 6 equal i 2\n"
-                "op add i i 1\njump 2 always 0 0\nset x 1\njump 9 equal x 0\n"
-                "jump 10 equal x 1\nset res 10\nset after 20\nstop\n",
+                + "op add i i 1\njump 2 always 0 0\nset x 1\njump 9 equal x 0\n"
+                + "jump 10 equal x 1\nset res 10\nset after 20\nstop\n",
                 {"i": 2.0, "res": "null", "after": 20.0},
             ),
             (
                 "cond_continue_shift",
                 "set i 0\njump 5 greaterThanEq i 3\nop add i i 1\njump 1 equal i 2\n"
-                "jump 1 always 0 0\nset x 1\njump 8 equal x 0\njump 9 equal x 1\n"
-                "set res 10\nset after 20\nstop\n",
+                + "jump 1 always 0 0\nset x 1\njump 8 equal x 0\njump 9 equal x 1\n"
+                + "set res 10\nset after 20\nstop\n",
                 {"i": 3.0, "res": "null", "after": 20.0},
             ),
             (
                 "cond_end_shift",
                 "set a 0\njump 3 notEqual a 0\njump 9 equal a 1\nset x 1\n"
-                "jump 6 equal x 0\njump 7 equal x 1\nset res 10\nset after 20\nstop\n",
+                + "jump 6 equal x 0\njump 7 equal x 1\nset res 10\nset after 20\nstop\n",
                 {"a": 0.0, "res": "null", "after": 20.0},
             ),
             (
                 "cond_break_before_guarded_for_else",
                 "set k 0\njump 5 greaterThanEq k 3\njump 5 equal k 1\nop add k k 1\n"
-                "jump 1 always 0 0\nset n 5\nset found -1\nset i 0\njump 14 greaterThanEq i n\n"
-                "jump 12 notEqual i 2\nset found i\njump 15 always 0 0\nop add i i 1\n"
-                "jump 9 lessThan i n\nset found 99\nset after 10\nstop\n",
+                + "jump 1 always 0 0\nset n 5\nset found -1\nset i 0\njump 14 greaterThanEq i n\n"
+                + "jump 12 notEqual i 2\nset found i\njump 15 always 0 0\nop add i i 1\n"
+                + "jump 9 lessThan i n\nset found 99\nset after 10\nstop\n",
                 {"k": 1.0, "found": 2.0, "after": 10.0},
             ),
         ]
@@ -172,29 +170,29 @@ class TestMilestoneNExecutionTraceJVM(unittest.TestCase):
             (
                 "nested_while_else_both",
                 "i = 0\nres = 0\nwhile i < 4:\n    j = 0\n    while j < 4:\n"
-                "        if j == 2:\n            break\n        j = j + 1\n"
-                "    else:\n        res = res + 100\n    res = res + j\n    i = i + 1\n"
-                "else:\n    res = res + 1000\nstop()\n",
+                + "        if j == 2:\n            break\n        j = j + 1\n"
+                + "    else:\n        res = res + 100\n    res = res + j\n    i = i + 1\n"
+                + "else:\n    res = res + 1000\nstop()\n",
             ),
             (
                 "nested_for_else_both",
                 "n = 4\nres = 0\nfor i in range(n):\n    for j in range(n):\n"
-                "        if j == 2:\n            break\n        res = res + 1\n"
-                "    else:\n        res = res + 100\n    if i == 2:\n        break\n"
-                "else:\n    res = res + 1000\nstop()\n",
+                + "        if j == 2:\n            break\n        res = res + 1\n"
+                + "    else:\n        res = res + 100\n    if i == 2:\n        break\n"
+                + "else:\n    res = res + 1000\nstop()\n",
             ),
             (
                 "memory_and_print_loop",
                 "from mlog import write, read, printflush, wait, stop\n"
-                "acc = 0\n"
-                "for i in range(4):\n"
-                "    write(i * 10, 'cell1', i)\n"
-                "    val = read('cell1', i)\n"
-                "    acc = acc + val\n"
-                "    print(acc)\n"
-                "    print(':')\n"
-                "printflush('message1')\n"
-                "stop()\n",
+                + "acc = 0\n"
+                + "for i in range(4):\n"
+                + "    write(i * 10, 'cell1', i)\n"
+                + "    val = read('cell1', i)\n"
+                + "    acc = acc + val\n"
+                + "    print(acc)\n"
+                + "    print(':')\n"
+                + "printflush('message1')\n"
+                + "stop()\n",
             ),
         ]
         for label, src in py_cases:

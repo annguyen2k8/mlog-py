@@ -172,7 +172,7 @@ class TestBitwiseCompiler(unittest.TestCase):
                 res = compile_py(code)
                 self.assertIsNotNone(res.mlog)
                 if is_mindustry_available():
-                    ok, msg, count = validate_with_mindustry(res.mlog)
+                    ok, msg, _count = validate_with_mindustry(res.mlog)
                     self.assertTrue(ok, f"Mindustry validation failed for {code}: {msg}")
 
 
@@ -435,18 +435,18 @@ end
 
         # 1. Infinite loop terminated cleanly by max_steps
         loop_mlog = "jump 0 always 0 0\n"
-        ok, vars_dict, msg = run_with_mindustry(loop_mlog, max_steps=150)
+        ok, _vars_dict, msg = run_with_mindustry(loop_mlog, max_steps=150)
         self.assertTrue(ok)
         self.assertEqual(msg, "RUN_OK:150")
 
         # 2. Timeout handled properly
-        ok_to, vars_to, msg_to = run_with_mindustry(loop_mlog, max_steps=100_000_000, timeout_sec=0.5)
+        ok_to, _vars_to, msg_to = run_with_mindustry(loop_mlog, max_steps=100_000_000, timeout_sec=0.5)
         self.assertFalse(ok_to)
         self.assertIn("timed out", msg_to)
 
         # 3. Invalid instruction rejected cleanly with failure message
         invalid_mlog = "nonexistent_instruction a b c\n"
-        ok_inv, vars_inv, msg_inv = run_with_mindustry(invalid_mlog)
+        ok_inv, _vars_inv, msg_inv = run_with_mindustry(invalid_mlog)
         self.assertFalse(ok_inv)
         self.assertIn("InvalidStatement", msg_inv)
 

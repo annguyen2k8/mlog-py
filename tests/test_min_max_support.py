@@ -19,8 +19,8 @@ import unittest
 
 from src.compiler import CompileError
 from src.decompiler import decompile
-from src.mlog import compile_py
 from src.mindustry_validator import is_mindustry_available, validate_with_mindustry
+from src.mlog import compile_py
 
 
 class TestMinMaxCompiler(unittest.TestCase):

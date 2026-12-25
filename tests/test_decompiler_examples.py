@@ -15,9 +15,9 @@ import subprocess
 import sys
 import unittest
 
-from src.mlog import compile_py
 from src.decompiler import decompile
 from src.metadata import MLOG_EXPORTS
+from src.mlog import compile_py
 
 EXAMPLES_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "examples", "decompiler")
 
