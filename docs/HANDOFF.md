@@ -1,51 +1,46 @@
-# Handoff: Milestone 1 — Project Audit, Documentation Cleanup & Branch-Based Development Plan
+# Handoff: Milestone 2 — Messaging & Cutscene Compile-time Validation (P0-1)
 
 - **Updated**: 2026-12-25
-- **Agent**: Antigravity / Gemini 4 Neon
-- **Status**: **done** — **`PASS`**
-- **Published Baseline**: `v0.11.0` (annotated tag `79cf0e6` → commit `e65aac6`; pre-Milestone 1 `main` HEAD `a754e99`)
-- **Next Release Version**: Unassigned (to be determined from actual merged SemVer impact)
-- **Python Support Policy**: `requires-python = ">=3.11"` (`3.11`–`3.14` CI-verified; `3.9`/`3.10` dropped; `3.15` deferred/unsupported)
-- **Mindustry Baseline**: `v160.7` (`17012d61d`, `archash=7445105cd2`, `lz4-java:1.10.2`); `v160.9` isolated in non-blocking [`.github/workflows/mindustry-v160-9.yml`](../.github/workflows/mindustry-v160-9.yml) ([ADR-006](adr/0006-mindustry-baseline-policy.md))
+- **Agent**: Antigravity / Gemini 4 Neon (High)
+- **Branch**: `fix/messaging-cutscene-validation` (branched from `main` at `049db8a4b800458bf362232fa427d72bb442a529`)
+- **Status**: **ready-for-review** — **`PASS`** (do not merge into `main` before independent review)
+- **Published Baseline**: `v0.11.0` (annotated tag `79cf0e6` → commit `e65aac6`)
+- **Mindustry Baseline**: `v160.7` (`17012d61d`, `archash=7445105cd2`, `lz4-java:1.10.2`; [ADR-006](adr/0006-mindustry-baseline-policy.md))
 
 ---
 
-## 1. Current State & Authoritative References
+## 1. Completed Scope (P0-1)
 
-- **Documentation Audit**: [`docs/DOCUMENTATION_AUDIT.md`](DOCUMENTATION_AUDIT.md) (`87/87` pre-cleanup docs read & audited; `62` historical reports archived via `git mv` into [`docs/history/`](history/README.md); `0` deleted; `0` broken internal links).
-- **Documentation Structure & Rules**: [`docs/DOCUMENTATION_STRUCTURE.md`](DOCUMENTATION_STRUCTURE.md) (`docs/` root reduced from `73` files to `14` authoritative docs; no new `docs/MILESTONE_*.md` files at `docs/` root).
-- **Development Strategy & Branch Plan**: [`docs/DEVELOPMENT_STRATEGY.md`](DEVELOPMENT_STRATEGY.md) (evidence-based P0–P3 backlog, 6 shared-file conflict zones, 11 scoped branches across Waves 1–3).
-- **Active Policies & Invariants** (verified unchanged): `optimize=False` default, zero runtime dependencies, `150`-symbol public API, `mlog/` canonical package + `src/` dual shim/mirror (`48/50` common identical, `src/mlog.py == mlog/__init__.py`), `7` protected generated `.pyi` stubs untouched, `AGENTS.md` and `../Mindustry` untouched.
-- **Legacy Local Branches**: `feature/array`, `feature/aug-assign`, and `feature/constant-folding` are all already merged into `main` (`git branch --no-merged main` is empty); remote has only `origin/main`.
+- **Root cause fixed**: `mlog/compiler.py` (and mirrored `src/compiler.py`) previously guarded `validate_arg(...)` for `message()` and `cutscene()` with `if ... in REG_*.by_source_name else str(...)`, causing invalid literals, wrong types, variables, and dynamic expressions to bypass validation and emit invalid MLog bytecode rejected by Mindustry `v160.7` as `InvalidStatement`.
+- **Implementation**: Added shared `Compiler._validate_static_enum_arg(...)` backed by SSOT registries `REG_MESSAGE_TYPES` (`announce`, `mission`, `notify`, `toast`) and `REG_CUTSCENE_ACTIONS` (`active`, `getHud`, `pan`, `setHud`, `shake`, `stop`, `zoom`).
+  - Accepts matching DSL enums (`MessageType.*`, `CutsceneAction.*`), valid registry string literals (including constant-folded strings and supported aliases like `"get_hud"`/`"set_hud"`), and explicit `raw(...)` bypasses (when not shadowed).
+  - Rejects invalid string literals (with `difflib` typo/case hints and valid token lists), wrong argument types (`int`, `float`, `bool`, `None`, wrong DSL enums, `Vars.*`, folded `IntEnum`), runtime variables (`ast.Name`), and dynamic expressions with clear `CompileError` diagnostics and source locations.
+- **Tests**:
+  - Replaced both masked `# noqa: B017` `Compiler().compile(str)` assertions in `tests/test_tier4_messaging_and_cutscene.py` with `compile_py(...)` + `CompileError` checks.
+  - Added pure-Python regression suite `tests/test_messaging_and_cutscene_validation.py` (`21` tests covering `--fast` and `--all` tiers).
+- **Protected invariants preserved**: `main` untouched, `7` protected generated `.pyi` stubs untouched, `AGENTS.md` and `../Mindustry` untouched, `mlog/compiler.py == src/compiler.py` byte-identical.
 
 ---
 
 ## 2. Exact Next Steps
 
-1. Keep `main` stable; start implementation on the recommended first branch:
-   - **`fix/messaging-cutscene-validation`** (P0-1): add compile-time enum/action validation for `message()` and `cutscene()`, replace both masked `# noqa: B017` `Compiler().compile(str)` assertions in `tests/test_tier4_messaging_and_cutscene.py` with `CompileError` checks, and verify mirror parity + full `--all` suite.
-2. Safe concurrent Wave 1 branches (zero shared-file overlap with P0-1):
-   - `fix/content-exception-narrowing` (P0-2)
-   - `infra/ci-test-hygiene` (P1-2: move 9 Mindustry tests out of `--fast`, add automated mirror-parity test, stabilize scaling test, dispatch `mindustry-v160-9.yml`)
-   - `infra/sdist-packaging-hygiene` (P1-3: exclude `src/mlog.pyi` from `MANIFEST.in`, harden `publish.yml`)
-   - `decompiler/cleanup-and-mypy` (P1-5/P2-3 decompiler slice)
-   - `optimizer/liveness-and-defuse` (P2-3 optimizer slice)
-3. Sequence Wave 2 (`runtime/vars-queries-token` → `compiler/modularize-lowering` → `infra/mypy-core-typing` → `compiler/ergonomics-diagnostics`) and Wave 3 solo barrier (`infra/pep604-typing-style`) per [`docs/DEVELOPMENT_STRATEGY.md`](DEVELOPMENT_STRATEGY.md).
+1. Run independent review of `fix/messaging-cutscene-validation` against `main` (`049db8a`).
+2. Merge into `main` only after independent review approval.
+3. Continue Wave 1 branches per [`docs/DEVELOPMENT_STRATEGY.md`](DEVELOPMENT_STRATEGY.md) (`fix/content-exception-narrowing`, `infra/ci-test-hygiene`, `infra/sdist-packaging-hygiene`, `decompiler/cleanup-and-mypy`, `optimizer/liveness-and-defuse`).
 
 ---
 
-## 3. Unresolved / Tracked Items
+## 3. Remaining Limitations (Out of Scope for Milestone 2)
 
-- **P0**: `message()`/`cutscene()` missing validation + masked `B017` tests; broad exception catches in `content_cache.py:1795` and `content_analyzer.py`.
-- **P1**: `Vars.queries` (`@queries`) missing from registry; `9` Mindustry-dependent tests skipped in `--fast` CI; `mindustry-v160-9.yml` not yet manually dispatched; `src/mlog.pyi` in sdist (`MANIFEST.in`); `784` internal `mypy` errors across `14` `mlog/` files + `2` `mlog/beta/__init__.pyi` overload edge cases; large monoliths (`compiler.py` 7,517 LOC, `content_dataflow.py` 7,873 LOC, `structurer.py` 1,858 LOC).
-- **Deferred (P2/P3)**: `UP007` (`224`) / `UP045` (`1,326`) PEP 604 migration, Python `3.15` support, stale gitignored `dist/mlog_py-0.8.0-py3-none-any.whl` untouched locally.
+- Sibling World Processor intrinsics that use a similar conditional pattern (`effect`, `makemarker`, `setmarker`, `status`, `weathersense`, `weatherset`) were intentionally left untouched per Milestone 2 scope.
+- Pre-existing decompiler quirk: if an MLog program defines a variable whose name matches a keyword (e.g. `set announce 1` followed by `message announce 3 @wait`), `decompiler/semantics.py` prioritizes `defined_variables` over `KEYWORD_OR_ENUM` and renders bare `message(announce)` rather than `message("announce")`.
+- Pre-existing P0-2 and P1–P3 items tracked in [`docs/DEVELOPMENT_STRATEGY.md`](DEVELOPMENT_STRATEGY.md) remain for their dedicated branches.
 
 ---
 
 ## 4. Verification Summary
 
-- **Internal Markdown links**: `477` internal relative links across `91` Markdown files — **`0` broken**.
-- **Full test suite**: `python3 run_tests.py --all` → **`2,233 / 2,233` passed, `0` skipped, `0` failures, `0` errors** (`275.45s`, Python `3.14.10` + real Mindustry `v160.7` JVM).
-- **Memory & examples checks**: `python3 -m unittest tests.test_agent_memory tests.test_compiler_examples -v` → **`10 / 10` OK**.
-- **Ruff & `isort`** (non-applicable to Markdown-only diffs; executed to verify unchanged Python baseline): `ruff check .` (`All checks passed!`), `isort --check-only .` (exit `0`, `Skipped 12 files`).
-- **Protected invariants**: `0` non-Markdown diffs; `AGENTS.md`, `../Mindustry`, `mlog/`↔`src/` mirror (`48/50` + `src/mlog.py`), and all `7` generated `.pyi` stubs verified untouched.
+- **Focused tests**: `python3 -m unittest tests.test_messaging_and_cutscene_validation tests.test_tier4_messaging_and_cutscene tests.test_p2_ergonomics tests.test_decompiler_full_coverage tests.test_decompiler_api_coverage tests.test_registry -v` → **`157 / 157` OK** (`5.488s`).
+- **Full suite**: `python3 run_tests.py --all` → **`2,254 / 2,254` passed, `0` skipped, `0` failures, `0` errors** (`157.01s`, Python `3.14.10` + live Mindustry `v160.7` JVM).
+- **Linters**: `ruff check .` (`ruff 0.17.6`, exit `0`: `All checks passed!`), `isort --check-only .` (`isort 9.0.2`, exit `0`: `Skipped 12 files`).
+- **Mirror parity & stubs**: `mlog/compiler.py == src/compiler.py` byte-identical; `0` diffs across all `7` protected `.pyi` stubs; `0` `mypy` errors in changed compiler lines.

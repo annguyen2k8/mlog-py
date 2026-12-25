@@ -1999,6 +1999,97 @@ class Compiler:
             return str(val)
         return registry.validate(str(val), loc)
 
+    def _validate_static_enum_arg(
+        self,
+        node: ast.expr,
+        *,
+        func_name: str,
+        arg_name: str,
+        enum_name: str,
+        registry: BaseRegistry,
+    ) -> str:
+        """Validate a compile-time static enum/mode argument (e.g. message type, cutscene action).
+
+        Mindustry parses these operands as assembly-time Java enums via valueOf(),
+        so only the matching DSL enum, a valid string literal (including constant-folded
+        string expressions), or an explicit raw(...) bypass is accepted.
+        """
+        loc = self.loc(node)
+        valid_tokens = sorted(e.mlog_token for e in registry.entries)
+        valid_list = ", ".join(valid_tokens)
+
+        # Explicit raw(...) escape hatch (unless shadowed by a user function)
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "raw"
+            and not (self.allow_functions and "raw" in self.functions)
+        ):
+            raw_val = self.format_intrinsic_arg(node, is_ident=True)
+            return str(raw_val)
+
+        # Attribute access: only the matching DSL enum (e.g. MessageType.*, CutsceneAction.*)
+        if isinstance(node, ast.Attribute):
+            if isinstance(node.value, ast.Name) and node.value.id == enum_name:
+                return self.compile_attribute(node)
+            attr_repr = (
+                f"{node.value.id}.{node.attr}"
+                if isinstance(node.value, ast.Name)
+                else node.attr
+            )
+            raise CompileError(
+                f"invalid {registry.name} '{attr_repr}' for {func_name}(): "
+                f"expected {enum_name} enum or string literal "
+                f"(valid {registry.name}s: {valid_list})",
+                loc,
+            )
+
+        # Compile-time constant literal (including constant-folded strings and signed numbers)
+        is_const, const_val = _extract_const_val(node)
+        if is_const:
+            if type(const_val) is str:
+                canon = registry.get_token(const_val)
+                if canon is not None:
+                    return canon
+                matches = difflib.get_close_matches(const_val, valid_tokens, n=1)
+                if not matches:
+                    lower_map = {t.lower(): t for t in valid_tokens}
+                    lower_matches = difflib.get_close_matches(
+                        const_val.lower(), list(lower_map.keys()), n=1
+                    )
+                    if lower_matches:
+                        matches = [lower_map[lower_matches[0]]]
+                hint = f". Did you mean '{matches[0]}'?" if matches else ""
+                raise CompileError(
+                    f"unknown {registry.name} '{const_val}'{hint} "
+                    f"(valid {registry.name}s: {valid_list})",
+                    loc,
+                )
+            type_name = type(const_val).__name__
+            raise CompileError(
+                f"invalid {registry.name} for {func_name}(): "
+                f"expected {enum_name} enum or string literal, got {type_name} ({const_val!r}) "
+                f"(valid {registry.name}s: {valid_list})",
+                loc,
+            )
+
+        # Runtime variable (ast.Name)
+        if isinstance(node, ast.Name):
+            raise CompileError(
+                f"{func_name}() {arg_name} must be a compile-time {enum_name} enum or string literal, "
+                f"not variable '{node.id}' (Mindustry requires a static {registry.name}; "
+                f"valid {registry.name}s: {valid_list}; use raw(...) to bypass)",
+                loc,
+            )
+
+        # Any other non-constant / dynamic expression
+        raise CompileError(
+            f"{func_name}() {arg_name} must be a compile-time {enum_name} enum or string literal, "
+            f"not a dynamic expression (Mindustry requires a static {registry.name}; "
+            f"valid {registry.name}s: {valid_list}; use raw(...) to bypass)",
+            loc,
+        )
+
     def format_intrinsic_arg(
         self,
         arg: ast.expr,
@@ -3645,9 +3736,13 @@ class Compiler:
             else:
                 self.error("missing required argument 'type' for message", call)
 
-            type_arg = self.format_intrinsic_arg(type_node, is_ident=True)
-            type_upper = type_arg.upper() if isinstance(type_arg, str) else str(type_arg)
-            type_ = self.validate_arg(type_arg, REG_MESSAGE_TYPES, self.loc(type_node)) if type_upper in REG_MESSAGE_TYPES.by_source_name else str(type_arg)
+            type_ = self._validate_static_enum_arg(
+                type_node,
+                func_name="message",
+                arg_name="type",
+                enum_name="MessageType",
+                registry=REG_MESSAGE_TYPES,
+            )
 
             # extract duration
             if len(args) >= 2:
@@ -3691,9 +3786,13 @@ class Compiler:
             # cutscene(action, [p1=0, p2=0, p3=0, p4=0]) (1 to 5 args)
             if not (1 <= len(args) <= 5):
                 self.error("invalid arguments for cutscene: expected cutscene(action, [p1, p2, p3, p4])", call)
-            action_arg = self.format_intrinsic_arg(args[0], is_ident=True)
-            action_snake = to_snake(action_arg).upper() if isinstance(action_arg, str) else str(action_arg)
-            action = self.validate_arg(action_arg, REG_CUTSCENE_ACTIONS, self.loc(args[0])) if action_snake in REG_CUTSCENE_ACTIONS.by_source_name else str(action_arg)
+            action = self._validate_static_enum_arg(
+                args[0],
+                func_name="cutscene",
+                arg_name="action",
+                enum_name="CutsceneAction",
+                registry=REG_CUTSCENE_ACTIONS,
+            )
 
             if action in ("active", "getHud"):
                 if target_dest is not None or not is_statement:

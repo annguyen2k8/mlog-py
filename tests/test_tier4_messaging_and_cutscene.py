@@ -11,7 +11,6 @@ Covers:
 
 import unittest
 
-from src.compiler import Compiler
 from src.decompiler import decompile
 from src.errors import CompileError
 from src.mindustry_validator import (
@@ -246,19 +245,18 @@ setrate 200
         self.assertEqual(res.ipt, 200)
 
     def test_invalid_arguments_validation(self):
-        """Verify invalid message types, cutscene actions, and argument counts raise errors."""
-        c = Compiler()
+        """Verify invalid message types, cutscene actions, and argument counts raise CompileError."""
+        # Unknown message type literal
+        with self.assertRaises(CompileError) as msg_ctx:
+            compile_py("from mlog import message\nmessage('invalid_type', 3)\n", filename="msg.py")
+        self.assertIn("unknown message type 'invalid_type'", str(msg_ctx.exception))
+        self.assertIn("msg.py:2:", str(msg_ctx.exception))
 
-        # Unknown message type
-        # NOTE: Compiler().compile expects ast.Module; calling with str raises AttributeError.
-        # compile_py() currently forwards unknown message types as raw mlog tokens (tracked in B3 report).
-        with self.assertRaises(Exception):  # noqa: B017
-            c.compile("from mlog import message\nmessage('invalid_type', 3)\n")
-
-        # Unknown cutscene action
-        # NOTE: same latent test bug / compiler raw-token passthrough (tracked in B3 report).
-        with self.assertRaises(Exception):  # noqa: B017
-            c.compile("from mlog import cutscene\ncutscene('nonexistent_action')\n")
+        # Unknown cutscene action literal
+        with self.assertRaises(CompileError) as cut_ctx:
+            compile_py("from mlog import cutscene\ncutscene('nonexistent_action')\n", filename="cut.py")
+        self.assertIn("unknown cutscene action 'nonexistent_action'", str(cut_ctx.exception))
+        self.assertIn("cut.py:2:", str(cut_ctx.exception))
 
         # cutscene.pan missing required coordinates
         with self.assertRaises(CompileError):
