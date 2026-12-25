@@ -518,16 +518,60 @@ t_val: Any = Vars.this
                 delattr(src.compiler, "_TEST_ATTR")
 
     def test_python_m_mlog_metadata_entrypoint(self):
-        """Verify running 'python -m mlog.metadata' regenerates stubs cleanly."""
+        """Verify 'python -m mlog.metadata' regenerates all 7 stubs in isolation."""
         import subprocess
         import sys
-        proc = subprocess.run(
-            [sys.executable, "-m", "mlog.metadata"],
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(proc.returncode, 0, f"python -m mlog.metadata failed:\n{proc.stderr}")
-        self.assertIn("Updated mlog stubs successfully", proc.stdout + proc.stderr)
+        import tempfile
+
+        from mlog.metadata import generate_content_pyi
+
+        root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        env = os.environ.copy()
+        env["PYTHONPATH"] = root_dir
+
+        with tempfile.TemporaryDirectory(prefix="mlog_stubs_") as tmpdir:
+            for rel_dir in (("mlog", "content"), ("src", "content")):
+                os.makedirs(os.path.join(tmpdir, *rel_dir), exist_ok=True)
+
+            proc = subprocess.run(
+                [sys.executable, "-m", "mlog.metadata"],
+                cwd=tmpdir,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"python -m mlog.metadata failed:\n{proc.stderr}",
+            )
+            self.assertIn("Updated mlog stubs successfully", proc.stdout + proc.stderr)
+
+            expected_pyi = generate_pyi()
+            expected_reg = generate_registry_pyi()
+            expected_content = generate_content_pyi()
+            expected_by_path = {
+                "mlog.pyi": expected_pyi,
+                os.path.join("mlog", "__init__.pyi"): expected_pyi,
+                os.path.join("src", "mlog.pyi"): expected_pyi,
+                os.path.join("mlog", "mlog_registry.pyi"): expected_reg,
+                os.path.join("src", "mlog_registry.pyi"): expected_reg,
+                os.path.join("mlog", "content", "__init__.pyi"): expected_content,
+                os.path.join("src", "content", "__init__.pyi"): expected_content,
+            }
+            for rel_path, expected in expected_by_path.items():
+                stub_path = os.path.join(tmpdir, rel_path)
+                self.assertTrue(
+                    os.path.exists(stub_path),
+                    f"Expected generated stub {rel_path} in tempdir",
+                )
+                with open(stub_path, encoding="utf-8", newline="") as f:
+                    self.assertEqual(
+                        expected,
+                        f.read(),
+                        f"Generated stub mismatch for {rel_path}",
+                    )
 
 
 if __name__ == "__main__":
