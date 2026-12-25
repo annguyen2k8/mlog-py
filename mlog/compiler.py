@@ -1572,29 +1572,29 @@ class Compiler:
             else:
                 self.error(f"unsupported unary operator: {op_t.__name__}", expr)
 
-        elif t is ast.Compare:
-            if len(expr.ops) != 1 or len(expr.comparators) != 1:
-                self.error("chained comparisons are not supported", expr)
-            cmp_cls = type(expr.ops[0])
+        elif isinstance(expr, ast.Compare):
+            if len(expr.ops) != len(expr.comparators) or not expr.ops:
+                self.error("malformed comparison expression", expr)
             loc = self.loc(expr)
             dest = target_dest if target_dest is not None else self.new_temp(loc)
-            left_node = expr.left
-            right_node = expr.comparators[0]
-            no_arrays = not self.allocator.arrays and not self.allocator.local_arrays
-            lt = type(left_node)
-            if lt is ast.Name and no_arrays and not left_node.id.startswith("__tmp"):
-                left_val = left_node.id
-            elif lt is ast.Constant and type(left_node.value) is int and MIN_INT64 <= left_node.value <= MAX_INT64:
-                left_val = str(left_node.value)
-            else:
-                left_val = self.compile_expr(left_node)
-            rt = type(right_node)
-            if rt is ast.Name and no_arrays and not right_node.id.startswith("__tmp"):
-                right_val = right_node.id
-            elif rt is ast.Constant and type(right_node.value) is int and MIN_INT64 <= right_node.value <= MAX_INT64:
-                right_val = str(right_node.value)
-            else:
-                right_val = self.compile_expr(right_node)
+            if len(expr.ops) > 1:
+                false_lbl = self.new_label("cmp_chain_false")
+                end_lbl = self.new_label("cmp_chain_end")
+                self._compile_chained_compare_condition(
+                    expr, true_label=None, false_label=false_lbl
+                )
+                self.instructions.append(IRSet(to=dest, from_="1", loc=loc))
+                self.instructions.append(
+                    IRJump(target=end_lbl, cond="always", a="0", b="0", loc=loc)
+                )
+                self.instructions.append(IRLabel(name=false_lbl, loc=loc))
+                self.instructions.append(IRSet(to=dest, from_="0", loc=loc))
+                self.instructions.append(IRLabel(name=end_lbl, loc=loc))
+                return dest
+
+            cmp_cls = type(expr.ops[0])
+            left_val = self._compile_compare_operand(expr.left)
+            right_val = self._compile_compare_operand(expr.comparators[0])
 
             if cmp_cls is ast.IsNot:
                 # Mindustry lacks op strictNotEqual. Emitting op notEqual causes engine bugs when
@@ -6235,6 +6235,282 @@ class Compiler:
             IROp(op=mlog_op, dest=formatted_target, a=formatted_target, b=val, loc=loc)
         )
 
+    def _expr_may_mutate(self, expr: ast.expr) -> bool:
+        """Return True if evaluating expr may mutate variables or built-in state."""
+        stack: list[ast.AST] = [expr]
+        while stack:
+            node = stack.pop()
+            if type(node) is ast.Call:
+                return True
+            stack.extend(ast.iter_child_nodes(node))
+        return False
+
+    def _compile_compare_operand(self, node: ast.expr) -> str:
+        """Compile one comparison operand, using the direct variable/int fast path when safe."""
+        no_arrays = not self.allocator.arrays and not self.allocator.local_arrays
+        if isinstance(node, ast.Name) and no_arrays and not node.id.startswith("__tmp"):
+            return node.id
+        if isinstance(node, ast.Constant) and type(node.value) is int and MIN_INT64 <= node.value <= MAX_INT64:
+            return str(node.value)
+        return self.compile_expr(node)
+
+    def _emit_compare_jump(
+        self,
+        cmp_cls: type[ast.cmpop],
+        left_val: str,
+        right_val: str,
+        true_label: Optional[str],
+        false_label: Optional[str],
+        loc: SourceLocation,
+        *,
+        error_node: ast.AST,
+    ) -> None:
+        """Emit branch(es) for one comparison link while preserving strict Is/IsNot semantics."""
+        fwd_cond = CMP_OP_MAP.get(cmp_cls)
+        if fwd_cond is None:
+            self.error(
+                f"unsupported comparison operator: {cmp_cls.__name__}", error_node
+            )
+            return
+        inv_cond = CMP_OP_INVERSE_MAP[cmp_cls]
+
+        if cmp_cls is ast.IsNot:
+            # 'left is not right' is TRUE when left !== right, and FALSE when left === right.
+            if false_label is not None and true_label is None:
+                # Jump to false_label when condition is FALSE (i.e. left === right).
+                self.instructions.append(
+                    IRJump(
+                        target=false_label,
+                        cond="strictEqual",
+                        a=left_val,
+                        b=right_val,
+                        loc=loc,
+                    )
+                )
+            elif true_label is not None and false_label is None:
+                # Jump to true_label when condition is TRUE (i.e. left !== right).
+                # Mindustry lacks strictNotEqual condition. Invert via skip jump.
+                skip_lbl = self.new_label("is_not_skip")
+                self.instructions.append(
+                    IRJump(
+                        target=skip_lbl,
+                        cond="strictEqual",
+                        a=left_val,
+                        b=right_val,
+                        loc=loc,
+                    )
+                )
+                self.instructions.append(
+                    IRJump(
+                        target=true_label,
+                        cond="always",
+                        a="0",
+                        b="0",
+                        loc=loc,
+                    )
+                )
+                self.instructions.append(IRLabel(name=skip_lbl, loc=loc))
+            elif true_label is not None and false_label is not None:
+                self.instructions.append(
+                    IRJump(
+                        target=false_label,
+                        cond="strictEqual",
+                        a=left_val,
+                        b=right_val,
+                        loc=loc,
+                    )
+                )
+                self.instructions.append(
+                    IRJump(
+                        target=true_label,
+                        cond="always",
+                        a="0",
+                        b="0",
+                        loc=loc,
+                    )
+                )
+            return
+
+        if cmp_cls is ast.Is:
+            # 'left is right' is TRUE when left === right, and FALSE when left !== right.
+            if true_label is not None and false_label is None:
+                # Jump to true_label when condition is TRUE (i.e. left === right).
+                self.instructions.append(
+                    IRJump(
+                        target=true_label,
+                        cond="strictEqual",
+                        a=left_val,
+                        b=right_val,
+                        loc=loc,
+                    )
+                )
+            elif false_label is not None and true_label is None:
+                # Jump to false_label when condition is FALSE (i.e. left !== right).
+                # Mindustry lacks strictNotEqual condition. Invert via skip jump:
+                # If left === right, skip the jump to false_label!
+                skip_lbl = self.new_label("is_skip")
+                self.instructions.append(
+                    IRJump(
+                        target=skip_lbl,
+                        cond="strictEqual",
+                        a=left_val,
+                        b=right_val,
+                        loc=loc,
+                    )
+                )
+                self.instructions.append(
+                    IRJump(
+                        target=false_label,
+                        cond="always",
+                        a="0",
+                        b="0",
+                        loc=loc,
+                    )
+                )
+                self.instructions.append(IRLabel(name=skip_lbl, loc=loc))
+            elif true_label is not None and false_label is not None:
+                self.instructions.append(
+                    IRJump(
+                        target=true_label,
+                        cond="strictEqual",
+                        a=left_val,
+                        b=right_val,
+                        loc=loc,
+                    )
+                )
+                self.instructions.append(
+                    IRJump(
+                        target=false_label,
+                        cond="always",
+                        a="0",
+                        b="0",
+                        loc=loc,
+                    )
+                )
+            return
+
+        if false_label is not None and true_label is None:
+            # Jump to false_label if condition is FALSE (using inverse operator)
+            self.instructions.append(
+                IRJump(
+                    target=false_label,
+                    cond=inv_cond,
+                    a=left_val,
+                    b=right_val,
+                    loc=loc,
+                )
+            )
+        elif true_label is not None and false_label is None:
+            # Jump to true_label if condition is TRUE (using forward operator)
+            self.instructions.append(
+                IRJump(
+                    target=true_label,
+                    cond=fwd_cond,
+                    a=left_val,
+                    b=right_val,
+                    loc=loc,
+                )
+            )
+        elif true_label is not None and false_label is not None:
+            self.instructions.append(
+                IRJump(
+                    target=true_label,
+                    cond=fwd_cond,
+                    a=left_val,
+                    b=right_val,
+                    loc=loc,
+                )
+            )
+            self.instructions.append(
+                IRJump(
+                    target=false_label,
+                    cond="always",
+                    a="0",
+                    b="0",
+                    loc=loc,
+                )
+            )
+
+    def _compile_chained_compare_condition(
+        self,
+        node: ast.Compare,
+        true_label: Optional[str] = None,
+        false_label: Optional[str] = None,
+    ) -> None:
+        """Lower a chained comparison (e0 op0 e1 op1 ... en) with exact Python semantics.
+
+        Evaluates operands strictly left-to-right, evaluates each operand at most once
+        (short-circuiting on the first false link), and snapshots mutable operands into
+        a fresh temporary before evaluating any later operand that may mutate state.
+        """
+        ops = node.ops
+        comparators = node.comparators
+        if len(ops) != len(comparators) or not ops:
+            self.error("malformed comparison expression", node)
+        for op in ops:
+            op_cls = type(op)
+            if CMP_OP_MAP.get(op_cls) is None:
+                self.error(f"unsupported comparison operator: {op_cls.__name__}", node)
+
+        loc = self.loc(node)
+        need_false_label = false_label is None
+        f_lbl = (
+            false_label if not need_false_label else self.new_label("cmp_chain_false")
+        )
+        last_idx = len(ops) - 1
+
+        left_node: ast.expr = node.left
+        left_val = self._compile_compare_operand(left_node)
+
+        for i, (op, right_node) in enumerate(zip(ops, comparators)):
+            if (
+                not left_val.startswith("__tmp")
+                and type(left_node) is not ast.Constant
+                and (left_val.startswith("@") or self._expr_may_mutate(right_node))
+            ):
+                snap = self.new_temp(loc)
+                self.instructions.append(IRSet(to=snap, from_=left_val, loc=loc))
+                left_val = snap
+
+            right_val = self._compile_compare_operand(right_node)
+            if (
+                i < last_idx
+                and type(right_node) is not ast.Constant
+                and right_val.startswith("@")
+            ):
+                snap = self.new_temp(loc)
+                self.instructions.append(IRSet(to=snap, from_=right_val, loc=loc))
+                right_val = snap
+            cmp_cls = type(op)
+
+            if i < last_idx:
+                self._emit_compare_jump(
+                    cmp_cls,
+                    left_val,
+                    right_val,
+                    true_label=None,
+                    false_label=f_lbl,
+                    loc=loc,
+                    error_node=node,
+                )
+            else:
+                last_false = f_lbl if not need_false_label else None
+                self._emit_compare_jump(
+                    cmp_cls,
+                    left_val,
+                    right_val,
+                    true_label=true_label,
+                    false_label=last_false,
+                    loc=loc,
+                    error_node=node,
+                )
+
+            left_node = right_node
+            left_val = right_val
+
+        if need_false_label:
+            self.instructions.append(IRLabel(name=f_lbl, loc=loc))
+
     def compile_condition(
         self,
         test: ast.expr,
@@ -6288,192 +6564,27 @@ class Compiler:
 
         loc = self.loc(test)
 
-        # 4. Comparison expression (e.g. a == b, a < b)
+        # 4. Comparison expression (e.g. a == b, a < b, a < b < c)
         if tt is ast.Compare:
-            if len(test.ops) != 1 or len(test.comparators) != 1:
-                self.error("chained comparisons are not supported", test)
+            if len(test.ops) != len(test.comparators) or not test.ops:
+                self.error("malformed comparison expression", test)
+            if len(test.ops) > 1:
+                self._compile_chained_compare_condition(
+                    test, true_label=true_label, false_label=false_label
+                )
+                return
             cmp_cls = type(test.ops[0])
-            fwd_cond = CMP_OP_MAP.get(cmp_cls)
-            if fwd_cond is None:
-                self.error(
-                    f"unsupported comparison operator: {cmp_cls.__name__}", test
-                )
-            inv_cond = CMP_OP_INVERSE_MAP[cmp_cls]
-
-            left_node = test.left
-            right_node = test.comparators[0]
-            no_arrays = not self.allocator.arrays and not self.allocator.local_arrays
-            lt = type(left_node)
-            if lt is ast.Name and no_arrays and not left_node.id.startswith("__tmp"):
-                left_val = left_node.id
-            elif lt is ast.Constant and type(left_node.value) is int and MIN_INT64 <= left_node.value <= MAX_INT64:
-                left_val = str(left_node.value)
-            else:
-                left_val = self.compile_expr(left_node)
-            rt = type(right_node)
-            if rt is ast.Name and no_arrays and not right_node.id.startswith("__tmp"):
-                right_val = right_node.id
-            elif rt is ast.Constant and type(right_node.value) is int and MIN_INT64 <= right_node.value <= MAX_INT64:
-                right_val = str(right_node.value)
-            else:
-                right_val = self.compile_expr(right_node)
-
-            if cmp_cls is ast.IsNot:
-                # 'left is not right' is TRUE when left !== right, and FALSE when left === right.
-                if false_label is not None and true_label is None:
-                    # Jump to false_label when condition is FALSE (i.e. left === right).
-                    self.instructions.append(
-                        IRJump(
-                            target=false_label,
-                            cond="strictEqual",
-                            a=left_val,
-                            b=right_val,
-                            loc=loc,
-                        )
-                    )
-                elif true_label is not None and false_label is None:
-                    # Jump to true_label when condition is TRUE (i.e. left !== right).
-                    # Mindustry lacks strictNotEqual condition. Invert via skip jump.
-                    skip_lbl = self.new_label("is_not_skip")
-                    self.instructions.append(
-                        IRJump(
-                            target=skip_lbl,
-                            cond="strictEqual",
-                            a=left_val,
-                            b=right_val,
-                            loc=loc,
-                        )
-                    )
-                    self.instructions.append(
-                        IRJump(
-                            target=true_label,
-                            cond="always",
-                            a="0",
-                            b="0",
-                            loc=loc,
-                        )
-                    )
-                    self.instructions.append(IRLabel(name=skip_lbl, loc=loc))
-                elif true_label is not None and false_label is not None:
-                    self.instructions.append(
-                        IRJump(
-                            target=false_label,
-                            cond="strictEqual",
-                            a=left_val,
-                            b=right_val,
-                            loc=loc,
-                        )
-                    )
-                    self.instructions.append(
-                        IRJump(
-                            target=true_label,
-                            cond="always",
-                            a="0",
-                            b="0",
-                            loc=loc,
-                        )
-                    )
-                return
-
-            if cmp_cls is ast.Is:
-                # 'left is right' is TRUE when left === right, and FALSE when left !== right.
-                if true_label is not None and false_label is None:
-                    # Jump to true_label when condition is TRUE (i.e. left === right).
-                    self.instructions.append(
-                        IRJump(
-                            target=true_label,
-                            cond="strictEqual",
-                            a=left_val,
-                            b=right_val,
-                            loc=loc,
-                        )
-                    )
-                elif false_label is not None and true_label is None:
-                    # Jump to false_label when condition is FALSE (i.e. left !== right).
-                    # Mindustry lacks strictNotEqual condition. Invert via skip jump:
-                    # If left === right, skip the jump to false_label!
-                    skip_lbl = self.new_label("is_skip")
-                    self.instructions.append(
-                        IRJump(
-                            target=skip_lbl,
-                            cond="strictEqual",
-                            a=left_val,
-                            b=right_val,
-                            loc=loc,
-                        )
-                    )
-                    self.instructions.append(
-                        IRJump(
-                            target=false_label,
-                            cond="always",
-                            a="0",
-                            b="0",
-                            loc=loc,
-                        )
-                    )
-                    self.instructions.append(IRLabel(name=skip_lbl, loc=loc))
-                elif true_label is not None and false_label is not None:
-                    self.instructions.append(
-                        IRJump(
-                            target=true_label,
-                            cond="strictEqual",
-                            a=left_val,
-                            b=right_val,
-                            loc=loc,
-                        )
-                    )
-                    self.instructions.append(
-                        IRJump(
-                            target=false_label,
-                            cond="always",
-                            a="0",
-                            b="0",
-                            loc=loc,
-                        )
-                    )
-                return
-
-            if false_label is not None and true_label is None:
-                # Jump to false_label if condition is FALSE (using inverse operator)
-                self.instructions.append(
-                    IRJump(
-                        target=false_label,
-                        cond=inv_cond,
-                        a=left_val,
-                        b=right_val,
-                        loc=loc,
-                    )
-                )
-            elif true_label is not None and false_label is None:
-                # Jump to true_label if condition is TRUE (using forward operator)
-                self.instructions.append(
-                    IRJump(
-                        target=true_label,
-                        cond=fwd_cond,
-                        a=left_val,
-                        b=right_val,
-                        loc=loc,
-                    )
-                )
-            elif true_label is not None and false_label is not None:
-                self.instructions.append(
-                    IRJump(
-                        target=true_label,
-                        cond=fwd_cond,
-                        a=left_val,
-                        b=right_val,
-                        loc=loc,
-                    )
-                )
-                self.instructions.append(
-                    IRJump(
-                        target=false_label,
-                        cond="always",
-                        a="0",
-                        b="0",
-                        loc=loc,
-                    )
-                )
+            left_val = self._compile_compare_operand(test.left)
+            right_val = self._compile_compare_operand(test.comparators[0])
+            self._emit_compare_jump(
+                cmp_cls,
+                left_val,
+                right_val,
+                true_label=true_label,
+                false_label=false_label,
+                loc=loc,
+                error_node=test,
+            )
             return
 
         # 5. General truthiness expression (e.g. if x:)
