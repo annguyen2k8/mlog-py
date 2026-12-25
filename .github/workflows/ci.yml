@@ -82,19 +82,52 @@ jobs:
           if [ "$TEST_EXIT" -ne 0 ]; then
             exit "$TEST_EXIT"
           fi
-          python -c "
-          import pathlib, re, sys
-          text = pathlib.Path(sys.argv[1]).read_text(encoding='utf-8', errors='replace')
-          m = re.findall(r'Completed in .* \| Ran: (\d+) \| Passed: (\d+) \| Skipped: (\d+) \| Failures: (\d+) \| Errors: (\d+)', text)
-          assert m, 'Could not parse run_tests.py --fast summary line'
+          python - "$LOG_FILE" <<'PY'
+          import pathlib
+          import re
+          import sys
+          import unittest
+
+          from tests.test_mirror_parity import TestMirrorParity
+
+          text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+          m = re.findall(
+              r"Completed in .* \| Ran: (\d+) \| Passed: (\d+) \| Skipped: (\d+) \| Failures: (\d+) \| Errors: (\d+)",
+              text,
+          )
+          assert m, "Could not parse run_tests.py --fast summary line"
           ran, passed, skipped, failures, errors = (int(x) for x in m[-1])
           assert ran > 0 and failures == 0 and errors == 0, m[-1]
-          assert 'tests.test_mirror_parity' in text, 'Mirror parity suite did not run!'
-          skipped_lines = [l for l in text.splitlines() if '... skipped ' in l]
-          bad_skips = [l for l in skipped_lines if re.search(r'mindustry|jvm|logicids', l, re.I)]
-          assert not bad_skips, f'Mindustry-dependent test(s) leaked into --fast: {bad_skips}'
-          print(f'Verified --fast hygiene: {passed}/{ran} passed, {skipped} non-Mindustry skipped.')
-          " "$LOG_FILE"
+
+          expected_parity = set(
+              unittest.defaultTestLoader.getTestCaseNames(TestMirrorParity)
+          )
+          assert expected_parity, "No mirror parity tests defined!"
+          parity_passed = set(
+              re.findall(
+                  r"^(test_\w+) \((?:[\w.]+\.)?test_mirror_parity\.TestMirrorParity(?:\.\1)?\)(?:\n[^\n]*)? \.\.\. ok$",
+                  text,
+                  re.MULTILINE,
+              )
+          )
+          missing_parity = sorted(expected_parity - parity_passed)
+          assert not missing_parity, (
+              f"Mirror parity test(s) did not pass: {missing_parity}"
+          )
+
+          skipped_lines = [line for line in text.splitlines() if "... skipped " in line]
+          bad_skips = [
+              line
+              for line in skipped_lines
+              if re.search(r"mindustry|jvm|logicids|java|javac", line, re.I)
+          ]
+          assert not bad_skips, f"Mindustry-dependent test(s) leaked into --fast: {bad_skips}"
+          print(
+              f"Verified --fast hygiene: {passed}/{ran} passed "
+              f"({len(parity_passed)}/{len(expected_parity)} mirror parity), "
+              f"{skipped} non-Mindustry skipped."
+          )
+          PY
 
       - name: Build wheel and sdist and verify clean installation
         run: |
