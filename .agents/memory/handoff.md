@@ -3,31 +3,31 @@
 - **Updated**: 2026-12-25
 - **Agent**: Antigravity / Gemini Helium (High)
 - **Status**: done
-- **Goal**: Milestone B9 — Controlled Git integration (`C1`–`C6`), push to `origin/main`, remote CI verification/fixes, and Python `>=3.11` support-policy migration (`3.11`–`3.14` supported; `3.9`/`3.10` dropped; `3.15` deferred/unsupported).
+- **Goal**: Milestone B10 — Finalize and push B9 handoffs, then prepare `mlog-py` `v0.11.0` for release (version bump, changelog, release notes, README CI badge/links, optional Ruff/`isort` CI integration, `v160.9` dispatch readiness, full validation) without tagging, releasing, or publishing yet.
 
 ## Done
 
-- Preserved original `4` commits verbatim: `9adc855`, `ed475b8`, `f3218e0`, `b8b6b8a`.
-- Created and pushed all `6` planned B8 commits with exact hunk-split staging (`git apply --cached`): `9024c39` (`C1`), `64c9eeb` (`C2`), `0e70f01` (`C3`, `95` files), `874d420` (`C4`, `129` files), `78c71b2` (`C5`, `6` files, `2,235/2,235`), `8e1ef77` (`C6`, `17` files).
-- Fixed CI workflow parse error (`${{ runner.temp }}` in job-level `env:`) in `a15ffb7` (unblocked `ci.yml` and `mindustry-v160-9.yml`).
-- Migrated support policy to `requires-python = ">=3.11"` (`f72f094`, `40` files, `+145/-588`): `py311` Ruff/`isort`, dropped `PYI034` & `FA100` ignores, removed `_SLOTS_KWARGS`, `hasattr(ast, "Match"|"TryStar"|"unparse")`, and filesystem stdlib fallback (`sys.stdlib_module_names`), adopted `typing.Self` & `collections.abc.Callable`, declared narrowed `mod_sdata3`, updated compatibility tests/docs.
-- Guarded `ast.DictComp.value` in `de0be2d` (sound guard caught by `3.15.3` CI run `51765132433`).
-- Restricted official matrix/classifiers/docs to Python `3.11`–`3.14` only in `3e09e67` (Python `3.15` deferred/unsupported).
-- Wrote `docs/MILESTONE_B9_GIT_INTEGRATION.md` and updated `docs/HANDOFF.md` & `.agents/memory/handoff.md` (left uncommitted for review).
+- Phase 1: Verified `docs/MILESTONE_B9_GIT_INTEGRATION.md`, `docs/HANDOFF.md`, and `.agents/memory/handoff.md` against `3e09e67` and CI run `51765670974` (`5/5` green), ran `git diff --cached --check` and `tests.test_agent_memory` (`6/6 OK`), committed as `4f78e1f`, and pushed to `origin/main`.
+- Phase 2: Bumped version `0.10.0` -> `0.11.0` in `pyproject.toml`, `mlog/__init__.py`, `src/mlog.py`, and `tests/test_packaging_and_wheel.py`.
+- Finalized `CHANGELOG.md` `[0.11.0] - 2026-12-25`, created `docs/RELEASE_NOTES_0.11.0.md`, updated `README.md` (`ci.yml` badge, chained-comparison summary, `0.11.0` release notes link).
+- Added `ruff>=0.17.6,<0.18` and `isort>=9.0.2,<10` to `requirements-dev.txt` and added a dedicated `lint` job to `.github/workflows/ci.yml`.
+- Verified `mindustry-v160-9.yml` (active, ID `467872101`) is ready for manual `workflow_dispatch`.
+- Wrote `docs/MILESTONE_B10_RELEASE_PREPARATION.md` and updated `docs/HANDOFF.md` & `.agents/memory/handoff.md`.
+- Release boundary respected: no `v0.11.0` tag, GitHub Release, PyPI publish, or artifact upload performed.
 
 ## Next
 
-1. Review and commit `docs/MILESTONE_B9_GIT_INTEGRATION.md`, `docs/HANDOFF.md`, and `.agents/memory/handoff.md`.
-2. Prepare `v0.11.0` release in a separate milestone (bump from published `0.10.0`, finalize `CHANGELOG.md`, add `docs/RELEASE_NOTES_0.11.0.md`, update `README.md` CI run link to `51765670974`, delete stale gitignored `dist/mlog_py-0.8.0-py3-none-any.whl`).
-3. Optionally wire Ruff/`isort` into `.github/workflows/ci.yml` & `requirements-dev.txt` and manually dispatch `mindustry-v160-9.yml`.
+1. Confirm remote CI (`lint`, `Python 3.11`–`3.14`, `Mindustry v160.7 JVM`) passes on the pushed B10 release-preparation commit.
+2. Delete stale gitignored `dist/mlog_py-0.8.0-py3-none-any.whl` before any local build.
+3. In the release execution milestone, tag `v0.11.0`, push tag, and publish the GitHub Release with `docs/RELEASE_NOTES_0.11.0.md` (triggering `.github/workflows/publish.yml` with `twine`, `check-wheel-contents`, and PyPI OIDC).
+4. Optionally dispatch `mindustry-v160-9.yml` manually to verify experimental `v160.9` end-to-end.
 
 ## Blocked
 
 - none.
-- Deferred / known limits: Python `3.15` deferred/unsupported pending full toolchain & build-backend verification; Ruff `UP007` (`224`) & `UP045` (`1,326`) ignored for a separate typing-style follow-up; pre-existing B7/B8 minor items unchanged (`B017` `message`/`cutscene`, historical doc citation drift, `typing.*` in `metadata.py` stub templates, `in`/`not in` rejected, `0 / 0 -> null` on `v160.7`).
+- Notes / deferred: Python `3.15` deferred/unsupported; Ruff `UP007`/`UP045` deferred; `twine` and `check-wheel-contents` run in `publish.yml` (not installed locally); stale gitignored `dist/mlog_py-0.8.0-py3-none-any.whl` untouched; `mindustry-v160-9.yml` not yet dispatched end-to-end; pre-existing B7/B8 minor items unchanged.
 
 ## Verification
 
-- Remote CI run **`51765670974`** on `3e09e67` (`origin/main`): **`5/5` GREEN** — `Mindustry v160.7 JVM` (`30s`, `735/735`, `9` Arc JARs `7445105cd2`), Python `3.11.18` / `3.12.16` / `3.13.18` / `3.14.11` (`1488/1498`, `10` env skips, `0` failures, wheel+sdist clean-install OK each).
-- Prior runs: `51763377968`/`51763379452` (workflow parse error fixed in `a15ffb7`), `51763614767` (JVM `735/735` & `3.10`–`3.14` pass; `3.9` failed `mod_sdata3` mypy), `51765132433` (JVM & `3.11`–`3.14` pass; `3.15.3` failed `DictComp.value` fixed in `de0be2d`), `51765501115` (`6/6` pass incl. `3.15`).
-- Local: `ruff check .` (`py311`) exit `0`; `isort --check-only .` (`311`) exit `0`; `git diff --check` exit `0`; `run_tests.py --all` **`2,235/2,235`** (on `C5`) and **`2,233/2,233`** (on `f72f094`, `224.14s`); `tests.test_content_dataflow` `11/11` & `mypy` `0` (on `de0be2d`); `tests.test_milestone_u_compat` `10/10` (on `3e09e67`); wheel metadata `mlog-py 0.10.0 >=3.11 classifiers=3.11..3.14 Requires-Dist=None`; mirror `48/50`; API `150` sorted; stubs `7/7` unchanged; `TEMP_LEAKS=0`; `AGENTS.md` & `../Mindustry` untouched.
+- Local (Phase 3): `ruff check .` exit `0`; `isort --check-only .` exit `0`; `git diff --check` exit `0`; `env -u PYTHONPATH python run_tests.py --all` **`2,233/2,233 PASSED`** (`0` skipped, `454.16s`, incl. Mindustry `v160.7` JVM); Python `3.11` AST `308/308 OK`; mirror parity `48/50` (`entry_eq=True`); public API `150` sorted (`0.11.0`); generated stubs `7/7` SSOT-identical; isolated `0.11.0` wheel (`sha256: 2e27912b...`) & sdist (`sha256: e3400298...`) metadata verified (`>=3.11`, `Requires-Dist: None`, classifiers `3.11`–`3.14` only, zero `src/`) and clean-venv smoke `SMOKE_OK 0.11.0` each.
+- Pre-B10 CI: Run `51765670974` on `3e09e67` passed `5/5` green; post-push CI for B10 commit checked after push.
