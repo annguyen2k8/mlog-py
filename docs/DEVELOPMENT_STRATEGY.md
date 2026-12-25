@@ -8,7 +8,7 @@
 - **Target Engine Baseline**: Mindustry v8 (`v160.7`, pinned in [ADR-006](adr/0006-mindustry-baseline-policy.md))
 - **Python Support Policy**: `requires-python = ">=3.11"` (CI-verified `3.11`–`3.14`; `3.15` deferred/unsupported)
 - **Next Release Version**: **Unassigned** (SemVer will be chosen strictly from actual merged branches at release time)
-- **Blueprint Status**: Gate 0 **`PASS`** (`P0-1` integrated); **20 remaining workstreams** (`1` P0, `9` P1, `6` P2, `4` P3 deferred) + `5` rejected anti-goals. **Next milestone**: **Wave 1** (remaining 5 parallel streams → `IC-1`).
+- **Blueprint Status**: Gate 0 **`PASS`** (`P0-1` integrated at `66f38c9`); **Wave 1 Implemented & Pushed** (`P1-2`, `P0-2`, `P1-3`, `P2-3A`, `P2-5` ready for IC-1 review; `main` unchanged at `cbbe6ca`); **15 remaining active/deferred workstreams** (`7` P1, `4` P2, `4` P3 deferred) + `5` rejected anti-goals. **Next gate**: **`IC-1`** (mandatory independent review of `P2-3A` + CI/review integration of Wave 1 before Wave 2).
 
 ---
 
@@ -122,10 +122,10 @@ The Milestone 2 (B2) report stated both that:
 | ID | Priority | Proposed Branch | Status | Conflict Zone(s) | Wave | Risk | Review Tier |
 | :--- | :---: | :--- | :--- | :--- | :---: | :---: | :--- |
 | **`P0-1`** | P0 | `fix/messaging-cutscene-validation` | **Merged (`66f38c9` · Gate 0 `PASS`)** | `Z1` | Gate 0 ✅ | Low | **Mandatory ✅** |
-| **`P0-2`** | P0 | `fix/content-exception-narrowing` | Planned | `Z6A` | W1 | Low | Lightweight |
+| **`P0-2`** | P0 | `fix/content-exception-narrowing` | **Implemented & Pushed (`513ab3a` · IC-1 Review)** | `Z6A` | W1 ✅ | Low | Lightweight |
 | **`P1-1`** | P1 | `runtime/vars-queries-token` | Planned | `Z2` (+ 7 stubs) | W2 | Medium | **Mandatory** |
-| **`P1-2`** | P1 | `infra/ci-test-hygiene` | Planned | `Z5` (+ tests) | W1 | Low | Lightweight |
-| **`P1-3`** | P1 | `infra/sdist-packaging-hygiene` | Planned | `Z5` (disjoint) | W1 | Low | Lightweight |
+| **`P1-2`** | P1 | `infra/ci-test-hygiene` | **Implemented & Pushed (`72032d5` · IC-1 Review)** | `Z5` (+ tests) | W1 ✅ | Low | Lightweight |
+| **`P1-3`** | P1 | `infra/sdist-packaging-hygiene` | **Implemented & Pushed (`da7bac0` · IC-1 Review)** | `Z5` (disjoint) | W1 ✅ | Low | Lightweight |
 | **`P1-4A`** | P1 | `compiler/modularize-lowering` | Planned | `Z1`, `Z3` | W3 | Medium | **Mandatory** |
 | **`P1-4B`** | P1 | `infra/modularize-content-dataflow` | Planned | `Z6A`, `Z3` | W3 | Medium | **Mandatory** |
 | **`P1-4C`** | P1 | `decompiler/modularize-structurer` | Planned | `Z6B`, `Z3` | W3 | Medium | **Mandatory** |
@@ -134,10 +134,10 @@ The Milestone 2 (B2) report stated both that:
 | **`P1-6`** | P1 | `fix/world-processor-intrinsic-validation` | Planned *(New)* | `Z1` | W2 | Medium | **Mandatory** |
 | **`P2-1`** | P2 | `infra/pep604-typing-style` | Planned | `Z4` (Solo) | W5 | Low | Lightweight |
 | **`P2-2`** | P2 | `compiler/ergonomics-diagnostics` | Planned | `Z1`, `Z3` | W4 | Low–Med | **Mandatory** |
-| **`P2-3A`** | P2 | `optimizer/liveness-and-defuse` | Planned | `Z7` | W1 | Medium | **Mandatory** |
+| **`P2-3A`** | P2 | `optimizer/liveness-and-defuse` | **Implemented & Pushed (`d33bd6a` · Mandatory Review)** | `Z7` | W1 ✅ | Medium | **Mandatory** |
 | **`P2-3B`** | P2 | `decompiler/roundtrip-cleanup` | Planned | `Z6B` | W2 | Low–Med | **Mandatory** |
 | **`P2-4`** | P2 | `infra/src-mirror-lifecycle` | Planned | `Z3`, `Z4` (tests) | W5 | Low–Med | **Mandatory** *(if ADR)* |
-| **`P2-5`** | P2 | `infra/jvm-harness-cleanup` | Planned | `Z8` | W1 | Low | Lightweight |
+| **`P2-5`** | P2 | `infra/jvm-harness-cleanup` | **Implemented & Pushed (`f82d28e` · IC-1 Review)** | `Z8` | W1 ✅ | Low | Lightweight |
 | **`P3-1`** | P3 | `infra/python-315-support` | **Deferred** | `Z5` | Post-W5 | Medium | **Mandatory** |
 | **`P3-2`** | P3 | `runtime/mindustry-v160-9-promotion` | **Deferred** | `Z2`, `Z5`, `Z8` | Post-W5 | High | **Mandatory** |
 | **`P3-3`** | P3 | `compiler/recursive-functions-stack` | **Deferred** | `Z1`, `Z6B` | Post-W5 | High | **Mandatory** |
@@ -866,11 +866,11 @@ flowchart TD
 
 **Canonical Merge Sequence (17 Active Branches)**:
 1. ~~`P0-1` (`fix/messaging-cutscene-validation`)~~ — **MERGED** at `66f38c9` (Gate 0 review `PASS` at `55124bf`)
-2. `P1-2` (`infra/ci-test-hygiene`) *(lands automated mirror-parity gate early!)*
-3. `P0-2` (`fix/content-exception-narrowing`)
-4. `P1-3` (`infra/sdist-packaging-hygiene`)
-5. `P2-3A` (`optimizer/liveness-and-defuse`)
-6. `P2-5` (`infra/jvm-harness-cleanup`) → **`[IC-1]`**
+2. `P1-2` (`infra/ci-test-hygiene` @ `72032d5`) *(implemented & pushed — lands automated mirror-parity gate early!)*
+3. `P0-2` (`fix/content-exception-narrowing` @ `513ab3a`) *(implemented & pushed)*
+4. `P1-3` (`infra/sdist-packaging-hygiene` @ `da7bac0`) *(implemented & pushed)*
+5. `P2-3A` (`optimizer/liveness-and-defuse` @ `d33bd6a`) *(implemented & pushed — mandatory independent review pending)*
+6. `P2-5` (`infra/jvm-harness-cleanup` @ `f82d28e`) *(implemented & pushed)* → **`[IC-1]`**
 7. `P1-6` (`fix/world-processor-intrinsic-validation`)
 8. `P1-1` (`runtime/vars-queries-token`)
 9. `P2-3B` (`decompiler/roundtrip-cleanup`) → **`[IC-2]`**
@@ -921,7 +921,7 @@ flowchart TD
 | :---: | :--- | :---: | :--- |
 | **D1** | **`BaseRegistry` `@`-prefix normalization on non-`@` enum registries** | `P0-1` (Gate 0 **`PASS`**) | **Decided (Non-blocking):** Retain uniform repo-wide `@`-stripping (`message("@announce")` → `message announce ...`) for backward compatibility across `28` registries. Optional future cleanup for `@`-prefix case/snake asymmetry + contract tests. |
 | **D2** | **Authorization to regenerate the `7` protected `.pyi` stubs** | `P1-1` (Wave 2) | Required before running `python3 -m mlog.metadata` for `Vars.queries` (stub edits are protected by project invariants). |
-| **D3** | **Manual `workflow_dispatch` execution of `mindustry-v160-9.yml`** | `P1-2` (Wave 1) | Requires GitHub Actions dispatch permission to verify the experimental `v160.9` workflow end-to-end. |
+| **D3** | **Manual `workflow_dispatch` execution of `mindustry-v160-9.yml`** | `P1-2` (Wave 1) | **Verified (`PASS`):** Dispatched on `main` (run `51799144754`), completed with conclusion `success`. |
 | **D4** | **Disposition of `14` private `_XCallable` exports in `mlog/__all__`** | `P2-2` (Wave 4) | **(Recommended)** Keep in `__all__` on `0.x` (or emit deprecation note) to preserve `test_public_api_contracts.py` & SemVer stability; remove only with explicit breaking/minor-policy sign-off. |
 | **D5** | **Future retirement of physical duplicated `src/*.py` mirror files** | `P2-4` (Wave 5 ADR) | Preserve byte-for-byte mirror parity throughout Waves 1–5; evaluate `ADR-007` (`Proposed`) separately before ever deleting physical `src/*.py` copies. |
 | **D6** | **Optional stub-template modernization (`typing.Dict`/`List`/`Tuple`)** | `P2-1` (Wave 5) | **(Recommended)** Keep out of `P2-1` solo style commit so `7` protected `.pyi` stubs have `0` diffs; bundle with a future stub-regeneration branch (`P1-1` or `P3-2`) only if approved. |

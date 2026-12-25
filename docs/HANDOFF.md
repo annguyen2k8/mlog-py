@@ -1,73 +1,59 @@
-# Handoff: Milestone 4 — Gate 0 Integration of P0-1 (B2)
+# Handoff: Milestone 5 — Wave 1 Implementation (IC-1 Ready)
 
 - **Updated**: 2026-12-25
-- **Agent**: Antigravity / Gemini 4 Helium (High)
-- **Active Branch**: `main` (reconciled from `36da83e0839585ca2f89614bf6aa10fae361f29d`)
-- **Review Report Commit**: `55124bfd9c82eed585e4b5aedb0601f3db9f000e` ([`docs/GATE0_B2_INDEPENDENT_REVIEW.md`](GATE0_B2_INDEPENDENT_REVIEW.md) — Verdict **`PASS`**)
-- **Integrated Feature Branch (Milestone 2 / B2 / `P0-1`)**: `fix/messaging-cutscene-validation` (`5bb71186d5a1c6be6213bae9c10f84dcd37ab3cd`) — **merged into `main` at `66f38c92057b33fcde3837ed76eaebe56cd42f44`** (full B2 history preserved)
-- **Status**: **done** (Milestone 4 complete — `P0-1` integrated, verified, docs reconciled; ready for Wave 1)
+- **Agent**: Antigravity / Gemini 4 Neon (High)
+- **Base Branch (`main`)**: Strictly unchanged at `cbbe6ca65e9938c17721fbff85ace142e099a7bc` (synchronized with `origin/main`)
+- **Handoff Tracking Branch**: `docs/wave1-ic1-handoff` (branched from `cbbe6ca`)
+- **Status**: **ready-for-review** (all 5 Wave 1 branches implemented, verified, and pushed; stopped at IC-1 readiness — no branches merged, Wave 2 not started)
 - **Published Baseline**: `v0.11.0` (annotated tag `79cf0e6` → commit `e65aac6`)
 - **Mindustry Baseline**: `v160.7` (`17012d61d`, `archash=7445105cd2`, `lz4-java:1.10.2`; [ADR-006](adr/0006-mindustry-baseline-policy.md))
 
 ---
 
-## 1. Completed Scope (Milestone 4 — Gate 0 Integration)
+## 1. Execution Order, Disjointness Verification & Branch Inventory
 
-- **Verified starting state**: Confirmed `main` and `origin/main` at `36da83e0839585ca2f89614bf6aa10fae361f29d`, B2 (`fix/messaging-cutscene-validation`) at `5bb71186d5a1c6be6213bae9c10f84dcd37ab3cd`, untracked `docs/GATE0_B2_INDEPENDENT_REVIEW.md` (`PASS`), and untouched `../Mindustry` (`17012d61d9e4c3cbd9820d87e81c24495486ac53`) and `AGENTS.md`.
-- **Preserved Gate 0 independent review report**: Committed [`docs/GATE0_B2_INDEPENDENT_REVIEW.md`](GATE0_B2_INDEPENDENT_REVIEW.md) on `main` at `55124bfd9c82eed585e4b5aedb0601f3db9f000e`.
-- **Merged B2 with `--no-ff` preserving history**: Merged `5bb71186d5a1c6be6213bae9c10f84dcd37ab3cd` into `main` at `66f38c92057b33fcde3837ed76eaebe56cd42f44`, integrating:
-  - Shared `Compiler._validate_static_enum_arg(...)` and compile-time validation for `message()` types and `cutscene()` actions in `mlog/compiler.py` (mirrored byte-for-byte in `src/compiler.py`).
-  - Replacement of both masked `# noqa: B017` assertions in `tests/test_tier4_messaging_and_cutscene.py` with `compile_py(...)` + `CompileError` assertions.
-  - Pure-Python regression suite `tests/test_messaging_and_cutscene_validation.py` (`21` tests).
-- **Resolved expected docs-only conflicts**: Reconciled `docs/HANDOFF.md` and `.agents/memory/handoff.md`, retaining Milestone 3's planning blueprint/DAG/`D1`–`D6` context (incl. `@announce`/`@pan` root-cause resolution) alongside B2's verified implementation and Gate 0 `PASS` details.
-- **Reconciled roadmap & tracking docs**: Updated [`docs/DEVELOPMENT_STRATEGY.md`](DEVELOPMENT_STRATEGY.md), `docs/HANDOFF.md`, and `.agents/memory/handoff.md` with Gate 0 `PASS`, `66f38c9` merge commit, all remaining Medium/Low pre-existing findings mapped to assigned workstreams, and updated Wave 1 dependency graph.
+Before implementation, `docs/HANDOFF.md`, `.agents/memory/handoff.md`, and [`docs/DEVELOPMENT_STRATEGY.md`](DEVELOPMENT_STRATEGY.md) were reconciled against `main` (`cbbe6ca65e9938c17721fbff85ace142e099a7bc`). Pairwise file ownership across all 5 workstreams was verified as **100% file-disjoint** (`0` overlapping files across `28` total touched files). Because implementation executed in a single working tree by Gemini 4 Neon exclusively, the 5 independent branches were executed sequentially from `cbbe6ca` in canonical merge order:
 
----
-
-## 2. Exact Next Steps (Next Milestone: Wave 1)
-
-> [!IMPORTANT]
-> Do **not** begin `P0-2` in Milestone 4. Integration stops cleanly on verified `main`.
-
-1. **Wave 1 (5 remaining parallel, file-disjoint streams)** per [`docs/DEVELOPMENT_STRATEGY.md`](DEVELOPMENT_STRATEGY.md) §4:
-   - **`P1-2`** (`infra/ci-test-hygiene`): move `9` Mindustry-dependent tests out of `--fast`, add automated `tests/test_mirror_parity.py`, stabilize `test_linear_scaling_and_memory`, dispatch `mindustry-v160-9.yml` (`D3`).
-   - **`P0-2`** (`fix/content-exception-narrowing`): narrow broad exception catches in `content_cache.py` and `content_analyzer.py`.
-   - **`P1-3`** (`infra/sdist-packaging-hygiene`): remove `src/mlog.pyi` from `MANIFEST.in`, harden `publish.yml`.
-   - **`P2-3A`** (`optimizer/liveness-and-defuse`): bitset liveness & shared def-use in `optimizer.py`.
-   - **`P2-5`** (`infra/jvm-harness-cleanup`): deduplicate `appendObservableCoreState()`, reset `GlobalVars.rand`, clean `javac` warnings.
-2. **Gate `IC-1` → Wave 2 (`P1-6`, `P1-1`, `P2-3B`) → `IC-2` → Wave 3 (`P1-4A` → `P1-4B` → `P1-4C`) → `IC-3` → Wave 4 (`P1-5A`, `P2-2` → `P1-5B`) → `IC-4` → Wave 5 (`P2-4` → `P2-1`) → `IC-5`**.
+| Order | ID | Branch | Pushed Commit | Files | Full Suite (`--all`) | Review Gate |
+| :---: | :---: | :--- | :--- | :---: | :--- | :--- |
+| 1 | **`P1-2`** | `infra/ci-test-hygiene` | `72032d545d5edb698daa5c8250296d1d122425e3` | 12 | `2,259/2,259` (`0` skips) | CI + Lightweight |
+| 2 | **`P0-2`** | `fix/content-exception-narrowing` | `513ab3a6428365bf2f8c099929638108be24f941` | 6 | `2,259/2,259` (`0` skips) | CI + Lightweight |
+| 3 | **`P1-3`** | `infra/sdist-packaging-hygiene` | `da7bac0855e2e721b180d890ff25d2680138b979` | 3 | `2,257/2,257` (`0` skips) | CI + Lightweight |
+| 4 | **`P2-3A`** | `optimizer/liveness-and-defuse` | `d33bd6a2e7e9c930beb748cee46b3e4ff4d39861` | 4 | `2,258/2,258` (`0` skips) | **Mandatory Independent Review** |
+| 5 | **`P2-5`** | `infra/jvm-harness-cleanup` | `f82d28ed2b4dc6fc0c789fd21be53aa7d263543f` | 3 | `2,258/2,258` (`0` skips) | CI + Lightweight |
 
 ---
 
-## 3. Remaining Pre-Existing Findings (Gate 0 Review) & Decisions
+## 2. Workstream Summaries & Verification Evidence
 
-| Severity | Finding | Assigned Workstream |
-| :---: | :--- | :--- |
-| **Medium** | `BaseRegistry` `@`-prefix case/snake asymmetry (`mlog/mlog_registry.py:72-87`: `"@announce"`/`"@getHud"` accepted, `"@ANNOUNCE"`/`"@get_hud"` rejected) | **`D1` / Optional registry polish** (retain uniform normalization now; optionally align + test in `P1-6` or future PR) |
-| **Medium** | `parser.py` vs `compiler.py` keyword-argument mismatch on `message()` (`mlog/parser.py:333` omits `"message"` from `_INTRINSICS_WITH_KEYWORDS`; `tests/test_messaging_and_cutscene_validation.py:232-235` bypassed `parser.py`; `tests/test_p2_ergonomics.py:317-324` expects `CompileError`) | **`P2-2`** (`compiler/ergonomics-diagnostics`) |
-| **Low** | `raw(...)` escape-hatch edge cases in `_validate_static_enum_arg` (`mlog/compiler.py:2021-2029`), missing `cutscene` shadowed-`raw` test, missing `@`-prefix contract tests | **`P1-6`** (`fix/world-processor-intrinsic-validation`) |
-| **Low** | `cutscene`/`message` multi-destination / non-query assignment quirks (`mlog/compiler.py:3763-3782, 3796-3827`) | **`P2-2`** (`compiler/ergonomics-diagnostics`) |
-| **Low** | Decompiler round-trip edge cases (`mlog/decompiler/structured_ir.py:570-604` invalid `get_hud`/`set_hud` accepted; `mlog/decompiler/semantics.py:198-206` `defined_variables` overrides `KEYWORD_OR_ENUM`) | **`P2-3B`** (`decompiler/roundtrip-cleanup`) |
-| **Info** | Remaining sibling World Processor opcodes (`setmarker`, `effect`, `makemarker` static-only; `status`, `weathersense`, `weatherset` variable-capable) | **`P1-6`** (`fix/world-processor-intrinsic-validation`) |
+### 2.1 `P1-2` — CI/Test Hygiene (`infra/ci-test-hygiene` @ `72032d5`)
+- **Changes**: Extracted all `9` Mindustry-dependent tests out of `tests/test_block_array.py`, `tests/test_local_array.py`, `tests/test_unified_array.py`, `tests/test_p5_remediation.py`, `tests/test_int_enum.py`, and `tests/test_content_api.py` into `tests/test_beta_arrays_jvm.py` (`5` tests) and `tests/test_misc_mindustry_jvm.py` (`4` tests, with `logicids.dat` resolving `MINDUSTRY_ASSETS_PATH` / `mindustry_discovery` / sibling checkout) registered in `run_tests.py`; added `tests/test_mirror_parity.py` (`5` tests covering file inventory, `48/50` common byte-parity, `mlog/__init__.py == src/mlog.py`, `7` protected stubs, and `src._SUBMODULES`/`_DECOMP_SUBMODULES` identity); stabilized `tests/test_corpus_hardening.py::test_linear_scaling_and_memory` (warm-up + separate `tracemalloc` + 5-trial median); hardened `.github/workflows/ci.yml` `--fast` step to verify `tests.test_mirror_parity` ran and `0` Mindustry skips occurred.
+- **Decision `D3` Completed**: Triggered manual `workflow_dispatch` on `.github/workflows/mindustry-v160-9.yml` (run `51799144754`) — **`completed` / `success`**.
+- **Validation**: `ruff check .` (`0.17.6`, exit `0`), `isort --check-only .` (`9.0.2`, exit `0`), simulated no-Mindustry `--fast` `1,515/1,515` (`0` skips), `--jvm` `744/744` (`0` skips), `--all` `2,259/2,259` (`0` skips), `PYTHONDEVMODE=1` focused `33/33` OK.
 
-**Active Decisions (`D1`–`D6`)**:
-- **D1** *(Decided in Gate 0)*: Retain `BaseRegistry` `@`-prefix normalization on non-`@` enum registries (non-blocking; `0` collisions across all `28` registries).
-- **D2**: Authorize regenerating the `7` protected `.pyi` stubs before `P1-1`.
-- **D3**: Trigger manual `workflow_dispatch` on `.github/workflows/mindustry-v160-9.yml` during `P1-2`.
-- **D4**: Confirm retaining (or deprecating) the `14` private `_XCallable` exports in `mlog/__all__` before `P2-2`.
-- **D5**: Keep physical `src/*.py` mirror parity intact until `ADR-007` (`P2-4`) is reviewed and approved.
-- **D6**: Keep `mlog/metadata.py` stub-template modernization out of `P2-1` solo style barrier commit.
+### 2.2 `P0-2` — Content Exception Narrowing (`fix/content-exception-narrowing` @ `513ab3a`)
+- **Changes**: Narrowed all `6` `# noqa: BLE001` catches in `mlog/content_cache.py` (mirrored byte-for-byte to `src/content_cache.py`) to `(OSError, ValueError, RecursionError)` (JSON index load/rebuild, with `unlink()` strictly `OSError` and no double-unlink), `(sqlite3.DatabaseError, ValueError, RecursionError)` (SQLite entry/snapshot reads), and `(ValueError, RecursionError)` (analysis/validation deserialization). Split all `4` `analyze_project` catches in `mlog/content_analyzer.py` (mirrored to `src/content_analyzer.py`) into `_PARSE_ERRORS = (SyntaxError, UnicodeDecodeError, ValueError, RecursionError, MlogParseError)` (`reason="parse_error"`) vs isolated unexpected analyzer failures (`reason="analysis_error"`). Added `5` regression tests in `tests/test_content_cache.py` and `tests/test_project_analyzer.py`.
+- **Validation**: `ruff check .` (exit `0`), `isort --check-only .` (exit `0`), `mypy --no-native-parser --explicit-package-bases --follow-imports=silent mlog/content_cache.py mlog/content_analyzer.py mlog/content_validator.py` (`0` errors), `PYTHONDEVMODE=1` focused `72/72` OK, `--all` `2,259/2,259` (`0` skips).
+
+### 2.3 `P1-3` — Sdist Packaging Hygiene (`infra/sdist-packaging-hygiene` @ `da7bac0`)
+- **Changes**: Removed `include src/mlog.pyi` from `MANIFEST.in` and added `include CHANGELOG.md` + `prune src` (preventing stale `egg-info/SOURCES.txt` leakage even on dirty dev machines); updated `.github/workflows/publish.yml` with release-tag/version parity check, sdist content audit, and independent wheel + sdist clean-venv smoke tests; expanded `tests/test_packaging_and_wheel.py` with independent sdist build/install smoke tests, sdist content hygiene (`0` `src/` entries), and cross-artifact version consistency checks.
+- **Validation**: `ruff check .` (exit `0`), `isort --check-only .` (exit `0`), `PYTHONDEVMODE=1` `test_packaging_and_wheel` + `test_imports_and_stub` `31/31` OK (including Pyright wheel verification), `--all` `2,257/2,257` (`0` skips).
+
+### 2.4 `P2-3A` — Optimizer Liveness & Def-Use (`optimizer/liveness-and-defuse` @ `d33bd6a`)
+- **Changes**: Implemented arbitrary-precision integer bitset liveness & interference analysis (`_BitsetLiveness`, `_build_compact_cfg`, `_analyze_liveness_bitsets`, `_decode_bitmask`), O(1) lowest-zero-bit graph coloring in `TempRegisterReusePass`, and shared single-pass `_IRDefUseInfo` (`_build_ir_def_use`) with strict invalidation on any Phase-1 mutation in `mlog/optimizer.py` (mirrored to `src/optimizer.py`). Preserved `optimize=False` default and full `analyze_liveness()` / `IRBasicBlock` / `LivenessResult` public API contracts. Added `TestBitsetLivenessAndSharedDefUse` (`4` proof-oriented test methods) in `tests/test_ir_optimizer.py` and the independent review dossier `docs/P2_3A_INDEPENDENT_REVIEW_PACKAGE.md` on the branch.
+- **Validation**: `ruff check .` (exit `0`), `isort --check-only .` (exit `0`), `mypy` on `mlog/optimizer.py` `206` errors (down from `217`, `-11`), interleaved head-to-head vs `main`: `20/20` byte-identical IR & liveness (`-18.7%` to `-25.9%` branch/loop speedups, `-11.7%` total), **`165/165`** JVM differential checks (`test_milestone_r_jvm` + `test_milestone_s_jvm`), `20/20` `benchmark_compiler.py --jvm` (`eq=True`), `PYTHONDEVMODE=1` focused `85/85` OK, `--all` `2,258/2,258` (`0` skips).
+
+### 2.5 `P2-5` — JVM Harness Cleanup (`infra/jvm-harness-cleanup` @ `f82d28e`)
+- **Changes**: Deduplicated observable core state & variable serialization in `tools/harness/MindustryHarness.java` (`appendObservableNonVarState` / `appendObservableVars`), deterministically seeded `GlobalVars.rand` (`0x5EED1607L`) on `resetWorld()`/`initEnvironment()`, eliminated all `3` `sun.misc.Unsafe` `javac` warnings (standard reflection) and the unchecked `Seq[]` note (`newUnitSeqArray`). Added missing-runtime/compile-failure tests in `tests/test_harness_classpath.py` and deterministic `op rand` + zero-warning `javac -Xlint:unchecked` tests in `tests/test_tier3_runtime.py`.
+- **Validation**: `python3 tools/build_harness.py --test` exit `0` (`0` `javac` warnings, `0` unchecked notes), `ruff check .` (exit `0`), `isort --check-only .` (exit `0`), `PYTHONDEVMODE=1` focused `149/149` OK, `--jvm` `737/737` (`0` skips), `--all` `2,258/2,258` (`0` skips).
 
 ---
 
-## 4. Verification Summary (Merged `main` Checkout)
+## 3. Protected Invariants & Next Steps (IC-1 Gate)
 
-- **`python3 run_tests.py --all`**: exit `0` — **`Ran: 2254 | Passed: 2254 | Skipped: 0 | Failures: 0 | Errors: 0`** (`246.88s`, stderr `3,680` bytes, `0` warnings).
-- **`PYTHONDEVMODE=1 python3 run_tests.py --all`**: exit `0` — **`Ran: 2254 | Passed: 2254 | Skipped: 0 | Failures: 0 | Errors: 0`** (`217.92s`, stderr `3,680` bytes, **`0` warnings** across all warning classes).
-- **`ruff check .`**: exit `0` (`All checks passed!`).
-- **`isort --check-only .`**: exit `0` (`Skipped 12 files`).
-- **`python3 -m unittest tests.test_agent_memory -v`**: exit `0` (`6/6` OK, `0.005s`).
-- **Mirror parity**: `mlog/compiler.py == src/compiler.py`, `mlog/__init__.py == src/mlog.py`, `48/50` common `.py`/`.pyi` pairs identical (`diffs=['__init__.py', 'mlog.py']`).
-- **Protected generated stubs (`7` `.pyi` files)**: `0` diffs from `36da83e`; all mirror pairs byte-identical.
-- **Markdown links**: `20/20` relative links across `docs/DEVELOPMENT_STRATEGY.md`, `docs/HANDOFF.md`, `.agents/memory/handoff.md`, and `docs/GATE0_B2_INDEPENDENT_REVIEW.md` resolved (`0` broken).
-- **Protected external/rule files**: `AGENTS.md` untouched (`0` diffs); `../Mindustry` clean at `17012d61d9e4c3cbd9820d87e81c24495486ac53`.
+- **Protected files**: All `7` generated `.pyi` stubs, `AGENTS.md`, and `../Mindustry` (`17012d61d`) have `0` diffs across all 5 branches.
+- **`main` untouched**: `main` and `origin/main` remain at `cbbe6ca65e9938c17721fbff85ace142e099a7bc`.
+- **Next Steps**:
+  1. Execute **mandatory independent review** of `P2-3A` (`optimizer/liveness-and-defuse` @ `d33bd6a`, dossier `docs/P2_3A_INDEPENDENT_REVIEW_PACKAGE.md`).
+  2. Complete CI & lightweight review checks for `P1-2`, `P0-2`, `P1-3`, and `P2-5`.
+  3. After all review gates pass, merge in canonical order (`P1-2` → `P0-2` → `P1-3` → `P2-3A` → `P2-5`), reconcile docs on `main`, and verify `IC-1` before starting Wave 2 (`P1-6`, `P1-1`, `P2-3B`).
