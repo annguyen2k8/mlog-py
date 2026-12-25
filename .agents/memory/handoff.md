@@ -1,34 +1,32 @@
 # Task handoff
 
 - **Updated**: 2026-12-25
-- **Agent**: Antigravity / Gemini 4 Helium (High)
-- **Status**: done
-- **Goal**: Milestone 4 — Gate 0 integration of `P0-1` (B2, `fix/messaging-cutscene-validation` at `5bb71186d5a1c6be6213bae9c10f84dcd37ab3cd`) into `main`, preserving `docs/GATE0_B2_INDEPENDENT_REVIEW.md` (`55124bfd9c82eed585e4b5aedb0601f3db9f000e`), reconciling docs, validating `main`, and pushing.
+- **Agent**: Antigravity / Gemini 4 Neon (High)
+- **Status**: ready-for-review
+- **Goal**: Milestone 7 — `R1` Unicode Temporary Name Remediation on `optimizer/liveness-and-defuse` (on top of `d0f3a853c70dc106ab5539fde31c07dc9af1b7c9`, base `cbbe6ca65e9938c17721fbff85ace142e099a7bc`). Resolve `R1` from `docs/P2_3A_REMEDIATION_INDEPENDENT_REVIEW.md`, document `R2` limitation and `R3` coverage backlog, preserve `F1`–`F5`, and push for targeted independent review.
 
 ## Done
 
-- Verified starting state: `main` and `origin/main` at `36da83e0839585ca2f89614bf6aa10fae361f29d`, B2 at `5bb71186d5a1c6be6213bae9c10f84dcd37ab3cd`, Gate 0 review `PASS` (`docs/GATE0_B2_INDEPENDENT_REVIEW.md`), `../Mindustry` (`17012d61d`) and `AGENTS.md` untouched.
-- Committed `docs/GATE0_B2_INDEPENDENT_REVIEW.md` on `main` at `55124bfd9c82eed585e4b5aedb0601f3db9f000e`.
-- Merged `fix/messaging-cutscene-validation` (`5bb71186d5a1c6be6213bae9c10f84dcd37ab3cd`) with `--no-ff` preserving full B2 history at `66f38c92057b33fcde3837ed76eaebe56cd42f44` (`Compiler._validate_static_enum_arg(...)`, `message()`/`cutscene()` validation, `tests/test_messaging_and_cutscene_validation.py`, fixed `tests/test_tier4_messaging_and_cutscene.py`).
-- Resolved expected conflicts in `docs/HANDOFF.md` and `.agents/memory/handoff.md`, retaining Milestone 3's blueprint/DAG/`D1`–`D6` context and B2's verified implementation & Gate 0 `PASS` record.
-- Reconciled `docs/DEVELOPMENT_STRATEGY.md`, `docs/HANDOFF.md`, and `.agents/memory/handoff.md` with Gate 0 `PASS`, merge commit `66f38c9`, all remaining Medium/Low pre-existing findings mapped to assigned workstreams (`D1`, `P1-6`, `P2-2`, `P2-3B`), and updated dependency graph showing Wave 1 as the next milestone.
-- Verified full suite (`2,254/2,254` normal & `PYTHONDEVMODE=1`, `0` skips/failures/errors/warnings), `ruff`, `isort`, mirror parity, `7` protected `.pyi` stubs, agent memory tests, and Markdown links; pushed integrated `main` to `origin/main`.
+- **R1 (ASCII decimal suffix guard)**: Updated `_is_compiler_temp` in `mlog/optimizer.py` (lines 151–158, mirrored byte-for-byte to `src/optimizer.py`) to require `suffix.isascii() and suffix.isdigit()`, eliminating the `ValueError` on `IRLabel("__tmp²")` and other non-ASCII digit tokens while keeping all `int(...[5:])` call sites consistent and preserving valid ASCII temps (`__tmp0`, `__tmp12`, `__tmp00`, `__tmp10000000`, `__tmp1000000000`) and the `IRLabel("__tmp0")` collision fix.
+- **R1 regression tests**: Added `TestBitsetLivenessAndSharedDefUse.test_unicode_and_malformed_temp_names_r1` in `tests/test_ir_optimizer.py` covering valid ASCII, leading zeros, large ASCII indices, empty/malformed ASCII suffixes, Unicode superscript/non-ASCII digits (`²`, `³`, `₂`, `٠`, `०`, `０`, `①`) as labels and operands across `analyze_liveness`/`TempRegisterReusePass`/`IROptimizerPipeline`, and `IRLabel("__tmp0")`/`__tmp00` `Emitter` safety.
+- **R2 limitation & R3 backlog**: Documented in `docs/MILESTONE_6_P2_3A_REMEDIATION.md` §7.2–7.3 (`_ir_structural_snapshot` guarantees mutation detection for built-in IR nodes only; custom `__slots__`/mutable-container `IRNode` subclasses deferred; R3 coverage suggestions recorded).
+- **Handoffs & package updated**: Updated `docs/MILESTONE_6_P2_3A_REMEDIATION.md`, `docs/P2_3A_INDEPENDENT_REVIEW_PACKAGE.md`, `docs/HANDOFF.md`, and `.agents/memory/handoff.md`.
 
 ## Next
 
-1. Begin Wave 1 (5 remaining parallel, file-disjoint streams) per `docs/DEVELOPMENT_STRATEGY.md`: `P1-2` (`infra/ci-test-hygiene`), `P0-2` (`fix/content-exception-narrowing`), `P1-3` (`infra/sdist-packaging-hygiene`), `P2-3A` (`optimizer/liveness-and-defuse`), and `P2-5` (`infra/jvm-harness-cleanup`).
-2. Reach `IC-1` before starting Wave 2 (`P1-6`, `P1-1`, `P2-3B`). Do not start `P0-2` in Milestone 4.
+1. **Next gate**: Gemini 4 Helium (High) performs a targeted independent review of `R1` and confirms `F1`–`F5` remain resolved on `optimizer/liveness-and-defuse`.
+2. After approval, integrate Wave 1 branches into `main` in canonical order (`P1-2` -> `P0-2` -> `P1-3` -> `P2-3A` -> `P2-5`) and verify `IC-1` before starting Wave 2.
 
 ## Blocked
 
-- none.
+- Awaiting targeted independent review of the `R1` remediation commit before merging `optimizer/liveness-and-defuse` into `main`.
 
 ## Verification
 
-- `python3 run_tests.py --all`: exit `0` — `2,254/2,254` passed, `0` skipped, `0` failures, `0` errors (`246.88s`, stderr `3,680` bytes, `0` warnings).
-- `PYTHONDEVMODE=1 python3 run_tests.py --all`: exit `0` — `2,254/2,254` passed, `0` skipped, `0` failures, `0` errors (`217.92s`, stderr `3,680` bytes, `0` warnings).
-- `ruff check .`: exit `0` (`All checks passed!`).
-- `isort --check-only .`: exit `0` (`Skipped 12 files`).
-- `python3 -m unittest tests.test_agent_memory -v`: exit `0` (`6/6` OK).
-- Mirror parity: `mlog/compiler.py == src/compiler.py`, `mlog/__init__.py == src/mlog.py`, `48/50` common `.py`/`.pyi` identical; `7` protected `.pyi` stubs `0` diffs from `36da83e`.
-- Markdown links: `20/20` resolved (`0` broken); `AGENTS.md` and `../Mindustry` untouched.
+- Focused optimizer + API + JVM + agent memory (`PYTHONDEVMODE=1`): `97/97` OK (`22.671s`, `0` skips, `0` warnings).
+- Full suite (`python3 run_tests.py --all`): `Ran: 2264 | Passed: 2264 | Skipped: 0 | Failures: 0 | Errors: 0` (`157.09s`).
+- Full suite under `PYTHONDEVMODE=1`: `Ran: 2264 | Passed: 2264 | Skipped: 0 | Failures: 0 | Errors: 0` (`174.04s`).
+- `ruff check .`: exit `0` (`All checks passed!`); `isort --check-only .`: exit `0` (`Skipped 12 files`).
+- Mirror parity: `cmp -s mlog/optimizer.py src/optimizer.py` exit `0`; `common=50 same=48 diffs=['__init__.py', 'mlog.py'] init_eq_src_mlog=True`.
+- Protected `7` `.pyi` stubs + `AGENTS.md`: `0` diff bytes vs `cbbe6ca`; `../Mindustry` clean at `17012d61d9e4c3cbd9820d87e81c24495486ac53`.
+- JVM differential checks: `165/165` (`r_cmp=121`, `s_cmp=43`, `+1 op rand`); `benchmark_compiler.py --jvm`: `20/20` `eq=True`.
