@@ -239,6 +239,76 @@ class TestMilestonePJVM(unittest.TestCase):
                 res = self._assert_trace_roundtrip(mlog, max_steps=400)
                 self.assertTrue(res.rt_trace.halted)
 
+    def test_p2_3b_keyword_collision_and_raw_param_shadowing_jvm(self):
+        """Verify P2-3B static-keyword variable collision and raw-parameter shadowing on JVM."""
+        # 1. World Processor message/cutscene with colliding defined variables
+        world_mlog = (
+            'print "wave2"\n'
+            "set announce 1\n"
+            "message announce 3 @wait\n"
+            "set pan 7\n"
+            "cutscene pan 10 20 0.06 0\n"
+            "stop\n"
+        )
+        py, sm = decompile_with_source_map(world_mlog)
+        ast.parse(py)
+        self.assertEqual(sm.missing_addresses(6, include_coarse=True), [])
+        rt = compile_py(py, allow_functions=True, optimize=False, validate=True).mlog
+        r_orig = run_with_mindustry("#processor: world\n" + world_mlog, max_steps=100)
+        r_rt = run_with_mindustry("#processor: world\n" + rt, max_steps=100)
+        self.assertTrue(r_orig.success, r_orig.message)
+        self.assertTrue(r_rt.success, r_rt.message)
+        self.assertEqual(r_rt.vars.get("announce"), 1.0)
+        self.assertEqual(r_rt.vars.get("pan"), 7.0)
+        self.assertEqual(r_rt.announce_text, r_orig.announce_text)
+
+        # 2. Function with 'raw' parameter register calling raw("@unit") and RAW dependence
+        raw_param_cases = [
+            (
+                "raw_param_multi_call",
+                (
+                    "jump 4 always 0 0\n"
+                    "sensor hp @unit @health\n"
+                    "op add __retval_f hp raw\n"
+                    "set @counter __ret_f\n"
+                    "set raw 10\n"
+                    "set __ret_f 7\n"
+                    "jump 1 always 0 0\n"
+                    "set x __retval_f\n"
+                    "set raw 25\n"
+                    "set __ret_f 11\n"
+                    "jump 1 always 0 0\n"
+                    "set y __retval_f\n"
+                    "stop\n"
+                ),
+                {"raw": 25.0, "x": 10.0, "y": 25.0},
+            ),
+            (
+                "raw_param_with_data_dependence",
+                (
+                    "jump 5 always 0 0\n"
+                    "sensor hp @unit @health\n"
+                    "op add __tmp0 hp raw\n"
+                    "op add __retval_f __tmp0 a\n"
+                    "set @counter __ret_f\n"
+                    "set raw 7\n"
+                    "set a raw\n"
+                    "set raw 10\n"
+                    "set __ret_f 10\n"
+                    "jump 1 always 0 0\n"
+                    "set out __retval_f\n"
+                    "stop\n"
+                ),
+                {"a": 7.0, "raw": 10.0, "out": 17.0},
+            ),
+        ]
+        for label, mlog_case, expected_vars in raw_param_cases:
+            with self.subTest(case=label):
+                res = self._assert_trace_roundtrip(mlog_case, max_steps=200)
+                self.assertTrue(res.rt_trace.halted)
+                for k, v in expected_vars.items():
+                    self.assertEqual(res.rt_trace.final_result.vars.get(k), v)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,6 +5,7 @@ call sites, return paths, parameters, and return values without guessing.
 Guarantees semantic correctness and strict Zero Guessing.
 """
 
+import ast
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -24,6 +25,7 @@ from .semantics import (
     collect_program_defined_variables,
     get_instruction_dest_vars,
     get_instruction_read_vars as sem_get_instruction_read_vars,
+    is_python_keyword,
 )
 from .structured_ir import (
     AssignNode,
@@ -47,6 +49,23 @@ def _has_unstructured_jumps(nodes: list[StructuredNode]) -> bool:
         elif isinstance(n, WhileNode) and _has_unstructured_jumps(n.body):
             return True
     return False
+
+
+def _collect_called_names(fn_def: FunctionDef) -> set[str]:
+    """Return root callable names invoked inside ``fn_def`` (e.g. ``raw``, ``sensor``)."""
+    try:
+        tree = ast.parse(fn_def.to_python(0))
+    except SyntaxError:
+        return set()
+    called: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            cur: ast.AST = node.func
+            while isinstance(cur, ast.Attribute):
+                cur = cur.value
+            if isinstance(cur, ast.Name):
+                called.add(cur.id)
+    return called
 
 
 @dataclass
@@ -150,19 +169,45 @@ class FunctionAnalyzer:
                 instruction_by_address=self.instr_by_addr,
             )
 
-        # Step 3: Decompile and structure each function body
+        # Step 3: Decompile and structure each function body.
+        # If a recovered parameter shadows a callable invoked inside the function
+        # body (e.g. a parameter named ``raw`` shadowing ``raw("@unit")``), keep
+        # that variable unpromoted as a global register so the exact MLog register
+        # semantics and recompilability are preserved without guessing.
+        excluded_params: dict[int, set[str]] = {c.entry_address: set() for c in candidates}
+        max_rounds = max((len(c.parameters) for c in candidates), default=0) + 1
         recovered_functions: list[FunctionDef] = []
         fn_address_ranges: list[tuple[int, int]] = []
         is_fully_structured = True
         unstructured_reasons: list[str] = []
 
-        for cand in candidates:
-            fn_def, fn_structured, fn_reasons = self._reconstruct_function(cand)
-            recovered_functions.append(fn_def)
-            fn_address_ranges.append((cand.entry_address, cand.end_address))
-            if not fn_structured:
-                is_fully_structured = False
-                unstructured_reasons.extend(fn_reasons)
+        for _ in range(max_rounds):
+            recovered_functions = []
+            fn_address_ranges = []
+            is_fully_structured = True
+            unstructured_reasons = []
+            changed = False
+
+            for cand in candidates:
+                fn_def, fn_structured, fn_reasons = self._reconstruct_function(cand)
+                if cand.parameters:
+                    called = _collect_called_names(fn_def)
+                    shadowed = {p for p in cand.parameters if p in called}
+                    if shadowed:
+                        excluded_params[cand.entry_address].update(shadowed)
+                        self._analyze_candidate_parameters_and_returns(
+                            cand,
+                            self._global_reads | excluded_params[cand.entry_address],
+                        )
+                        changed = True
+                recovered_functions.append(fn_def)
+                fn_address_ranges.append((cand.entry_address, cand.end_address))
+                if not fn_structured:
+                    is_fully_structured = False
+                    unstructured_reasons.extend(fn_reasons)
+
+            if not changed:
+                break
 
         # Step 4: Reconstruct global statements, replacing call sites with CallNodes
         global_statements, global_structured, global_reasons = self._reconstruct_global_code(
@@ -376,6 +421,7 @@ class FunctionAnalyzer:
                     if not is_special_register(rv) and not rv.startswith("__retval"):
                         global_reads.add(rv)
 
+        self._global_reads = global_reads
         for cand in candidates:
             self._analyze_candidate_parameters_and_returns(cand, global_reads)
 
@@ -386,7 +432,7 @@ class FunctionAnalyzer:
         """Derive a friendly, deterministic function name from ret_var or address."""
         if ret_var.startswith("__ret_"):
             base = ret_var[6:]
-            if base.isidentifier():
+            if base.isidentifier() and not is_python_keyword(base):
                 return base
         return f"func_{entry_addr}"
 
@@ -412,7 +458,8 @@ class FunctionAnalyzer:
             if dest:
                 defined_in_fn.add(dest)
 
-        # Variables that are read in global code are global variables, not local parameters
+        # Variables that are read in global code (or excluded to avoid callable
+        # shadowing) are global variables, not local parameters.
         potential_params = [v for v in used_before_def if v not in global_reads]
         all_call_set_vars: set[str] = set()
 
@@ -420,6 +467,8 @@ class FunctionAnalyzer:
             addr = cs.call_jump_address - 1
             param_addrs: list[int] = []
             arg_map: dict[str, str] = {}
+            unabsorbed_writes: set[str] = set()
+            unabsorbed_reads: set[str] = set()
 
             while addr >= 0 and addr >= cs.call_jump_address - 10:
                 if addr not in self.instr_by_addr:
@@ -432,10 +481,26 @@ class FunctionAnalyzer:
                     val = instr.args[1]
                     if dest == cand.return_var:
                         param_addrs.append(addr)
-                    elif dest in potential_params:
+                    elif (
+                        dest in potential_params
+                        and dest not in arg_map
+                        and dest not in unabsorbed_writes
+                        and dest not in unabsorbed_reads
+                        and val not in unabsorbed_writes
+                    ):
                         param_addrs.append(addr)
                         arg_map[dest] = val
                         all_call_set_vars.add(dest)
+                    else:
+                        unabsorbed_writes.add(dest)
+                        unabsorbed_reads.update(
+                            get_instruction_read_vars(instr, self.defined_variables)
+                        )
+                else:
+                    unabsorbed_writes.update(get_instruction_dest_vars(instr))
+                    unabsorbed_reads.update(
+                        get_instruction_read_vars(instr, self.defined_variables)
+                    )
                 addr -= 1
 
             cs.parameter_set_addresses = sorted(param_addrs)
