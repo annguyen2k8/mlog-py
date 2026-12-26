@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, ClassVar, Optional
 
+from ..mlog_registry import REG_CUTSCENE_ACTIONS
 from .cfg import BasicBlock, CFGEdge, ControlFlowGraph, build_cfg
 from .dataflow import (
     DataflowTransformer,
@@ -46,6 +47,8 @@ from .structured_ir import (
     WhileNode,
     condition_to_python,
 )
+
+_VALID_CUTSCENE_ACTIONS = frozenset(e.mlog_token for e in REG_CUTSCENE_ACTIONS.entries)
 
 
 @dataclass
@@ -370,10 +373,13 @@ class CFGStructurer:
                     defined_variables=self.defined_variables,
                 )
             region_instrs = self._region_instructions()
+            all_reasons = list(
+                dict.fromkeys([*self.unstructured_reasons, *self._collect_unstructured_reasons(body)])
+            )
             prog = StructuredProgram(
                 body=body,
                 is_fully_structured=not has_unstructured,
-                unstructured_reasons=self.unstructured_reasons,
+                unstructured_reasons=all_reasons,
                 instruction_by_address={i.address: i for i in region_instrs},
                 defined_variables=self.defined_variables,
             )
@@ -398,6 +404,23 @@ class CFGStructurer:
                 instruction_by_address={i.address: i for i in region_instrs},
                 defined_variables=self.defined_variables,
             )
+
+    def _make_instruction_node(self, instr: MlogInstruction) -> StructuredNode:
+        """Wrap an instruction as InstructionNode, or UnstructuredNode if semantics are invalid."""
+        if instr.opcode == "cutscene" and (
+            len(instr.args) != 5 or instr.args[0] not in _VALID_CUTSCENE_ACTIONS
+        ):
+            reason = (
+                f"Invalid cutscene action {instr.args[0]!r}"
+                if instr.args
+                else "Invalid cutscene instruction"
+            )
+            return UnstructuredNode(
+                reason=reason,
+                instructions=[instr],
+                defined_variables=self.defined_variables,
+            )
+        return InstructionNode(instruction=instr, defined_variables=self.defined_variables)
 
     def _has_unstructured_nodes(self, nodes: list[StructuredNode]) -> bool:
         """Return True if any node in the AST is an UnstructuredNode."""
@@ -703,7 +726,7 @@ class CFGStructurer:
         plan = self._loop_latch_plans.get(loop.id)
         if include_epilogue and plan is not None:
             for ei in plan.epilogue_instrs:
-                emitted.append(InstructionNode(instruction=ei, defined_variables=self.defined_variables))
+                emitted.append(self._make_instruction_node(ei))
                 self._used_epilogue_duplication = True
         if plan is not None and plan.needs_latch_exit_check and plan.latch_instr is not None:
             self._used_epilogue_duplication = True
@@ -1092,7 +1115,7 @@ class CFGStructurer:
                                 inlined = True
                         later_pre_writes.update(get_instruction_dest_vars(p_instr))
                         if not inlined:
-                            unhandled_pre_nodes.insert(0, InstructionNode(p_instr, defined_variables=self.defined_variables))
+                            unhandled_pre_nodes.insert(0, self._make_instruction_node(p_instr))
 
                     body_start = loop.header.end_address + 1
                     latch_instr_a = getattr(latch_block, "last_instruction", None)
@@ -1135,7 +1158,7 @@ class CFGStructurer:
                             cond_str = "True"
                             cond_expr = ConstantExpr(True)
                             all_pre_nodes = [
-                                InstructionNode(p_instr, defined_variables=self.defined_variables)
+                                self._make_instruction_node(p_instr)
                                 for p_instr in pre_instrs
                             ]
                             exit_cond_str = condition_to_python(
@@ -1832,7 +1855,7 @@ class CFGStructurer:
             # ---------------------------------------------------------------
             # Pattern D: Linear Instruction (set, op, wait, stop, end, etc.)
             # ---------------------------------------------------------------
-            nodes.append(InstructionNode(instruction=instr, defined_variables=self.defined_variables))
+            nodes.append(self._make_instruction_node(instr))
             curr_addr += 1
 
         return nodes
