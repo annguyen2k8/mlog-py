@@ -10,7 +10,8 @@ Covers:
 
 import unittest
 
-from mlog import CompileError, compile_py
+from mlog import compile_py
+from mlog.errors import CompileError
 from mlog.mlog_registry import (
     REG_LOGIC_FX,
     REG_MARKER_CONTROLS,
@@ -531,6 +532,52 @@ class TestGroupBVariableCapableWorldProcessorValidation(unittest.TestCase):
                 with self.assertRaises(CompileError) as r_ctx:
                     compile_py(bad_raw)
                 self.assertIn("raw() expects", str(r_ctx.exception))
+
+    def test_group_b_bytes_complex_and_unary_constants_rejected(self):
+        """bytes, complex, Ellipsis, and unary constant expressions reject under both fold modes."""
+        cases = [
+            ("from mlog import weatherset\nweatherset(b'@rain', 1)\n", "got bytes (b'@rain')"),
+            ("from mlog import weathersense\nr = weathersense(b'@rain')\n", "got bytes (b'@rain')"),
+            ("from mlog import status\nstatus(False, b'@status-burning', u, 5)\n", "got bytes"),
+            ("from mlog import weatherset\nweatherset(1j, 1)\n", "got complex (1j)"),
+            ("from mlog import weatherset\nweatherset(-1j, 1)\n", "got complex ((-0-1j))"),
+            ("from mlog import status\nstatus.apply(u, 2j, 5)\n", "got complex (2j)"),
+            ("from mlog import status\nstatus(False, +True, u, 5)\n", "got int (1)"),
+            ("from mlog import status\nstatus(False, -True, u, 5)\n", "got int (-1)"),
+            ("from mlog import status\nstatus.clear(u, +False)\n", "got int (0)"),
+            ("from mlog import status\nstatus(False, ~True, u, 5)\n", "got int (-2)"),
+            ("from mlog import status\nstatus(False, not True, u, 5)\n", "got bool (False)"),
+            ("from mlog import weatherset\nweatherset(+'@rain', 1)\n", "constant unary expression"),
+            ("from mlog import weatherset\nweatherset(-'@rain', 1)\n", "constant unary expression"),
+            ("from mlog import weatherset\nweatherset(~'@rain', 1)\n", "constant unary expression"),
+            ("from mlog import weatherset\nweatherset(..., 1)\n", "Ellipsis (...)"),
+            ("from mlog import effect\neffect(b'warn', 0, 0)\n", "got bytes (b'warn')"),
+            ("from mlog import effect\neffect(1j, 0, 0)\n", "got complex (1j)"),
+            ("from mlog import effect\neffect(+True, 0, 0)\n", "got int (1)"),
+        ]
+        for source, expected in cases:
+            for fold_constants in (True, False):
+                with self.subTest(expected=expected, fold_constants=fold_constants):
+                    with self.assertRaises(CompileError) as ctx:
+                        compile_py(source, fold_constants=fold_constants)
+                    self.assertIn(expected, str(ctx.exception))
+
+    def test_module_level_raw_var_preserves_raw_escape_hatch(self):
+        """Module-level raw = ... preserves raw(...) escape hatch for P2-3B round-trip parity."""
+        source = (
+            "from mlog import effect, weatherset, raw\n"
+            "raw = 10\n"
+            "effect(raw('warn'), 0, 0)\n"
+            "weatherset(raw('@rain'), 1)\n"
+        )
+        self.assertEqual(
+            compile_py(source).mlog.strip().splitlines(),
+            [
+                "set raw 10",
+                "effect warn 0 0 0 0 0",
+                "weatherset @rain 1",
+            ],
+        )
 
 
 if __name__ == "__main__":

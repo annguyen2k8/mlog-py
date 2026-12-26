@@ -114,6 +114,40 @@ def _extract_const_val(node: ast.AST) -> tuple[bool, object]:
     return False, None
 
 
+_INVALID_CONST_UNARY = object()
+
+
+def _extract_validation_const(node: ast.AST) -> tuple[bool, object]:
+    """Extract any compile-time constant literal or pure unary constant expression.
+
+    Superset of ``_extract_const_val`` used by intrinsic argument validators so
+    ``bytes``, ``complex``, ``Ellipsis``, and unary operations applied to pure
+    constants (e.g. ``+True``, ``-True``, ``~True``, ``not True``, ``-1j``,
+    ``+'@rain'``) cannot slip past Group B validation as unvalidated operands.
+    """
+    is_const, val = _extract_const_val(node)
+    if is_const:
+        return True, val
+    t = type(node)
+    if t is ast.Constant:
+        return True, node.value  # type: ignore[attr-defined]
+    if t is ast.UnaryOp:
+        op_t = type(node.op)  # type: ignore[attr-defined]
+        ok, inner = _extract_validation_const(node.operand)  # type: ignore[attr-defined]
+        if ok:
+            if inner is not _INVALID_CONST_UNARY:
+                if op_t is ast.UAdd and isinstance(inner, (int, float, complex)):
+                    return True, +inner
+                if op_t is ast.USub and isinstance(inner, (int, float, complex)):
+                    return True, -inner
+                if op_t is ast.Invert and isinstance(inner, int):
+                    return True, ~int(inner)
+                if op_t is ast.Not:
+                    return True, (not inner)
+            return True, _INVALID_CONST_UNARY
+    return False, None
+
+
 def _constant_truthiness(node: ast.AST) -> Optional[bool]:
     """Return compile-time Mindustry truthiness (True/False) if provably pure, else None.
 
@@ -2030,7 +2064,10 @@ class Compiler:
         valid_tokens = sorted({e.mlog_token for e in registry.entries})
         valid_list = ", ".join(valid_tokens)
 
-        # Explicit raw(...) escape hatch (unless shadowed by a parameter or user function)
+        # Explicit raw(...) escape hatch (unless shadowed by a parameter or user function).
+        # Note: module-level/local ``raw = ...`` assignments intentionally do NOT disable
+        # the ``raw(...)`` escape hatch (consistent with format_intrinsic_arg/compile_call
+        # and required for decompiler unpromoted global ``raw`` register round-tripping).
         if (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
@@ -2056,8 +2093,9 @@ class Compiler:
                 loc,
             )
 
-        # Compile-time constant literal (including constant-folded strings and signed numbers)
-        is_const, const_val = _extract_const_val(node)
+        # Compile-time constant literal (including constant-folded strings, bytes, complex,
+        # Ellipsis, and unary expressions over pure constants)
+        is_const, const_val = _extract_validation_const(node)
         if is_const:
             if type(const_val) is str:
                 canon = registry.get_token(const_val)
@@ -2077,10 +2115,13 @@ class Compiler:
                     f"(valid {registry.name}s: {valid_list})",
                     loc,
                 )
-            type_name = type(const_val).__name__
+            if const_val is _INVALID_CONST_UNARY:
+                expr_desc = f"constant unary expression ({ast.unparse(node)})"
+            else:
+                expr_desc = f"{type(const_val).__name__} ({const_val!r})"
             raise CompileError(
                 f"invalid {registry.name} for {func_name}(): "
-                f"expected {enum_name} enum or string literal, got {type_name} ({const_val!r}) "
+                f"expected {enum_name} enum or string literal, got {expr_desc} "
                 f"(valid {registry.name}s: {valid_list})",
                 loc,
             )
@@ -2123,7 +2164,10 @@ class Compiler:
         """
         loc = self.loc(node)
 
-        # Explicit raw(...) escape hatch (unless shadowed by a parameter or user function)
+        # Explicit raw(...) escape hatch (unless shadowed by a parameter or user function).
+        # Module-level/local ``raw = ...`` assignments intentionally do NOT disable
+        # ``raw(...)`` (consistent with format_intrinsic_arg/compile_call and required
+        # by decompiler unpromoted global ``raw`` register round-tripping).
         if (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
@@ -2162,8 +2206,9 @@ class Compiler:
                 loc,
             )
 
-        # Compile-time constant literal (including constant-folded strings and signed numbers)
-        is_const, const_val = _extract_const_val(node)
+        # Compile-time constant literal (including constant-folded strings, bytes, complex,
+        # Ellipsis, and unary expressions over pure constants)
+        is_const, const_val = _extract_validation_const(node)
         if is_const:
             if type(const_val) is str:
                 canon = registry.get_token(const_val)
@@ -2190,11 +2235,14 @@ class Compiler:
                     f"(valid {registry.name}s: {valid_list})",
                     loc,
                 )
-            type_name = type(const_val).__name__
+            if const_val is _INVALID_CONST_UNARY:
+                expr_desc = f"constant unary expression ({ast.unparse(node)})"
+            else:
+                expr_desc = f"{type(const_val).__name__} ({const_val!r})"
             raise CompileError(
                 f"invalid {registry.name} for {func_name}(): "
                 f"expected {enum_name} enum, string literal, or runtime variable, "
-                f"got {type_name} ({const_val!r}) "
+                f"got {expr_desc} "
                 f"(valid {registry.name}s: {valid_list})",
                 loc,
             )
@@ -5275,6 +5323,7 @@ class Compiler:
                     f"invalid arguments for {ns}.apply: expected {ns}.apply(unit, effect, [duration=0])",
                     call,
                 )
+                return "0"
 
             unit = str(self.format_intrinsic_arg(unit_node, is_ident=True))
             effect = self._validate_content_or_var_arg(
@@ -5325,6 +5374,7 @@ class Compiler:
                     f"invalid arguments for {ns}.clear: expected {ns}.clear(unit, effect)",
                     call,
                 )
+                return "0"
 
             unit = str(self.format_intrinsic_arg(unit_node, is_ident=True))
             effect = self._validate_content_or_var_arg(
