@@ -301,6 +301,36 @@ class TestMilestonePJVM(unittest.TestCase):
                 ),
                 {"a": 7.0, "raw": 10.0, "out": 17.0},
             ),
+            (
+                "ret_raw_function_name_shadowing",
+                (
+                    "jump 4 always 0 0\n"
+                    "sensor hp @unit @health\n"
+                    "op add __retval_raw hp x\n"
+                    "set @counter __ret_raw\n"
+                    "set x 10\n"
+                    "set __ret_raw 7\n"
+                    "jump 1 always 0 0\n"
+                    "set r __retval_raw\n"
+                    "stop\n"
+                ),
+                {"x": 10.0, "r": 10.0},
+            ),
+            (
+                "ret_raw_and_raw_param_combined_shadowing",
+                (
+                    "jump 4 always 0 0\n"
+                    "sensor hp @unit @health\n"
+                    "op add __retval_raw hp raw\n"
+                    "set @counter __ret_raw\n"
+                    "set raw 12\n"
+                    "set __ret_raw 7\n"
+                    "jump 1 always 0 0\n"
+                    "set r __retval_raw\n"
+                    "stop\n"
+                ),
+                {"raw": 12.0, "r": 12.0},
+            ),
         ]
         for label, mlog_case, expected_vars in raw_param_cases:
             with self.subTest(case=label):

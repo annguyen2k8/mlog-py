@@ -51,21 +51,95 @@ def _has_unstructured_jumps(nodes: list[StructuredNode]) -> bool:
     return False
 
 
-def _collect_called_names(fn_def: FunctionDef) -> set[str]:
-    """Return root callable names invoked inside ``fn_def`` (e.g. ``raw``, ``sensor``)."""
-    try:
-        tree = ast.parse(fn_def.to_python(0))
-    except SyntaxError:
-        return set()
+def _extract_ast_called_names(source: str) -> set[str]:
+    """Return root callable names invoked in Python snippet *source*."""
     called: set[str] = set()
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        # Parse individual lines so a single unparseable unstructured snippet
+        # cannot suppress callable-shadowing detection in surrounding lines.
+        for raw_line in source.splitlines():
+            stripped = raw_line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            try:
+                line_tree = ast.parse(stripped)
+            except SyntaxError:
+                continue
+            for node in ast.walk(line_tree):
+                if isinstance(node, ast.Call):
+                    cur: ast.AST = node.func
+                    while isinstance(cur, ast.Attribute):
+                        cur = cur.value
+                    if isinstance(cur, ast.Name):
+                        called.add(cur.id)
+        return called
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
-            cur: ast.AST = node.func
+            cur = node.func
             while isinstance(cur, ast.Attribute):
                 cur = cur.value
             if isinstance(cur, ast.Name):
                 called.add(cur.id)
     return called
+
+
+def _collect_called_names_from_nodes(
+    nodes: list[StructuredNode],
+    *,
+    include_user_calls: bool = True,
+) -> set[str]:
+    """Return root callable names invoked inside *nodes*.
+
+    When *include_user_calls* is False, recovered user function names in
+    ``CallNode.func_name`` are excluded while callables inside ``CallNode.args``
+    (e.g. ``raw("@unit")``) and all other nodes are still collected.
+    """
+    called: set[str] = set()
+    for node in nodes:
+        if isinstance(node, IfNode):
+            called.update(_extract_ast_called_names(node.condition_text))
+            called.update(
+                _collect_called_names_from_nodes(
+                    node.then_body, include_user_calls=include_user_calls
+                )
+            )
+            called.update(
+                _collect_called_names_from_nodes(
+                    node.else_body, include_user_calls=include_user_calls
+                )
+            )
+        elif isinstance(node, WhileNode):
+            called.update(_extract_ast_called_names(node.condition_text))
+            called.update(
+                _collect_called_names_from_nodes(
+                    node.body, include_user_calls=include_user_calls
+                )
+            )
+        elif isinstance(node, CallNode):
+            if include_user_calls:
+                called.add(node.func_name)
+            for arg in node.args:
+                arg_src = arg.to_python() if hasattr(arg, "to_python") else str(arg)
+                called.update(_extract_ast_called_names(arg_src))
+        elif isinstance(node, ReturnNode):
+            if node.value is not None:
+                val_src = (
+                    node.value.to_python()
+                    if hasattr(node.value, "to_python")
+                    else str(node.value)
+                )
+                called.update(_extract_ast_called_names(val_src))
+        else:
+            called.update(_extract_ast_called_names(node.to_python(0)))
+    return called
+
+
+def _collect_called_names(fn_def: FunctionDef) -> set[str]:
+    """Return root callable names invoked inside ``fn_def`` (e.g. ``raw``, ``sensor``)."""
+    return _collect_called_names_from_nodes(fn_def.body, include_user_calls=True)
 
 
 @dataclass
@@ -169,56 +243,97 @@ class FunctionAnalyzer:
                 instruction_by_address=self.instr_by_addr,
             )
 
-        # Step 3: Decompile and structure each function body.
-        # If a recovered parameter shadows a callable invoked inside the function
-        # body (e.g. a parameter named ``raw`` shadowing ``raw("@unit")``), keep
-        # that variable unpromoted as a global register so the exact MLog register
-        # semantics and recompilability are preserved without guessing.
+        # Step 3 & 4: Decompile and structure function bodies + global code.
+        # 1. If a recovered parameter shadows a callable invoked inside the function
+        #    body (e.g. a parameter named ``raw`` shadowing ``raw("@unit")``), keep
+        #    that variable unpromoted as a global register so the exact MLog register
+        #    semantics and recompilability are preserved without guessing.
+        # 2. If a recovered function name (e.g. ``raw`` from ``__ret_raw``) shadows
+        #    any non-user callable invoked in any function body or global code (or
+        #    duplicates another recovered function name), fall back to a collision-free
+        #    ``func_<entry_addr>`` name and re-reconstruct call sites.
         excluded_params: dict[int, set[str]] = {c.entry_address: set() for c in candidates}
-        max_rounds = max((len(c.parameters) for c in candidates), default=0) + 1
+        self._last_fn_intrinsic_calls: dict[int, set[str]] = {}
+        self._last_fn_all_calls: dict[int, set[str]] = {}
+        max_name_rounds = len(candidates) + 1
         recovered_functions: list[FunctionDef] = []
         fn_address_ranges: list[tuple[int, int]] = []
+        global_statements: list[StructuredNode] = []
         is_fully_structured = True
         unstructured_reasons: list[str] = []
 
-        for _ in range(max_rounds):
-            recovered_functions = []
-            fn_address_ranges = []
-            is_fully_structured = True
-            unstructured_reasons = []
-            changed = False
+        for _ in range(max_name_rounds):
+            max_param_rounds = max((len(c.parameters) for c in candidates), default=0) + 1
+            for _ in range(max_param_rounds):
+                recovered_functions = []
+                fn_address_ranges = []
+                is_fully_structured = True
+                unstructured_reasons = []
+                changed = False
 
-            for cand in candidates:
-                fn_def, fn_structured, fn_reasons = self._reconstruct_function(cand)
-                if cand.parameters:
-                    called = _collect_called_names(fn_def)
-                    shadowed = {p for p in cand.parameters if p in called}
-                    if shadowed:
-                        excluded_params[cand.entry_address].update(shadowed)
-                        self._analyze_candidate_parameters_and_returns(
-                            cand,
-                            self._global_reads | excluded_params[cand.entry_address],
+                for cand in candidates:
+                    fn_def, fn_structured, fn_reasons = self._reconstruct_function(cand)
+                    if cand.parameters:
+                        called = self._last_fn_all_calls.get(
+                            cand.entry_address, _collect_called_names(fn_def)
                         )
-                        changed = True
-                recovered_functions.append(fn_def)
-                fn_address_ranges.append((cand.entry_address, cand.end_address))
-                if not fn_structured:
-                    is_fully_structured = False
-                    unstructured_reasons.extend(fn_reasons)
+                        shadowed = {p for p in cand.parameters if p in called}
+                        if shadowed:
+                            excluded_params[cand.entry_address].update(shadowed)
+                            self._analyze_candidate_parameters_and_returns(
+                                cand,
+                                self._global_reads | excluded_params[cand.entry_address],
+                            )
+                            changed = True
+                    recovered_functions.append(fn_def)
+                    fn_address_ranges.append((cand.entry_address, cand.end_address))
+                    if not fn_structured:
+                        is_fully_structured = False
+                        unstructured_reasons.extend(fn_reasons)
 
-            if not changed:
+                if not changed:
+                    break
+
+            # Step 4: Reconstruct global statements, replacing call sites with CallNodes
+            global_statements, global_structured, global_reasons = self._reconstruct_global_code(
+                candidates,
+                main_entry_jump_addr,
+                global_start_addr,
+                fn_address_ranges,
+            )
+            if not global_structured:
+                is_fully_structured = False
+                unstructured_reasons.extend(global_reasons)
+
+            # Check whether any recovered function name shadows an intrinsic/builtin
+            # callable invoked anywhere in the module (or duplicates another function).
+            module_intrinsic_calls = _collect_called_names_from_nodes(
+                global_statements, include_user_calls=False
+            )
+            for cand in candidates:
+                module_intrinsic_calls.update(
+                    self._last_fn_intrinsic_calls.get(cand.entry_address, set())
+                )
+
+            renamed = False
+            taken_names: set[str] = set()
+            all_cand_names = {c.name for c in candidates}
+            for cand in candidates:
+                if cand.name in module_intrinsic_calls or cand.name in taken_names:
+                    reserved = module_intrinsic_calls | taken_names | all_cand_names
+                    base = f"func_{cand.entry_address}"
+                    new_name = base
+                    suffix = 1
+                    while new_name in reserved or is_python_keyword(new_name):
+                        new_name = f"{base}_{suffix}"
+                        suffix += 1
+                    cand.name = new_name
+                    all_cand_names.add(new_name)
+                    renamed = True
+                taken_names.add(cand.name)
+
+            if not renamed:
                 break
-
-        # Step 4: Reconstruct global statements, replacing call sites with CallNodes
-        global_statements, global_structured, global_reasons = self._reconstruct_global_code(
-            candidates,
-            main_entry_jump_addr,
-            global_start_addr,
-            fn_address_ranges,
-        )
-        if not global_structured:
-            is_fully_structured = False
-            unstructured_reasons.extend(global_reasons)
 
         # Preserve raw jump address validity across function boundaries:
         # 1. If instructions in [1, global_start_addr) exist outside all detected
@@ -518,13 +633,21 @@ class FunctionAnalyzer:
 
         cand.parameters = [v for v in potential_params if v in all_call_set_vars]
 
+        orig_base = (
+            cand.return_var[6:]
+            if cand.return_var and cand.return_var.startswith("__ret_")
+            else cand.name
+        )
         for ret_addr in cand.return_addresses:
             prev_addr = ret_addr - 1
             if prev_addr in self.instr_by_addr:
                 pi = self.instr_by_addr[prev_addr]
                 dest = get_instruction_dest_var(pi)
                 if dest and dest.startswith("__retval"):
-                    if cand.retval_var is None or dest == f"__retval_{cand.name}":
+                    if cand.retval_var is None or dest in (
+                        f"__retval_{cand.name}",
+                        f"__retval_{orig_base}",
+                    ):
                         cand.retval_var = dest
                     cand.has_return_value = True
 
@@ -633,10 +756,27 @@ class FunctionAnalyzer:
         raw_nodes = structured.body
 
         if structured.is_fully_structured:
-            optimized = DataflowTransformer().transform_scope(raw_nodes)
-            optimized = self._fold_retval_returns(optimized, cand.retval_var)
+            pre_fold = DataflowTransformer().transform_scope(raw_nodes)
+            intrinsic_calls = _collect_called_names_from_nodes(
+                pre_fold, include_user_calls=False
+            )
+            all_calls = _collect_called_names_from_nodes(
+                pre_fold, include_user_calls=True
+            )
+            optimized = self._fold_retval_returns(pre_fold, cand.retval_var)
         else:
+            intrinsic_calls = _collect_called_names_from_nodes(
+                raw_nodes, include_user_calls=False
+            )
+            all_calls = _collect_called_names_from_nodes(
+                raw_nodes, include_user_calls=True
+            )
             optimized = raw_nodes
+
+        if hasattr(self, "_last_fn_intrinsic_calls"):
+            self._last_fn_intrinsic_calls[cand.entry_address] = intrinsic_calls
+        if hasattr(self, "_last_fn_all_calls"):
+            self._last_fn_all_calls[cand.entry_address] = all_calls
 
         params = [Parameter(name=p) for p in cand.parameters]
 

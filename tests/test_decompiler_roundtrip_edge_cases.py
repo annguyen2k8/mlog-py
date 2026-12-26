@@ -25,9 +25,16 @@ class TestDecompilerRoundtripEdgeCases(unittest.TestCase):
     """P2-3B decompiler cleanup and round-trip edge-case regressions."""
 
     def test_is_python_keyword_single_sourced(self):
-        """structured_ir and dataflow share the single canonical is_python_keyword() in semantics."""
+        """structured_ir, dataflow, and expression share canonical is_python_keyword()."""
+        import inspect
+
+        from mlog.decompiler import expression
+
         self.assertIs(structured_ir.is_python_keyword, semantics.is_python_keyword)
         self.assertIs(dataflow.is_python_keyword, semantics.is_python_keyword)
+        expr_src = inspect.getsource(expression.parse_operand_to_expr)
+        self.assertIn("is_python_keyword", expr_src)
+        self.assertNotIn("import keyword", expr_src)
         for kw in ("in", "from", "def", "class", "None", "True", "False"):
             self.assertTrue(semantics.is_python_keyword(kw))
         for ident in ("x", "announce", "raw", "unit"):
@@ -247,6 +254,114 @@ class TestDecompilerRoundtripEdgeCases(unittest.TestCase):
                 py = prog.to_python()
                 self.assertIn(expected_py, py)
                 self.assertEqual(compile_py(py).mlog.strip(), valid_mlog.strip())
+
+    def test_ret_raw_function_name_shadowing_self_body_roundtrip(self):
+        """__ret_raw function whose body calls raw('@unit') renames to func_<addr> and compiles."""
+        mlog = (
+            "jump 4 always 0 0\n"
+            "sensor hp @unit @health\n"
+            "op add __retval_raw hp x\n"
+            "set @counter __ret_raw\n"
+            "set x 10\n"
+            "set __ret_raw 7\n"
+            "jump 1 always 0 0\n"
+            "set r __retval_raw\n"
+            "stop\n"
+        )
+        for content_aware in (False, True):
+            with self.subTest(content_aware=content_aware):
+                py, sm = decompile_with_source_map(mlog, content_aware=content_aware)
+                ast.parse(py)
+                self.assertEqual(sm.missing_addresses(9, include_coarse=True), [])
+                self.assertNotIn("def raw(", py)
+                self.assertIn("def func_1(x):", py)
+                self.assertIn("r = func_1(10)", py)
+                rt = compile_py(py, allow_functions=True, optimize=False, validate=True).mlog
+                self.assertIn("sensor hp @unit @health", rt)
+                self.assertIn("op add __retval_func_1 hp x", rt)
+                self.assertIn("set @counter __ret_func_1", rt)
+
+    def test_ret_raw_function_name_shadowing_global_scope_roundtrip(self):
+        """__ret_raw function shadowed by global raw('@unit') renames so global raw() is not hijacked."""
+        mlog = (
+            "jump 3 always 0 0\n"
+            "op add __retval_raw x 1\n"
+            "set @counter __ret_raw\n"
+            "set x 10\n"
+            "set __ret_raw 6\n"
+            "jump 1 always 0 0\n"
+            "set r __retval_raw\n"
+            "sensor hp @unit @health\n"
+            "stop\n"
+        )
+        py, sm = decompile_with_source_map(mlog)
+        ast.parse(py)
+        self.assertEqual(sm.missing_addresses(9, include_coarse=True), [])
+        self.assertNotIn("def raw(", py)
+        self.assertIn("def func_1(x):", py)
+        rt = compile_py(py, allow_functions=True, optimize=False, validate=True).mlog
+        self.assertIn("sensor hp @unit @health", rt)
+
+    def test_ret_raw_function_name_without_raw_call_preserved(self):
+        """When raw() is not invoked anywhere in the program, __ret_raw keeps def raw(x)."""
+        mlog = (
+            "jump 3 always 0 0\n"
+            "op add __retval_raw x 1\n"
+            "set @counter __ret_raw\n"
+            "set x 10\n"
+            "set __ret_raw 6\n"
+            "jump 1 always 0 0\n"
+            "set r __retval_raw\n"
+            "stop\n"
+        )
+        py = decompile(mlog)
+        ast.parse(py)
+        self.assertIn("def raw(x):", py)
+        rt = compile_py(py, allow_functions=True, optimize=False, validate=True).mlog
+        self.assertEqual(rt.strip(), mlog.strip())
+
+    def test_ret_raw_function_name_and_raw_param_combined_shadowing(self):
+        """Both __ret_raw name and raw parameter shadowing raw('@unit') resolve together."""
+        mlog = (
+            "jump 4 always 0 0\n"
+            "sensor hp @unit @health\n"
+            "op add __retval_raw hp raw\n"
+            "set @counter __ret_raw\n"
+            "set raw 10\n"
+            "set __ret_raw 7\n"
+            "jump 1 always 0 0\n"
+            "set r __retval_raw\n"
+            "stop\n"
+        )
+        py, sm = decompile_with_source_map(mlog)
+        ast.parse(py)
+        self.assertEqual(sm.missing_addresses(9, include_coarse=True), [])
+        self.assertIn("def func_1():", py)
+        self.assertNotIn("def raw(", py)
+        self.assertIn("raw = 10", py)
+        rt = compile_py(py, allow_functions=True, optimize=False, validate=True).mlog
+        self.assertIn("sensor hp @unit @health", rt)
+        self.assertIn("set raw 10", rt)
+
+    def test_ret_sensor_function_name_shadowing_roundtrip(self):
+        """__ret_sensor function whose body invokes sensor() renames to func_<addr>."""
+        mlog = (
+            "jump 4 always 0 0\n"
+            "sensor hp reactor1 @heat\n"
+            "op add __retval_sensor hp x\n"
+            "set @counter __ret_sensor\n"
+            "set x 5\n"
+            "set __ret_sensor 7\n"
+            "jump 1 always 0 0\n"
+            "set r __retval_sensor\n"
+            "stop\n"
+        )
+        py = decompile(mlog)
+        ast.parse(py)
+        self.assertIn("def func_1(x):", py)
+        self.assertNotIn("def sensor(", py)
+        rt = compile_py(py, allow_functions=True, optimize=False, validate=True).mlog
+        self.assertIn("sensor hp reactor1 @heat", rt)
 
 
 if __name__ == "__main__":
