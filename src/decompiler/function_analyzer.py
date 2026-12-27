@@ -137,6 +137,30 @@ def _collect_called_names_from_nodes(
     return called
 
 
+def _is_numeric_suffix_variant(candidate: str, prefix: str) -> bool:
+    """Return True if *candidate* equals ``f"{prefix}_{digits}"`` (ASCII decimal digits)."""
+    if not candidate.startswith(prefix) or len(candidate) <= len(prefix) + 1:
+        return False
+    if candidate[len(prefix)] != "_":
+        return False
+    suffix = candidate[len(prefix) + 1 :]
+    return suffix.isascii() and suffix.isdigit()
+
+
+def _has_ret_label_collision(name: str, other_names: set[str]) -> bool:
+    """Return True if *name* can collide with a compiler return-site label of *other_names*.
+
+    ``Compiler`` names each function's link register ``__ret_<fn>`` and each call-site
+    return label ``__ret_<fn>_<digits>`` (via ``new_label(f"ret_{fn}")``). Keeping
+    recovered function names disjoint from ``<other>_<digits>`` prevents label/register
+    collisions during recompilation.
+    """
+    for other in other_names:
+        if _is_numeric_suffix_variant(name, other) or _is_numeric_suffix_variant(other, name):
+            return True
+    return False
+
+
 def _collect_called_names(fn_def: FunctionDef) -> set[str]:
     """Return root callable names invoked inside ``fn_def`` (e.g. ``raw``, ``sensor``)."""
     return _collect_called_names_from_nodes(fn_def.body, include_user_calls=True)
@@ -319,13 +343,22 @@ class FunctionAnalyzer:
             taken_names: set[str] = set()
             all_cand_names = {c.name for c in candidates}
             for cand in candidates:
-                if cand.name in module_intrinsic_calls or cand.name in taken_names:
+                other_names = taken_names | (all_cand_names - {cand.name})
+                if (
+                    cand.name in module_intrinsic_calls
+                    or cand.name in taken_names
+                    or _has_ret_label_collision(cand.name, taken_names)
+                ):
                     reserved = module_intrinsic_calls | taken_names | all_cand_names
                     base = f"func_{cand.entry_address}"
                     new_name = base
                     suffix = 1
-                    while new_name in reserved or is_python_keyword(new_name):
-                        new_name = f"{base}_{suffix}"
+                    while (
+                        new_name in reserved
+                        or is_python_keyword(new_name)
+                        or _has_ret_label_collision(new_name, other_names)
+                    ):
+                        new_name = f"{base}_alt{suffix}"
                         suffix += 1
                     cand.name = new_name
                     all_cand_names.add(new_name)

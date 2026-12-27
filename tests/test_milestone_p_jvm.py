@@ -331,6 +331,26 @@ class TestMilestonePJVM(unittest.TestCase):
                 ),
                 {"raw": 12.0, "r": 12.0},
             ),
+            (
+                "numeric_suffix_candidate_pair_avoids_ret_label_collision",
+                (
+                    "jump 5 always 0 0\n"
+                    "op add __retval_foo x 1\n"
+                    "set @counter __ret_foo\n"
+                    "op add __retval_foo_1 y 2\n"
+                    "set @counter __ret_foo_1\n"
+                    "set x 10\n"
+                    "set __ret_foo 8\n"
+                    "jump 1 always 0 0\n"
+                    "set r1 __retval_foo\n"
+                    "set y 20\n"
+                    "set __ret_foo_1 12\n"
+                    "jump 3 always 0 0\n"
+                    "set r2 __retval_foo_1\n"
+                    "stop\n"
+                ),
+                {"x": 10.0, "y": 20.0, "r1": 11.0, "r2": 22.0},
+            ),
         ]
         for label, mlog_case, expected_vars in raw_param_cases:
             with self.subTest(case=label):
@@ -338,6 +358,37 @@ class TestMilestonePJVM(unittest.TestCase):
                 self.assertTrue(res.rt_trace.halted)
                 for k, v in expected_vars.items():
                     self.assertEqual(res.rt_trace.final_result.vars.get(k), v)
+
+        # 3. Duplicate candidate name (non-__ret_ link register 'ret' colliding with '__ret_func_3')
+        # must use _alt<N> instead of _<N> so return-site label __ret_func_3_1 cannot cause a loop.
+        dup_mlog = (
+            "jump 5 always 0 0\n"
+            "op add __retval_func_3 x 1\n"
+            "set @counter __ret_func_3\n"
+            "op add __retval_ret y 2\n"
+            "set @counter ret\n"
+            "set x 10\n"
+            "set __ret_func_3 8\n"
+            "jump 1 always 0 0\n"
+            "set r1 __retval_func_3\n"
+            "set y 20\n"
+            "set ret 12\n"
+            "jump 3 always 0 0\n"
+            "set r2 __retval_ret\n"
+            "stop\n"
+        )
+        dup_py, dup_sm = decompile_with_source_map(dup_mlog)
+        ast.parse(dup_py)
+        self.assertEqual(dup_sm.missing_addresses(14, include_coarse=True), [])
+        self.assertIn("def func_3_alt1(y):", dup_py)
+        dup_rt = compile_py(dup_py, allow_functions=True, optimize=False, validate=True).mlog
+        r_dup_orig = run_with_mindustry(dup_mlog, max_steps=100)
+        r_dup_rt = run_with_mindustry(dup_rt, max_steps=100)
+        self.assertTrue(r_dup_orig.success, r_dup_orig.message)
+        self.assertTrue(r_dup_rt.success, r_dup_rt.message)
+        for k, v in {"x": 10.0, "y": 20.0, "r1": 11.0, "r2": 22.0}.items():
+            self.assertEqual(r_dup_orig.vars.get(k), v)
+            self.assertEqual(r_dup_rt.vars.get(k), v)
 
 
 if __name__ == "__main__":

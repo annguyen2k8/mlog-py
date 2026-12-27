@@ -363,6 +363,60 @@ class TestDecompilerRoundtripEdgeCases(unittest.TestCase):
         rt = compile_py(py, allow_functions=True, optimize=False, validate=True).mlog
         self.assertIn("sensor hp reactor1 @heat", rt)
 
+    def test_duplicate_candidate_name_avoids_ret_label_collision(self):
+        """Duplicate candidate names use non-numeric _alt<N> suffix to avoid __ret_<fn>_<N> collision."""
+        mlog = (
+            "jump 5 always 0 0\n"
+            "op add __retval_func_3 x 1\n"
+            "set @counter __ret_func_3\n"
+            "op add __retval_ret y 2\n"
+            "set @counter ret\n"
+            "set x 10\n"
+            "set __ret_func_3 8\n"
+            "jump 1 always 0 0\n"
+            "set r1 __retval_func_3\n"
+            "set y 20\n"
+            "set ret 12\n"
+            "jump 3 always 0 0\n"
+            "set r2 __retval_ret\n"
+            "stop\n"
+        )
+        py, sm = decompile_with_source_map(mlog)
+        ast.parse(py)
+        self.assertEqual(sm.missing_addresses(14, include_coarse=True), [])
+        self.assertIn("def func_3(x):", py)
+        self.assertIn("def func_3_alt1(y):", py)
+        self.assertNotIn("def func_3_1(", py)
+        rt = compile_py(py, allow_functions=True, optimize=False, validate=True).mlog
+        self.assertIn("set @counter __ret_func_3_alt1", rt)
+        self.assertNotIn("set @counter 8", rt)
+
+    def test_numeric_suffix_candidate_pair_avoids_ret_label_collision(self):
+        """Functions named foo and foo_1 are disambiguated so __ret_foo_1 never collides."""
+        mlog = (
+            "jump 5 always 0 0\n"
+            "op add __retval_foo x 1\n"
+            "set @counter __ret_foo\n"
+            "op add __retval_foo_1 y 2\n"
+            "set @counter __ret_foo_1\n"
+            "set x 10\n"
+            "set __ret_foo 8\n"
+            "jump 1 always 0 0\n"
+            "set r1 __retval_foo\n"
+            "set y 20\n"
+            "set __ret_foo_1 12\n"
+            "jump 3 always 0 0\n"
+            "set r2 __retval_foo_1\n"
+            "stop\n"
+        )
+        py, sm = decompile_with_source_map(mlog)
+        ast.parse(py)
+        self.assertEqual(sm.missing_addresses(14, include_coarse=True), [])
+        self.assertIn("def foo(x):", py)
+        self.assertNotIn("def foo_1(", py)
+        rt = compile_py(py, allow_functions=True, optimize=False, validate=True).mlog
+        self.assertNotIn("set @counter 8", rt)
+
 
 if __name__ == "__main__":
     unittest.main()

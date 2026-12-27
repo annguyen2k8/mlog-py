@@ -410,11 +410,12 @@ class CFGStructurer:
         if instr.opcode == "cutscene" and (
             len(instr.args) != 5 or instr.args[0] not in _VALID_CUTSCENE_ACTIONS
         ):
-            reason = (
-                f"Invalid cutscene action {instr.args[0]!r}"
-                if instr.args
-                else "Invalid cutscene instruction"
-            )
+            if not instr.args:
+                reason = "Invalid cutscene instruction"
+            elif instr.args[0] not in _VALID_CUTSCENE_ACTIONS:
+                reason = f"Invalid cutscene action {instr.args[0]!r}"
+            else:
+                reason = f"Invalid cutscene arity {len(instr.args)} for action {instr.args[0]!r}"
             return UnstructuredNode(
                 reason=reason,
                 instructions=[instr],
