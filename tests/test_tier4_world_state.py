@@ -210,6 +210,57 @@ setblock(TileLayer.FLOOR, "@dirt", 30, 30)
         self.assertTrue(exec_res.success, f"recompiled mlog execution failed: {exec_res.message}")
         self.assertEqual(exec_res.vars.get("b"), "world-processor")
 
+    def test_query_with_vars_queries_dsl_and_jvm_roundtrip(self):
+        """Verify Vars.queries compiles with query.circle/rect and executes cleanly on live JVM."""
+        dsl_code = """from mlog import QueryType, SensorProperty, Teams, Vars, query, read, sensor
+
+query.circle(QueryType.UNIT, Teams.SHARDED, 50, 50, 20)
+unit_q_len = sensor(Vars.queries, SensorProperty.SIZE)
+u0 = read(Vars.queries, 0)
+u0_type = sensor(u0, SensorProperty.TYPE)
+
+query.circle(QueryType.UNIT, Teams.SHARDED, 0, 0, 5)
+sensor(empty_q_len, Vars.queries, SensorProperty.SIZE)
+read(u_none, Vars.queries, 0)
+
+query.circle(QueryType.BUILDING, Teams.SHARDED, 50, 50, 10)
+build_circle_len = sensor(Vars.queries, SensorProperty.SIZE)
+
+query.rect(QueryType.BUILDING, Teams.SHARDED, 35, 35, 25, 25)
+build_rect_len = sensor(Vars.queries, SensorProperty.SIZE)
+"""
+        compiled = compile_py(dsl_code, optimize=False, validate=True)
+        self.assertIn("sensor unit_q_len @queries @size", compiled.mlog)
+        self.assertIn("read u0 @queries 0", compiled.mlog)
+        self.assertIn("sensor empty_q_len @queries @size", compiled.mlog)
+        self.assertIn("read u_none @queries 0", compiled.mlog)
+
+        header = "#processor: world\n#links: cell1\n"
+        res_orig = run_with_mindustry(header + compiled.mlog)
+        self.assertTrue(res_orig.success, f"Vars.queries world execution failed: {res_orig.message}")
+        self.assertEqual(res_orig.vars.get("unit_q_len"), 2.0)
+        self.assertEqual(res_orig.vars.get("u0"), "flare")
+        self.assertEqual(res_orig.vars.get("u0_type"), "flare")
+        self.assertEqual(res_orig.vars.get("empty_q_len"), 0.0)
+        self.assertEqual(res_orig.vars.get("u_none"), "null")
+        self.assertEqual(res_orig.vars.get("build_circle_len"), 2.0)
+        self.assertEqual(res_orig.vars.get("build_rect_len"), 3.0)
+
+        # Decompiler round-trip matches original JVM execution
+        decompiled_py = decompile(compiled.mlog)
+        recompiled = compile_py(decompiled_py, optimize=False, validate=True)
+        res_rt = run_with_mindustry(header + recompiled.mlog)
+        self.assertTrue(res_rt.success, f"Vars.queries roundtrip failed: {res_rt.message}")
+        for key in ("unit_q_len", "u0", "u0_type", "empty_q_len", "u_none", "build_circle_len", "build_rect_len"):
+            self.assertEqual(res_rt.vars.get(key), res_orig.vars.get(key))
+
+        # On a regular (non-privileged) processor, reading Vars.queries evaluates to null
+        std_compiled = compile_py("from mlog import Vars\nq_std = Vars.queries\n", validate=True)
+        self.assertEqual(std_compiled.mlog.strip(), "set q_std @queries")
+        res_std = run_with_mindustry(std_compiled.mlog)
+        self.assertTrue(res_std.success, f"Standard processor Vars.queries read failed: {res_std.message}")
+        self.assertEqual(res_std.vars.get("q_std"), "null")
+
 
 if __name__ == "__main__":
     unittest.main()

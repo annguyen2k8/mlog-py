@@ -198,7 +198,7 @@ BUILTIN_VARS_SPEC: list[dict[str, object]] = [
     {"name": "ctrlProcessor", "token": "@ctrlProcessor", "readonly": True, "category": "General", "type": "int", "doc": "Unit controller type: processor (1)"},
     {"name": "ctrlPlayer", "token": "@ctrlPlayer", "readonly": True, "category": "General", "type": "int", "doc": "Unit controller type: player (2)"},
     {"name": "ctrlCommand", "token": "@ctrlCommand", "readonly": True, "category": "General", "type": "int", "doc": "Unit controller type: command (3)"},
-    # Map (9)
+    # Map (10)
     {"name": "time", "token": "@time", "readonly": True, "category": "Map", "type": "float", "doc": "Playtime of current save, in milliseconds"},
     {"name": "tick", "token": "@tick", "readonly": True, "category": "Map", "type": "int", "doc": "Playtime of current save, in ticks (1 second = 60 ticks)"},
     {"name": "second", "token": "@second", "readonly": True, "category": "Map", "type": "float", "doc": "Playtime of current save, in seconds"},
@@ -208,6 +208,7 @@ BUILTIN_VARS_SPEC: list[dict[str, object]] = [
     {"name": "mapw", "token": "@mapw", "readonly": True, "category": "Map", "type": "int", "doc": "Map width in tiles"},
     {"name": "maph", "token": "@maph", "readonly": True, "category": "Map", "type": "int", "doc": "Map height in tiles"},
     {"name": "wait", "token": "@wait", "readonly": True, "category": "Map", "type": "Any", "doc": "Internal message wait sentinel (World Processor; null on regular processors)"},
+    {"name": "queries", "token": "@queries", "readonly": True, "category": "Map", "type": "Any", "doc": "Spatial query results array populated by query (World Processor; null on regular processors)"},
     # Network / Clientside (9)
     {"name": "server", "token": "@server", "readonly": True, "category": "Network", "type": "int", "doc": "True if running on a server or in singleplayer, false otherwise"},
     {"name": "client", "token": "@client", "readonly": True, "category": "Network", "type": "int", "doc": "True if running on a client connected to a server"},
