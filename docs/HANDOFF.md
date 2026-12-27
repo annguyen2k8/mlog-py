@@ -25,8 +25,18 @@
 
 ---
 
-## 2. Protected Boundaries & Next Step
+## 2. Remediation Round 1 (`M19-R1`–`M19-R6`)
+
+Closed all findings from the fresh read-only Gemini 4 Helium (High) audit of `cd50035`:
+- **M19-R1 (HIGH)**: `ingest_review_report()` now completes full handoff binding, schema, provenance, verdict, and finding checks before any idempotent return; `prepare-review --write-state` clears `last_ingested_review` and resets phase to `awaiting_helium_review`.
+- **M19-R2 (MEDIUM)**: `load_effective_active_run()` fails closed when `review_handoff.meta.json` `handoff_sha256` conflicts with pinned `active_run.review_handoff_sha256`.
+- **M19-R3 (MEDIUM)**: `ingest-review --write-state` executes load/validate/ingest/write entirely under `locked_workflow_state()` (eliminates TOCTOU double-increment).
+- **M19-R4–R6 & F-2 polish**: Reconciled `docs/autonomous-workflow.md` transition table, bound `authorize_recovery_transition()` to `active_run.milestone_id`, validated `decisions` entries are objects and `ci_checks.head_sha` syntax, confined implicit `ex_dir/*` reads with `resolve_contained_path()`, handled explicit `None` paths in `recover_fresh_session()`, and enforced `record-evidence --milestone-id == active_run.milestone_id`.
+
+---
+
+## 3. Protected Boundaries & Next Step
 
 - **Protected Boundaries (`0` diff)**: `AGENTS.md`, all `7` protected `.pyi` stubs, `mlog/`, `src/`, `../Mindustry`, and root checkout `mlog-py` dirty files preserved intact.
 - **Migration**: `.agents/memory/workflow_state.json` upgraded from schema v1 to schema v2 via `python3 tools/autonomous_workflow.py migrate-state --write-state`.
-- **Next Step**: Complete final local + exact-SHA CI gates, generate shared handoff in detached `mlog-py-m19-review`, execute fresh read-only Gemini 4 Helium (High) review, and stop before merging PR #10.
+- **Next Step**: Verify exact-SHA CI on the Round 1 commit, generate shared handoff in detached `mlog-py-m19-r2-review`, execute fresh read-only Gemini 4 Helium (High) re-review, and stop before merging PR #10.

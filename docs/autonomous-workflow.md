@@ -170,9 +170,9 @@ All phase updates to `active_run.phase` are enforced against this explicit trans
 | `implementing` | `ci_verifying`, `blocked` |
 | `ci_verifying` | `awaiting_helium_review`, `implementing`, `blocked` |
 | `awaiting_helium_review` | `remediating`, `ready_to_integrate`, `blocked` |
-| `remediating` | `ci_verifying`, `implementing`, `blocked` |
-| `ready_to_integrate` | `integrated`, `remediating`, `blocked` |
-| `integrated` | `planning`, `blocked` |
+| `remediating` | `ci_verifying`, `awaiting_helium_review`, `blocked` |
+| `ready_to_integrate` | `integrated`, `awaiting_helium_review`, `blocked` |
+| `integrated` | `planning` |
 | `blocked` | **Irreversible** without an explicitly resolved recovery decision in `state.decisions` with `authorizes_recovery: true` |
 
 Self-transitions are permitted only for idempotent re-ingestion of an already-applied report/handoff.

@@ -20,13 +20,19 @@
   - **F-10**: `notify` CLI exits `1` when notification or sound fails; expanded `POLICY_SCAN_FILES` (`docs/DEVELOPMENT_STRATEGY.md`, `docs/adr/0007-autonomous-engineering-workflow.md`, and generated review handoffs) with balanced-parenthesis `invoke_subagent(...)` scanning.
   - Upgraded `.agents/memory/workflow_state.json` to schema v2 via `tools/autonomous_workflow.py migrate-state --write-state`.
   - Updated `docs/autonomous-workflow.md` and `docs/adr/0007-autonomous-engineering-workflow.md`.
+- **Remediation Round 1 (`M19-R1`–`M19-R6`)**: closed all 3 blocking + 3 non-blocking findings from fresh read-only Gemini 4 Helium (High) audit of `cd50035`:
+  - **M19-R1**: Removed early `last_ingested_review` short-circuit in `ingest_review_report()` (always validate full handoff binding, schema, provenance, verdict, and findings before idempotent return); `prepare-review --write-state` now clears `last_ingested_review` and resets phase to `awaiting_helium_review`.
+  - **M19-R2**: `load_effective_active_run()` now verifies `review_handoff.meta.json` `handoff_sha256` against pinned `active_run.review_handoff_sha256` and fails closed on mismatch.
+  - **M19-R3**: Serialized full read/validate/ingest/write cycle inside `locked_workflow_state()` in `ingest-review --write-state` (eliminates TOCTOU double-increment).
+  - **M19-R4**: Reconciled `docs/autonomous-workflow.md` Legal Phase Transition Table with `LEGAL_PHASE_TRANSITIONS`.
+  - **M19-R5**: `authorize_recovery_transition()` now binds `decision.workstream == active_run.milestone_id`.
+  - **M19-R6 + F-2 polish**: Verified `decisions` entries are JSON objects and `ci_checks.head_sha` is null or 40-hex SHA; confined implicit `ex_dir/*` reads via `resolve_contained_path()`; fixed `None` stringification in `recover_fresh_session()`; bound `record-evidence --milestone-id` to `active_run.milestone_id`.
 - Preserved protected boundaries (`0` diff): `AGENTS.md`, all `7` protected `.pyi` stubs, `mlog/`, `src/`, `../Mindustry`, and root checkout `mlog-py` dirty files.
 
 ## Next
 
-1. Verify all local gates (`ruff`, `isort`, `mypy`, focused tests, `audit`, `--fast` + hygiene, `--all` JVM v160.7).
-2. Commit and push remediation to `infra/autonomous-engineering-workflow` (PR #10), verify exact-SHA GitHub Actions `CI` (`6/6`) and non-publishing `Publish to PyPI`.
-3. Record exact-SHA evidence, create clean detached review worktree `mlog-py-m19-review`, prepare shared handoff, test cold-start recovery in both worktrees, and run fresh read-only Gemini 4 Helium (High) review. Do NOT merge PR #10.
+1. Push Round 1 remediation to `infra/autonomous-engineering-workflow` (PR #10) and verify exact-SHA GitHub Actions `CI` (`6/6`) and non-publishing `Publish to PyPI`.
+2. Record exact-SHA evidence, create clean detached review worktree `mlog-py-m19-r2-review`, prepare shared handoff, test cold-start recovery in both worktrees, and run fresh read-only Gemini 4 Helium (High) re-review. Do NOT merge PR #10.
 
 ## Blocked
 
@@ -36,8 +42,8 @@
 
 - `ruff check .`: `All checks passed!` (exit `0`); `isort --check-only .`: `Skipped 9 files` (exit `0`).
 - `python3 -m mypy --no-native-parser --explicit-package-bases --follow-imports=silent tools/autonomous_workflow.py tests/test_autonomous_workflow.py tests/test_agent_memory.py`: `Success: no issues found in 3 source files`.
-- `python3 -m unittest tests.test_autonomous_workflow tests.test_agent_memory tests.test_mirror_parity -v`: **`40/40 OK`**.
+- `python3 -m unittest tests.test_autonomous_workflow tests.test_agent_memory tests.test_mirror_parity -v`: **`41/41 OK`**.
 - `python3 tools/autonomous_workflow.py audit --json`: **`ok: true`**, `errors: []`, `warnings: []`.
-- `python3 run_tests.py --fast -v` + `tools/verify_ci_fast_hygiene.py`: **`1,597/1,597` passed** (`0` skips, `5/5` mirror parity).
-- `python3 run_tests.py --all` (real Mindustry `v160.7` JVM harness in `$TMPDIR`): **`2,348/2,348` PASSED** (`0` skips, `0` failures, `0` errors, `252.11s`).
+- `python3 run_tests.py --fast -v` + `tools/verify_ci_fast_hygiene.py`: **`1,598/1,598` passed** (`0` skips, `5/5` mirror parity).
+- `python3 run_tests.py --all` (real Mindustry `v160.7` JVM harness in `$TMPDIR`): **`2,349/2,349` PASSED** (`0` skips, `0` failures, `0` errors, `256.06s`).
 - Protected boundaries: `git diff main -- AGENTS.md <7 stubs> mlog/ src/` empty; `../Mindustry` clean at `17012d61d9e4c3cbd9820d87e81c24495486ac53`; root `mlog-py` dirty checkout untouched.

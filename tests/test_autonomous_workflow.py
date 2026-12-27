@@ -1164,6 +1164,258 @@ class TestAutonomousWorkflow(unittest.TestCase):
             dec = aw.evaluate_stop_conditions(state, requested_action=blocked)
             self.assertTrue(dec.should_stop, f"Expected stop for {blocked}")
 
+    def test_m19_r1_to_r6_audit_remediation(self):
+        """Regression tests for M19-R1..M19-R6 and F-2 polish findings."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base_sha, head_sha, _ = _create_synthetic_repo(Path(tmp))
+            state = aw.load_workflow_state(root)
+            review_wt = Path(tmp) / "m19-wt"
+            _git(root, "worktree", "add", "--detach", str(review_wt), head_sha)
+
+            # Prepare initial handoff N1 and bind passing checks.
+            p_n1 = subprocess.run(
+                [
+                    sys.executable,
+                    str(WORKFLOW_SCRIPT),
+                    "--repo-root",
+                    str(root),
+                    "prepare-review",
+                    "--milestone-id",
+                    "P1-4A",
+                    "--title",
+                    "Handoff N1",
+                    "--branch",
+                    state["active_run"]["branch"],
+                    "--base-sha",
+                    base_sha,
+                    "--head-sha",
+                    head_sha,
+                    "--review-worktree",
+                    str(review_wt),
+                    "--write-state",
+                    "--json",
+                ],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(p_n1.returncode, 0, p_n1.stdout + p_n1.stderr)
+            meta1 = json.loads(p_n1.stdout)
+            n1, hsha1 = meta1["handoff_id"], meta1["handoff_sha256"]
+            rep1_path = Path(meta1["review_report_path"])
+            rep1 = _make_review_report(
+                milestone_id="P1-4A",
+                base_sha=base_sha,
+                head_sha=head_sha,
+                handoff_id=n1,
+                handoff_sha256=hsha1,
+                verdict="PASS",
+            )
+            rep1_path.write_text(json.dumps(rep1, indent=2), encoding="utf-8")
+
+            # Ingest R1 -> phase becomes ready_to_integrate.
+            ing1 = subprocess.run(
+                [
+                    sys.executable,
+                    str(WORKFLOW_SCRIPT),
+                    "--repo-root",
+                    str(root),
+                    "ingest-review",
+                    "--report",
+                    str(rep1_path),
+                    "--write-state",
+                    "--json",
+                ],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(ing1.returncode, 0, ing1.stdout + ing1.stderr)
+            self.assertEqual(
+                aw.load_workflow_state(root)["active_run"]["phase"],
+                "ready_to_integrate",
+            )
+
+            # M19-R1: Rotate handoff to N2 -> clears last_ingested_review and resets phase;
+            # stale report R1 MUST fail both ingest_review_report and gate-check!
+            p_n2 = subprocess.run(
+                [
+                    sys.executable,
+                    str(WORKFLOW_SCRIPT),
+                    "--repo-root",
+                    str(root),
+                    "prepare-review",
+                    "--milestone-id",
+                    "P1-4A",
+                    "--title",
+                    "Handoff N2",
+                    "--branch",
+                    state["active_run"]["branch"],
+                    "--base-sha",
+                    base_sha,
+                    "--head-sha",
+                    head_sha,
+                    "--review-worktree",
+                    str(review_wt),
+                    "--write-state",
+                    "--json",
+                ],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(p_n2.returncode, 0, p_n2.stdout + p_n2.stderr)
+            meta2 = json.loads(p_n2.stdout)
+            after_n2 = aw.load_workflow_state(root)
+            self.assertIsNone(after_n2["active_run"]["last_ingested_review"])
+            self.assertEqual(after_n2["active_run"]["phase"], "awaiting_helium_review")
+            self.assertIn(n1, after_n2["active_run"]["consumed_handoff_ids"])
+
+            # Direct spoof attempt keeping old last_ingested_review against rotated handoff N2.
+            spoof = copy.deepcopy(after_n2)
+            spoof["active_run"]["phase"] = "ready_to_integrate"
+            spoof["active_run"]["last_ingested_review"] = {
+                "report_digest": aw._canonical_json_sha256(rep1),
+                "head_sha": head_sha,
+                "handoff_id": n1,
+                "verdict": "PASS",
+            }
+            local_c, ci_c = _make_passing_checks(head_sha)
+            spoof["active_run"]["local_checks"] = local_c
+            spoof["active_run"]["ci_checks"] = ci_c
+            spoof_res = aw.ingest_review_report(
+                spoof,
+                rep1,
+                current_head_sha=head_sha,
+                expected_handoff_id=meta2["handoff_id"],
+                expected_handoff_sha256=meta2["handoff_sha256"],
+                allow_ready_verification=True,
+            )
+            self.assertFalse(spoof_res.accepted)
+            gate_stale = aw.evaluate_gate_check(root, spoof, review_report=rep1)
+            self.assertFalse(gate_stale.ready_to_integrate)
+
+            # M19-R2: Tampered meta.json handoff_sha256 with matching handoff_id MUST fail closed.
+            ex_dir = Path(meta2["exchange_dir"])
+            meta_file = ex_dir / "review_handoff.meta.json"
+            orig_meta_txt = meta_file.read_text(encoding="utf-8")
+            tampered_meta = json.loads(orig_meta_txt)
+            tampered_meta["handoff_sha256"] = "e" * 64
+            meta_file.write_text(json.dumps(tampered_meta, indent=2), encoding="utf-8")
+            _, _, ov_errs = aw.load_effective_active_run(root, after_n2, head_sha)
+            self.assertTrue(any("handoff_sha256" in e for e in ov_errs))
+            meta_file.write_text(orig_meta_txt, encoding="utf-8")
+
+            # M19-R3: Concurrent identical CHANGES_REQUESTED ingest-review calls
+            # MUST serialize cleanly and increment remediation_round ONLY ONCE.
+            chg_rep = _make_review_report(
+                milestone_id="P1-4A",
+                base_sha=base_sha,
+                head_sha=head_sha,
+                handoff_id=meta2["handoff_id"],
+                handoff_sha256=meta2["handoff_sha256"],
+                verdict="CHANGES_REQUESTED",
+                findings=[
+                    {
+                        "id": "F-1",
+                        "severity": "HIGH",
+                        "classification": "blocking",
+                        "status": "open",
+                        "files": ["tools/autonomous_workflow.py"],
+                        "summary": "Concurrency check.",
+                    }
+                ],
+            )
+            rep1_path.write_text(json.dumps(chg_rep, indent=2), encoding="utf-8")
+            cmd = [
+                sys.executable,
+                str(WORKFLOW_SCRIPT),
+                "--repo-root",
+                str(root),
+                "ingest-review",
+                "--report",
+                str(rep1_path),
+                "--write-state",
+                "--json",
+            ]
+            proc_a = subprocess.Popen(cmd, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            proc_b = subprocess.Popen(cmd, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            out_a, err_a = proc_a.communicate(timeout=30)
+            out_b, err_b = proc_b.communicate(timeout=30)
+            self.assertEqual(proc_a.returncode, 0, out_a + err_a)
+            self.assertEqual(proc_b.returncode, 0, out_b + err_b)
+            self.assertEqual(
+                aw.load_workflow_state(root)["active_run"]["remediation_round"], 1
+            )
+            flags = sorted(
+                [json.loads(out_a)["already_ingested"], json.loads(out_b)["already_ingested"]]
+            )
+            self.assertEqual(flags, [False, True])
+
+            # M19-R5: authorize_recovery_transition rejects wrong workstream.
+            rec_state = copy.deepcopy(after_n2)
+            rec_state["active_run"]["phase"] = "blocked"
+            rec_state["decisions"]["D_WRONG_WS"] = {
+                "status": "decided",
+                "workstream": "OTHER-MS",
+                "summary": "Wrong milestone recovery",
+                "authorizes_recovery": True,
+            }
+            ok_wrong, errs_wrong = aw.authorize_recovery_transition(
+                rec_state, target_phase="remediating", decision_id="D_WRONG_WS"
+            )
+            self.assertFalse(ok_wrong)
+            self.assertTrue(any("workstream" in e for e in errs_wrong))
+
+            # M19-R6 + F-2 polish: non-dict decision value, bad ci_checks.head_sha,
+            # symlink escape inside ex_dir, explicit None paths in recover, and
+            # record-evidence mismatched --milestone-id.
+            bad_dec = copy.deepcopy(after_n2)
+            bad_dec["decisions"]["D_BAD"] = "not-an-object"
+            self.assertTrue(
+                any("decisions.D_BAD" in e for e in aw.validate_workflow_state(bad_dec))
+            )
+            bad_ci_sha = copy.deepcopy(after_n2)
+            bad_ci_sha["active_run"]["ci_checks"]["head_sha"] = "not-a-sha"
+            self.assertTrue(
+                any("ci_checks.head_sha" in e for e in aw.validate_workflow_state(bad_ci_sha))
+            )
+
+            outside_ev = Path(tmp) / "outside_ev.json"
+            outside_ev.write_text('{"head_sha": "' + head_sha + '"}', encoding="utf-8")
+            ev_link = ex_dir / "evidence.json"
+            ev_link.symlink_to(outside_ev)
+            _, _, sym_errs = aw.load_effective_active_run(root, after_n2, head_sha)
+            self.assertTrue(any("Unsafe shared evidence.json" in e for e in sym_errs))
+            ev_link.unlink()
+
+            none_path_state = copy.deepcopy(after_n2)
+            none_path_state["active_run"]["review_handoff_path"] = None
+            none_path_state["active_run"]["review_report_path"] = None
+            aw.save_workflow_state(root, none_path_state)
+            rec_none = aw.recover_fresh_session(root, check_git=True)
+            self.assertTrue(rec_none.ok, rec_none.audit.errors)
+
+            bad_ev = subprocess.run(
+                [
+                    sys.executable,
+                    str(WORKFLOW_SCRIPT),
+                    "--repo-root",
+                    str(root),
+                    "record-evidence",
+                    "--milestone-id",
+                    "WRONG-MS",
+                    "--head-sha",
+                    head_sha,
+                    "--json",
+                ],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(bad_ev.returncode, 1)
+            self.assertFalse(json.loads(bad_ev.stdout)["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

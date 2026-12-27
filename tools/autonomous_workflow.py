@@ -1183,6 +1183,11 @@ def validate_workflow_state(state: dict[str, Any]) -> list[str]:
         decision_ids: set[str] = set()
     else:
         decision_ids = set(decisions.keys())
+        for dec_key, dec_val in decisions.items():
+            if not isinstance(dec_val, dict):
+                errors.append(
+                    f"decisions.{dec_key} must be an object, got {type(dec_val).__name__}"
+                )
 
     active = state.get("active_run")
     if not isinstance(active, dict):
@@ -1296,6 +1301,13 @@ def validate_workflow_state(state: dict[str, Any]) -> list[str]:
         if not isinstance(ci_checks, dict):
             errors.append("active_run.ci_checks must be an object")
         else:
+            cc_sha = ci_checks.get("head_sha")
+            if cc_sha is not None and (
+                not isinstance(cc_sha, str) or not HEX_SHA_RE.match(cc_sha)
+            ):
+                errors.append(
+                    f"active_run.ci_checks.head_sha must be null or 40-hex SHA: {cc_sha!r}"
+                )
             for run_key in ("ci_run_id", "publish_run_id"):
                 val = ci_checks.get(run_key)
                 if val is not None and (not _is_strict_int(val) or val <= 0):
@@ -1410,6 +1422,14 @@ def authorize_recovery_transition(
         return False, [
             f"Recovery decision {decision_id!r} does not set authorizes_recovery=True"
         ]
+    milestone_id = active.get("milestone_id")
+    if decision.get("workstream") != milestone_id:
+        return False, [
+            (
+                f"Recovery decision {decision_id!r} workstream {decision.get('workstream')!r} "
+                f"does not match active_run.milestone_id {milestone_id!r}"
+            )
+        ]
     return True, []
 
 
@@ -1446,9 +1466,13 @@ def load_effective_active_run(
     except ValueError:
         return active, None, errors
 
-    # Overlay exact-SHA evidence.json if present.
-    ev_path = ex_dir / "evidence.json"
-    if ev_path.is_file():
+    # Overlay exact-SHA evidence.json if present (contained inside ex_dir).
+    try:
+        ev_path = resolve_contained_path(ex_dir, "evidence.json", require_relative=True)
+    except ValueError as exc:
+        errors.append(f"Unsafe shared evidence.json path: {exc}")
+        ev_path = None
+    if ev_path is not None and ev_path.is_file():
         try:
             ev = load_json_object(ev_path, "evidence.json")
         except (OSError, ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
@@ -1478,9 +1502,15 @@ def load_effective_active_run(
                     "Shared evidence.json milestone_id/head_sha mismatch against exact HEAD"
                 )
 
-    # Overlay exact-SHA handoff metadata if present.
-    meta_path = ex_dir / "review_handoff.meta.json"
-    if meta_path.is_file():
+    # Overlay exact-SHA handoff metadata if present (contained inside ex_dir).
+    try:
+        meta_path = resolve_contained_path(
+            ex_dir, "review_handoff.meta.json", require_relative=True
+        )
+    except ValueError as exc:
+        errors.append(f"Unsafe shared review_handoff.meta.json path: {exc}")
+        meta_path = None
+    if meta_path is not None and meta_path.is_file():
         try:
             meta = load_json_object(meta_path, "review_handoff.meta.json")
         except (OSError, ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
@@ -1488,12 +1518,18 @@ def load_effective_active_run(
         else:
             if meta.get("head_sha") == actual_head and meta.get("milestone_id") == milestone_id:
                 state_hid = active.get("review_handoff_id")
+                state_hsha = active.get("review_handoff_sha256")
                 meta_hid = meta.get("handoff_id")
                 meta_hsha = meta.get("handoff_sha256")
                 if state_hid is not None and meta_hid != state_hid:
                     errors.append(
                         f"Shared review_handoff.meta.json handoff_id ({meta_hid!r}) "
                         f"conflicts with active_run.review_handoff_id ({state_hid!r})"
+                    )
+                elif state_hsha is not None and meta_hsha != state_hsha:
+                    errors.append(
+                        f"Shared review_handoff.meta.json handoff_sha256 ({meta_hsha!r}) "
+                        f"conflicts with active_run.review_handoff_sha256 ({state_hsha!r})"
                     )
                 else:
                     if isinstance(meta_hid, str) and NONCE_RE.match(meta_hid):
@@ -2103,36 +2139,27 @@ def ingest_review_report(
         else active.get("review_handoff_sha256")
     )
 
-    # Idempotency check BEFORE phase-transition check: exact duplicate report
-    # for the same head_sha + handoff_id returns current phase without bumping round.
+    # Compute exact idempotency flag, but NEVER short-circuit before full
+    # handoff binding, schema, provenance, verdict, and finding validation (M19-R1).
     last_ing = active.get("last_ingested_review")
-    if (
+    is_exact_idempotent = (
         isinstance(last_ing, dict)
         and last_ing.get("report_digest") == report_digest
         and last_ing.get("head_sha") == current_head_sha
         and reviewed_sha_str == current_head_sha
+        and isinstance(eff_handoff_id, str)
         and isinstance(report_handoff_id, str)
-        and last_ing.get("handoff_id") == report_handoff_id
+        and report_handoff_id == eff_handoff_id
+        and last_ing.get("handoff_id") == eff_handoff_id
         and current_phase != "blocked"
-    ):
-        return ReviewIngestionResult(
-            accepted=True,
-            next_phase=current_phase,
-            verdict=verdict_str,
-            reviewed_sha=reviewed_sha_str,
-            blocking_findings=(),
-            non_blocking_findings=(),
-            errors=(),
-            stop_required=False,
-            stop_reason=None,
-            already_ingested=True,
-            report_digest=report_digest,
-        )
+    )
 
     # Enforce legal ingestion phase.
     allowed_input_phases = {"awaiting_helium_review"}
     if allow_ready_verification:
         allowed_input_phases.add("ready_to_integrate")
+    if is_exact_idempotent and current_phase in {"remediating", "ready_to_integrate"}:
+        allowed_input_phases.add(current_phase)
     if current_phase not in allowed_input_phases:
         errors.append(
             f"Cannot ingest review report while active_run.phase is {current_phase!r}; "
@@ -2187,7 +2214,11 @@ def ingest_review_report(
         errors.append(
             f"Review handoff_id {report_handoff_id!r} does not match expected {eff_handoff_id!r} (stale/mismatched handoff)"
         )
-    elif isinstance(consumed_ids, list) and report_handoff_id in consumed_ids:
+    elif (
+        isinstance(consumed_ids, list)
+        and report_handoff_id in consumed_ids
+        and not is_exact_idempotent
+    ):
         errors.append(
             f"Review handoff_id {report_handoff_id!r} was already consumed (replay rejected)"
         )
@@ -2278,6 +2309,38 @@ def ingest_review_report(
             errors=tuple(errors),
             stop_required=True,
             stop_reason="invalid_or_stale_review_report",
+            report_digest=report_digest,
+        )
+
+    if is_exact_idempotent:
+        if allow_ready_verification and (
+            verdict_str not in {"PASS", "PASS_WITH_NOTES"} or blocking
+        ):
+            return ReviewIngestionResult(
+                accepted=False,
+                next_phase=current_phase,
+                verdict=verdict_str,
+                reviewed_sha=reviewed_sha_str,
+                blocking_findings=tuple(blocking),
+                non_blocking_findings=tuple(non_blocking),
+                errors=(
+                    "Non-passing review report cannot satisfy ready_to_integrate verification",
+                ),
+                stop_required=True,
+                stop_reason="non_passing_review_report",
+                report_digest=report_digest,
+            )
+        return ReviewIngestionResult(
+            accepted=True,
+            next_phase=current_phase,
+            verdict=verdict_str,
+            reviewed_sha=reviewed_sha_str,
+            blocking_findings=tuple(blocking),
+            non_blocking_findings=tuple(non_blocking),
+            errors=(),
+            stop_required=False,
+            stop_reason=None,
+            already_ingested=True,
             report_digest=report_digest,
         )
 
@@ -2730,19 +2793,23 @@ def evaluate_gate_check(
 
     # Verify shared handoff integrity & detached review worktree if configured (F-6).
     if ex_dir is not None and current_head is not None:
-        handoff_file = ex_dir / "review_handoff.md"
         expected_hsha = active.get("review_handoff_sha256")
         if expected_hsha is not None:
-            if not handoff_file.is_file():
-                failures.append(
-                    f"Missing shared review_handoff.md in {ex_dir}"
+            try:
+                handoff_file = resolve_contained_path(
+                    ex_dir, "review_handoff.md", require_relative=True
                 )
+            except ValueError as exc:
+                failures.append(f"Unsafe shared review_handoff.md path: {exc}")
             else:
-                actual_hsha = _text_sha256(handoff_file.read_text(encoding="utf-8"))
-                if actual_hsha != expected_hsha:
-                    failures.append(
-                        f"Shared review_handoff.md SHA-256 mismatch: expected {expected_hsha}, got {actual_hsha}"
-                    )
+                if not handoff_file.is_file():
+                    failures.append(f"Missing shared review_handoff.md in {ex_dir}")
+                else:
+                    actual_hsha = _text_sha256(handoff_file.read_text(encoding="utf-8"))
+                    if actual_hsha != expected_hsha:
+                        failures.append(
+                            f"Shared review_handoff.md SHA-256 mismatch: expected {expected_hsha}, got {actual_hsha}"
+                        )
         rw = active.get("review_worktree")
         if isinstance(rw, str) and rw.strip():
             failures.extend(_validate_review_worktree(repo_root, rw, current_head))
@@ -2824,8 +2891,18 @@ def recover_fresh_session(
         status_match = HANDOFF_STATUS_RE.search(mem_handoff)
         handoff_status = status_match.group(1) if status_match else None
 
-    handoff_rel = str(active.get("review_handoff_path", ".agents/memory/review_handoff.md"))
-    report_rel = str(active.get("review_report_path", ".agents/memory/review_report.json"))
+    raw_handoff_rel = active.get("review_handoff_path")
+    handoff_rel = (
+        raw_handoff_rel
+        if isinstance(raw_handoff_rel, str) and raw_handoff_rel
+        else ".agents/memory/review_handoff.md"
+    )
+    raw_report_rel = active.get("review_report_path")
+    report_rel = (
+        raw_report_rel
+        if isinstance(raw_report_rel, str) and raw_report_rel
+        else ".agents/memory/review_report.json"
+    )
     local_handoff_path = resolve_contained_path(repo_root, handoff_rel, require_relative=True)
     local_report_path = resolve_contained_path(repo_root, report_rel, require_relative=True)
 
@@ -3092,7 +3169,9 @@ def _resolve_report_path(
     if raw_report is not None:
         return resolve_contained_path(repo_root, raw_report, allow_dirs=allow_dirs)
     if ex_dir is not None:
-        shared = ex_dir / "review_report.json"
+        shared = resolve_contained_path(
+            ex_dir, "review_report.json", require_relative=True
+        )
         if shared.is_file():
             return shared
     return None
@@ -3159,6 +3238,13 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "record-evidence":
             state = load_workflow_state(repo_root)
+            active_ms = state.get("active_run", {}).get("milestone_id")
+            if args.milestone_id != active_ms:
+                return _emit_error(
+                    f"--milestone-id {args.milestone_id!r} does not match "
+                    f"active_run.milestone_id {active_ms!r}",
+                    as_json=as_json,
+                )
             actual_head, head_errs = verify_exact_head_sha(
                 repo_root,
                 state.get("active_run", {}).get("head_sha"),
@@ -3286,14 +3372,27 @@ def main(argv: list[str] | None = None) -> int:
             if args.write_state:
                 with locked_workflow_state(repo_root) as locked_state:
                     active = locked_state["active_run"]
+                    if active.get("phase") != "awaiting_helium_review":
+                        trans_errs = transition_phase(
+                            locked_state, "awaiting_helium_review"
+                        )
+                        if trans_errs:
+                            return _emit_error("; ".join(trans_errs), as_json=as_json)
+                        active["phase"] = "awaiting_helium_review"
                     prev_hid = active.get("review_handoff_id")
                     consumed = list(active.get("consumed_handoff_ids", []))
-                    if isinstance(prev_hid, str) and NONCE_RE.match(prev_hid) and prev_hid != nonce and prev_hid not in consumed:
+                    if (
+                        isinstance(prev_hid, str)
+                        and NONCE_RE.match(prev_hid)
+                        and prev_hid != nonce
+                        and prev_hid not in consumed
+                    ):
                         consumed.append(prev_hid)
                     active["consumed_handoff_ids"] = consumed
                     active["review_handoff_id"] = nonce
                     active["review_handoff_sha256"] = handoff_sha256
                     active["review_worktree"] = str(Path(args.review_worktree).resolve())
+                    active["last_ingested_review"] = None
                     save_workflow_state(repo_root, locked_state, _already_locked=True)
 
             if as_json:
@@ -3320,67 +3419,76 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "ingest-review":
-            state = load_workflow_state(repo_root)
-            actual_head, head_errs = verify_exact_head_sha(
-                repo_root,
-                state.get("active_run", {}).get("head_sha"),
-                cli_head_sha=args.head_sha,
-            )
-            if head_errs or actual_head is None:
-                return _emit_error("; ".join(head_errs), as_json=as_json)
-
-            effective_active, ingest_ex_dir, overlay_errs = load_effective_active_run(
-                repo_root, state, actual_head
-            )
-            if overlay_errs:
-                return _emit_error("; ".join(overlay_errs), as_json=as_json)
-
-            ingest_report_path = _resolve_report_path(repo_root, args.report, ingest_ex_dir)
-            if ingest_report_path is None:
-                return _emit_error(
-                    "No review report supplied and none found in shared exchange dir",
-                    as_json=as_json,
+            def _execute_ingest(
+                state_obj: dict[str, Any], *, persist: bool
+            ) -> tuple[ReviewIngestionResult | None, str | None]:
+                actual_head, head_errs = verify_exact_head_sha(
+                    repo_root,
+                    state_obj.get("active_run", {}).get("head_sha"),
+                    cli_head_sha=args.head_sha,
                 )
-            report_data = load_json_object(ingest_report_path, "review report")
+                if head_errs or actual_head is None:
+                    return None, "; ".join(head_errs)
 
-            # Verify on-disk review_handoff.md SHA-256 matches expected digest.
-            if ingest_ex_dir is not None and effective_active.get("review_handoff_sha256"):
-                handoff_file = ingest_ex_dir / "review_handoff.md"
-                if not handoff_file.is_file():
-                    return _emit_error(
-                        f"Missing shared review_handoff.md in {ingest_ex_dir}",
-                        as_json=as_json,
+                effective_active, ingest_ex_dir, overlay_errs = load_effective_active_run(
+                    repo_root, state_obj, actual_head
+                )
+                if overlay_errs:
+                    return None, "; ".join(overlay_errs)
+
+                ingest_report_path = _resolve_report_path(
+                    repo_root, args.report, ingest_ex_dir
+                )
+                if ingest_report_path is None:
+                    return (
+                        None,
+                        "No review report supplied and none found in shared exchange dir",
                     )
-                actual_hsha = _text_sha256(handoff_file.read_text(encoding="utf-8"))
-                if actual_hsha != effective_active["review_handoff_sha256"]:
-                    return _emit_error(
-                        f"Shared review_handoff.md SHA-256 mismatch: expected "
-                        f"{effective_active['review_handoff_sha256']}, got {actual_hsha}",
-                        as_json=as_json,
+                report_data = load_json_object(ingest_report_path, "review report")
+
+                # Verify on-disk review_handoff.md SHA-256 (contained in ex_dir).
+                if ingest_ex_dir is not None and effective_active.get(
+                    "review_handoff_sha256"
+                ):
+                    handoff_file = resolve_contained_path(
+                        ingest_ex_dir, "review_handoff.md", require_relative=True
                     )
+                    if not handoff_file.is_file():
+                        return (
+                            None,
+                            f"Missing shared review_handoff.md in {ingest_ex_dir}",
+                        )
+                    actual_hsha = _text_sha256(handoff_file.read_text(encoding="utf-8"))
+                    if actual_hsha != effective_active["review_handoff_sha256"]:
+                        return (
+                            None,
+                            (
+                                f"Shared review_handoff.md SHA-256 mismatch: expected "
+                                f"{effective_active['review_handoff_sha256']}, got {actual_hsha}"
+                            ),
+                        )
 
-            rw = effective_active.get("review_worktree")
-            if isinstance(rw, str) and rw.strip():
-                wt_errs = _validate_review_worktree(repo_root, rw, actual_head)
-                if wt_errs:
-                    return _emit_error("; ".join(wt_errs), as_json=as_json)
+                rw = effective_active.get("review_worktree")
+                if isinstance(rw, str) and rw.strip():
+                    wt_errs = _validate_review_worktree(repo_root, rw, actual_head)
+                    if wt_errs:
+                        return None, "; ".join(wt_errs)
 
-            eval_state = copy.deepcopy(state)
-            eval_state["active_run"] = effective_active
-            result = ingest_review_report(
-                eval_state,
-                report_data,
-                current_head_sha=actual_head,
-                expected_handoff_id=effective_active.get("review_handoff_id"),
-                expected_handoff_sha256=effective_active.get("review_handoff_sha256"),
-            )
+                eval_state = copy.deepcopy(state_obj)
+                eval_state["active_run"] = effective_active
+                res = ingest_review_report(
+                    eval_state,
+                    report_data,
+                    current_head_sha=actual_head,
+                    expected_handoff_id=effective_active.get("review_handoff_id"),
+                    expected_handoff_sha256=effective_active.get("review_handoff_sha256"),
+                )
 
-            if args.write_state and result.accepted and not result.already_ingested:
-                with locked_workflow_state(repo_root) as locked_state:
-                    active = locked_state["active_run"]
-                    trans_errs = transition_phase(locked_state, result.next_phase)
+                if persist and res.accepted and not res.already_ingested:
+                    active = state_obj["active_run"]
+                    trans_errs = transition_phase(state_obj, res.next_phase)
                     if trans_errs:
-                        return _emit_error("; ".join(trans_errs), as_json=as_json)
+                        return None, "; ".join(trans_errs)
                     hid = report_data.get("handoff_id")
                     consumed = list(active.get("consumed_handoff_ids", []))
                     if (
@@ -3391,16 +3499,28 @@ def main(argv: list[str] | None = None) -> int:
                         consumed.append(hid)
                     active["consumed_handoff_ids"] = consumed
                     active["last_ingested_review"] = {
-                        "report_digest": result.report_digest,
+                        "report_digest": res.report_digest,
                         "head_sha": actual_head,
                         "handoff_id": hid,
-                        "verdict": result.verdict,
+                        "verdict": res.verdict,
                     }
-                    active["phase"] = result.next_phase
-                    if result.next_phase == "remediating":
+                    active["phase"] = res.next_phase
+                    if res.next_phase == "remediating":
                         active["remediation_round"] = active.get("remediation_round", 0) + 1
                         _reset_checks_for_remediation(active)
-                    save_workflow_state(repo_root, locked_state, _already_locked=True)
+                    save_workflow_state(repo_root, state_obj, _already_locked=True)
+
+                return res, None
+
+            if args.write_state:
+                with locked_workflow_state(repo_root) as locked_state:
+                    result, ingest_err = _execute_ingest(locked_state, persist=True)
+            else:
+                result, ingest_err = _execute_ingest(
+                    load_workflow_state(repo_root), persist=False
+                )
+            if ingest_err is not None or result is None:
+                return _emit_error(ingest_err or "Review ingestion failed", as_json=as_json)
 
             if as_json:
                 print(json.dumps(result.to_dict(), indent=2))
