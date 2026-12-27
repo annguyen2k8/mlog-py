@@ -487,7 +487,7 @@ def parse_operand_to_expr(token: str) -> Expr:
     if token.startswith('"') and token.endswith('"'):
         return ConstantExpr(value=unescape_mlog_string(token), raw_str=token)
 
-    from .semantics import parse_mlog_float, parse_mlog_int
+    from .semantics import is_python_keyword, parse_mlog_float, parse_mlog_int
 
     # Integer (within signed 64-bit Mindustry/compiler literal bounds)
     int_val = parse_mlog_int(token)
@@ -505,8 +505,7 @@ def parse_operand_to_expr(token: str) -> Expr:
     if token.startswith("@"):
         return ConstantExpr(value=token, raw_str=token)
 
-    import keyword
-    if keyword.iskeyword(token) or token in ("None", "True", "False") or not token.isidentifier():
+    if is_python_keyword(token) or not token.isidentifier():
         return CallExpr("raw", [ConstantExpr(value=token, raw_str=f'"{token}"')])
 
     # Valid identifier

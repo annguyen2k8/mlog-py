@@ -34,6 +34,11 @@ from .parser import MlogInstruction
 RESERVED_PYTHON_KEYWORDS = frozenset(keyword.kwlist) | frozenset(keyword.softkwlist)
 
 
+def is_python_keyword(name: str) -> bool:
+    """Check if name is a Python reserved keyword or literal that cannot be assigned to."""
+    return keyword.iskeyword(name) or name in ("None", "True", "False")
+
+
 class ArgumentSemanticRole(Enum):
     """Semantic role of an instruction argument."""
     VARIABLE_DEF = "variable_def"          # Destination variable defined/written
@@ -161,6 +166,40 @@ _PARAM_ROLE_MAP: dict[str, ArgumentSemanticRole] = {
     "rule": ArgumentSemanticRole.KEYWORD_OR_ENUM,
     "weather": ArgumentSemanticRole.KEYWORD_OR_ENUM,
 }
+
+# Argument indices parsed strictly as assembly-time static keywords/enums by
+# Mindustry v160.7 (via Enum.valueOf() or static lookup, never builder.var()).
+# Even when a program defines a variable sharing the token name (for example
+# `set announce 1; message announce 3 @wait`), these slots MUST render as
+# string literals rather than Python variable references.
+_STATIC_KEYWORD_SLOTS: dict[str, frozenset[int]] = {
+    "jump": frozenset({1}),
+    "op": frozenset({0}),
+    "control": frozenset({0}),
+    "ucontrol": frozenset({0}),
+    "draw": frozenset({0}),
+    "radar": frozenset({0, 1, 2, 3}),
+    "uradar": frozenset({0, 1, 2, 3}),
+    "ulocate": frozenset({0, 1}),
+    "lookup": frozenset({0}),
+    "select": frozenset({1}),
+    "query": frozenset({0, 1}),
+    "getblock": frozenset({0}),
+    "setblock": frozenset({0}),
+    "fetch": frozenset({0}),
+    "setrule": frozenset({0}),
+    "effect": frozenset({0}),
+    "message": frozenset({0}),
+    "cutscene": frozenset({0}),
+    "makemarker": frozenset({0}),
+    "setmarker": frozenset({0}),
+}
+
+
+def is_static_keyword_slot(opcode: str, arg_idx: int) -> bool:
+    """Return True if (opcode, arg_idx) is parsed strictly as an assembly-time static token."""
+    slots = _STATIC_KEYWORD_SLOTS.get(opcode)
+    return slots is not None and arg_idx in slots
 
 
 def get_argument_semantic_role(
@@ -403,13 +442,19 @@ def format_semantic_argument(
     if is_mlog_color_literal(arg):
         return f"raw({arg!r})"
 
-    import keyword
-    if keyword.iskeyword(arg) or arg in ("None", "True", "False"):
-        return f'raw("{arg}")'
-
     # 1. String literal already
     if is_string_literal(arg):
         return arg
+
+    # Assembly-time static keyword/enum slots never read runtime variables in
+    # Mindustry; always emit them as string literals even when a user variable
+    # or Python keyword shares the token name.
+    static_slots = _STATIC_KEYWORD_SLOTS.get(opcode)
+    if static_slots is not None and arg_idx in static_slots:
+        return quote_string_literal(arg)
+
+    if is_python_keyword(arg):
+        return f'raw("{arg}")'
 
     # Special handling for printchar and format content symbols (Items, Liquids, Units)
     if opcode in ("printchar", "format") and arg_idx == 0:

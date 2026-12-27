@@ -6,13 +6,7 @@ performs safe copy/constant propagation, and eliminates compiler temporaries
 strictly following the Zero Guessing principle.
 """
 
-import keyword
 from typing import Any, Optional
-
-
-def is_python_keyword(name: str) -> bool:
-    """Check if name is a Python reserved keyword or literal that cannot be assigned to."""
-    return keyword.iskeyword(name) or name in ("None", "True", "False")
 
 from .expression import (
     MLOG_TO_PY_BINARY_OPS,
@@ -36,6 +30,7 @@ from .semantics import (
     get_instruction_dest_vars,
     get_instruction_read_vars,
     is_mlog_color_literal,
+    is_python_keyword,
     is_safe_inline_expression,
     parse_mlog_float,
     parse_mlog_int,
