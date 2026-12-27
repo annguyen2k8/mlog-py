@@ -25,6 +25,8 @@ repository.
 | `AGENTS.md` | Always-on working rules and memory protocol | Change rarely; keep under 24 KB |
 | `.agents/memory/context.md` | Stable project context, architecture map, invariants | Update only when project-wide facts change |
 | `.agents/memory/handoff.md` | Current task state for the next agent | Replace at checkpoints and before ending a session |
+| `.agents/memory/workflow_state.json` | Machine-readable operational workflow state, roadmap DAG, and policy invariants | Update via `tools/autonomous_workflow.py` at milestone/review checkpoints |
+| `docs/autonomous-workflow.md` | Single authoritative autonomous engineering lifecycle & stop-condition spec | Update only when workflow policy changes (with ADR) |
 | `docs/adr/` | Durable technical decisions | Add a new ADR; do not rewrite old ones |
 | `docs/adr/README.md` | ADR index | Add a row for each new ADR |
 
@@ -85,8 +87,8 @@ Sources:
 1. Run the required tests.
 2. Update `handoff.md` with the final status, changed files, verification
    results, and any remaining work.
-3. If the user asked for a commit, include the memory changes in the commit.
-4. Never push unless the user explicitly asks.
+3. If the user asked for a commit (or within standing in-scope autonomous workflow authorization defined in [`docs/autonomous-workflow.md`](autonomous-workflow.md)), include the memory changes in the commit.
+4. Follow [`docs/autonomous-workflow.md`](autonomous-workflow.md) for standing in-scope push/PR/post-gate merge rules and explicit stop conditions (`AGENTS.md` itself remains protected without explicit owner approval).
 
 ## Handoff template
 
@@ -146,10 +148,11 @@ structural checks and agents can parse it.
 
 ## Verification
 
-Run the structural check after editing memory files:
+Run the structural and operational workflow checks after editing memory files:
 
 ```bash
-python -m unittest tests.test_agent_memory -v
+python -m unittest tests.test_agent_memory tests.test_autonomous_workflow -v
+python tools/autonomous_workflow.py recover
 ```
 
 Run the full project suite before finishing a code task:

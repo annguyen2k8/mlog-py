@@ -1,7 +1,9 @@
 # Project context
 
 Stable project facts for agents. Keep this file short. Current task state
-belongs in `handoff.md`; durable decisions belong in `docs/adr/`.
+belongs in `handoff.md` and `workflow_state.json`; durable decisions belong in
+`docs/adr/`; the authoritative engineering lifecycle lives in
+`docs/autonomous-workflow.md`.
 
 ## What this is
 
@@ -29,13 +31,14 @@ enforced in CI by `tests/test_mirror_parity.py`.
 | `mlog/emitter.py` | Two-pass label and address resolution |
 | `mlog/validator.py` | Direct IR (`validate_ir`) and text grammar/limit validation |
 | `mlog/metadata.py` | SSOT for opcodes, signatures, DSL metadata, and stub generation |
-| `mlog/mlog_registry.py` | Typed registry of opcodes, properties, and enums |
+| `mlog/mlog_registry.py` | Typed registry of opcodes, properties, and enums (`53/53` opcodes, `37` built-in tokens incl. `@queries`) |
 | `mlog/mlog_registry_data.py` | Generated registry data extracted from Mindustry source |
 | `mlog/beta/` | Hybrid `LocalArray` / `BlockArray` API (`ADR-005`) |
 | `mlog/content/` & `mlog/content_*.py` | Static Mindustry `v160.7` Content API, analyzer, validator, dataflow, explainability, and cache |
 | `mlog/decompiler/` | CFG, structuring, dataflow, naming, expression, function, and provenance recovery |
-| `tests/` | Unit, round-trip, compatibility, and JVM runtime tests (`144` modules) |
-| `docs/` | Authoritative specs, `docs/adr/`, and `docs/history/` archive |
+| `tools/` | Build harness, benchmarks, CI `--fast` hygiene gate, and `autonomous_workflow.py` lifecycle controller |
+| `tests/` | Unit, round-trip, compatibility, workflow, and JVM runtime tests (`147` modules) |
+| `docs/` | Authoritative specs (`autonomous-workflow.md`, `DEVELOPMENT_STRATEGY.md`), `docs/adr/`, and `docs/history/` archive |
 | `SKILL.md` | Deep agent manual for compiler/decompiler internals |
 
 ## Invariants
@@ -52,8 +55,8 @@ enforced in CI by `tests/test_mirror_parity.py`.
   (mirrored in `src/`) are the SSOT. Regenerate all `7` protected `.pyi` stubs
   (`mlog.pyi`, `mlog/__init__.pyi`, `src/mlog.pyi`, `mlog/mlog_registry.pyi`,
   `src/mlog_registry.pyi`, `mlog/content/__init__.pyi`,
-  `src/content/__init__.pyi`) via `python -m mlog.metadata`; never hand-edit
-  them.
+  `src/content/__init__.pyi`) via `python -m mlog.metadata` only with explicit
+  approval; never hand-edit them.
 - **Safe defaults**: `compile_py(..., optimize=False)`,
   `decompile(..., content_aware=False)`, and static analysis opt-in flags
   (`dataflow=False`, `interprocedural=False`, `explain=False`, `cache=None`)
@@ -63,77 +66,53 @@ enforced in CI by `tests/test_mirror_parity.py`.
   instructions in `UnstructuredNode`.
 - **Quality & tests**: Every bug fix needs a regression test. Python/config
   edits must pass `ruff check .` and `isort --check-only .` (never use blanket
-  unsafe autofixes).
-- **Development workflow**: Keep `main` stable; develop new features and fixes
-  on scoped Git branches (`fix/`, `feature/`, `compiler/`, `optimizer/`,
-  `decompiler/`, `runtime/`, `infra/`, `docs/`). See
-  `docs/DEVELOPMENT_STRATEGY.md` and `docs/DOCUMENTATION_STRUCTURE.md`.
+  unsafe autofixes); docs-only milestones must mark them explicitly N/A.
+- **Autonomous workflow & model separation**: See `docs/autonomous-workflow.md`
+  and `docs/adr/0007-autonomous-engineering-workflow.md`. **Gemini 4 Neon
+  (High)** owns implementation, remediation, and post-gate integration;
+  **Gemini 4 Helium (High)** owns read-only independent review exclusively in a
+  genuinely fresh manually switched `/clear` session against a clean detached
+  review worktree. Never run Helium as a Neon subagent.
 
 ## Verification
 
 | Command | Scope |
 | --- | --- |
+| `python tools/autonomous_workflow.py recover` | Cold-start operational state reload & audit |
 | `ruff check . && isort --check-only .` | Lint & import ordering (required for Python/config changes) |
 | `python run_tests.py --fast` | Pure-Python tiers; use while iterating |
 | `python run_tests.py --jvm` | Real Mindustry `v160.7` engine |
 | `python run_tests.py --all` | Full suite; required before completion |
 
-The JVM harness auto-discovers `Mindustry`/`Mindustry-source` and `Arc`
-checkouts. If the harness is unavailable, JVM tests skip with a reason. Record
-that in the handoff instead of claiming a full pass.
+## CI, Packaging & Platform Notes (Durable Lessons)
 
-## CI, Packaging & Integration Workflow (Durable Lessons)
-
-- **Exact-commit GitHub Actions verification**: Always query runs by exact head
-  SHA (`gh api repos/annguyen2k8/mlog-py/actions/runs?head_sha=<sha>`) and
-  confirm PR `headRefOid` matches the reviewed commit. Never treat older-SHA
-  runs as validation. Verify `0` check-run annotations across all jobs.
-- **Independent Helium review & routing verification**: Delegate independent
-  reviews via `define_subagent` (read-only audit rules, no repo/Git mutations)
-  and `invoke_subagent(..., Model="Gemini Helium (High)")` against clean
-  detached review worktrees (`git worktree add --detach`). Never pre-seed
-  conclusions or let the reviewer read prior review reports before forming its
-  verdicts. Verify actual runtime routing from the subagent transcript
-  (`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`:
-  `"model": "gemini-helium-high"`).
-- **Packaging artifact validation**: Packaging changes must build both wheel
-  and sdist, inspect archive contents (`0` `src/` paths, `mlog/py.typed`,
-  required `.pyi` stubs, `CHANGELOG.md`), and execute `twine check --strict`,
-  `check-wheel-contents`, plus clean-venv `--no-deps` wheel/sdist smoke tests.
-  Run these on `pull_request` / `workflow_dispatch` via
-  `.github/workflows/publish.yml` with `upload-artifact` and `publish-to-pypi`
-  strictly gated on `github.event_name == 'release' && github.event.action == 'published'`.
-- **Common CI/validation pitfalls & recovery**:
-  - *Python 3.12+ / clean venvs missing `setuptools`*: Do not pass
-    `--no-isolation` or `--no-build-isolation` unconditionally when building
-    or installing an sdist; let pip/build isolate build requirements unless
-    host `setuptools>=61.0` is verified present.
-  - *`unittest discover` module naming*: `run_tests.py --fast` imports `tests/`
-    without a `tests.` prefix; verify `--fast` logs with
-    `tools/verify_ci_fast_hygiene.py`.
-  - *Termux host constraints*: Invoke `mypy` with `--no-native-parser` (see
-    `tests/_mypy_helper.py`); `twine` and `check-wheel-contents` are unavailable
-    locally on Termux and must be verified in GitHub Actions.
-  - *Clean worktrees*: Perform merges and verification in clean worktrees
-    (never a dirty checkout), build the JVM harness into a temp directory
-    (`tools/build_harness.py -o "$TMP" --test` + `MINDUSTRY_HARNESS_BUILD="$TMP"`),
-    and remove any `mlog_py.egg-info/` left by local packaging builds.
-- **Wave 1 (`IC-1`) integration record**: All 5 Wave 1 PRs merged sequentially
-  into `main` with preserved branch history (`P1-2` #1 `76c818c` -> `P0-2` #2
-  `a67bcb1` -> `P1-3` #4 `172b44a` -> `P2-3A` #5 `07393e3` -> `P2-5` #3
-  `e8412de`), achieving `2,292/2,292` local tests (`1,546` `--fast` + `746`
-  `--jvm`), `6/6` green CI jobs, `5/5` `TestMirrorParity`, and `0` `javac`
-  warnings. Post-merge doc/handoff reconciliation followed on `main` (replacing
-  `P2-3A`'s Milestone 7 handoff text without merging stale branch
-  `docs/wave1-ic1-handoff` `6851bcf`). Next roadmap milestone is **Wave 2**
-  (`P1-6`, `P1-1`, `P2-3B` -> `IC-2`).
+- **Exact-SHA CI & non-publishing packaging**: Always query GitHub Actions by
+  exact head SHA (`gh api repos/annguyen2k8/mlog-py/actions/runs?head_sha=<sha>`),
+  confirm `6/6` `CI` jobs and `Publish to PyPI` build/verify pass with `0`
+  annotations (`upload-artifact` and `publish-to-pypi` strictly gated on
+  `release` / `published`).
+- **Termux host constraints**: Invoke `mypy` with `--no-native-parser` (see
+  `tests/_mypy_helper.py`); `twine` and `check-wheel-contents` run in GitHub
+  Actions; use `$TMPDIR` (not `/tmp`) for temporary packaging/harness builds;
+  build JVM harnesses into temp directories
+  (`tools/build_harness.py -o "$TMP" --test` + `MINDUSTRY_HARNESS_BUILD="$TMP"`).
+- **Python 3.12+ sdist isolation**: Never pass `--no-isolation` unconditionally;
+  check host `setuptools>=61.0` (`setuptools.build_meta`) or let `build`/`pip`
+  isolate.
+- **Roadmap baseline on `main` (`01b26fd`)**: Gate 0 (`P0-1`), Wave 1 (`IC-1`:
+  `P1-2`, `P0-2`, `P1-3`, `P2-3A`, `P2-5`), and Wave 2 (`IC-2`/`IC-3`: `P1-6`
+  #6, `P2-3B` #7, `P1-1` #8) are merged on `main` (`53/53` full opcodes, `37`
+  tokens). Machine-readable state lives in `.agents/memory/workflow_state.json`;
+  next eligible roadmap milestone is Wave 3 (`P1-4A`).
 
 ## Existing agent mechanisms
 
 - `AGENTS.md` is the shared always-on entry point for both OpenCode V2 and
-  Antigravity (do not modify without explicit approval).
+  Antigravity (protected boundary: do not modify without explicit owner
+  approval).
+- `.agents/memory/workflow_state.json`, `.agents/memory/review_handoff.md`, and
+  `.agents/memory/review_report.json` hold executable operational state.
 - `SKILL.md` is a deep manual, not an auto-discovered skill. Read it on demand.
-- `docs/adr/` holds durable decisions; `docs/adr/README.md` is the index.
-- `docs/history/` holds archived point-in-time milestone reports (not current
-  policy). Do not add new `docs/MILESTONE_*.md` files at `docs/` root.
-- No custom MCP server is used for memory.
+- `docs/adr/` holds durable decisions (`ADR-001`–`ADR-007`).
+- `docs/history/` holds archived point-in-time reports (not current policy). Do
+  not add new `docs/MILESTONE_*.md` files at `docs/` root.

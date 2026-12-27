@@ -8,7 +8,7 @@
 - **Target Engine Baseline**: Mindustry v8 (`v160.7`, pinned in [ADR-006](adr/0006-mindustry-baseline-policy.md))
 - **Python Support Policy**: `requires-python = ">=3.11"` (CI-verified `3.11`–`3.14`; `3.15` deferred/unsupported)
 - **Next Release Version**: **Unassigned** (SemVer will be chosen strictly from actual merged branches at release time)
-- **Blueprint Status**: Gate 0 **`PASS`** (`P0-1` integrated at `66f38c9`); **Wave 1 / `IC-1` Complete** (all 5 Wave 1 PRs merged into `main` in canonical order: `P1-2` `76c818c` → `P0-2` `a67bcb1` → `P1-3` `172b44a` → `P2-3A` `07393e3` → `P2-5` `e8412de`; `2,292/2,292` local tests, `6/6` CI jobs green, `746/746` JVM with `0` `javac` warnings); **15 remaining active/deferred workstreams** (`7` P1, `4` P2, `4` P3 deferred) + `5` rejected anti-goals. **Next milestone**: **Wave 2** (`P1-6`, `P1-1`, `P2-3B` → `IC-2`).
+- **Blueprint Status**: Gate 0 **`PASS`** (`P0-1` integrated at `66f38c9`); **Wave 1 / `IC-1` Complete** (`P1-2` `76c818c` → `P0-2` `a67bcb1` → `P1-3` `172b44a` → `P2-3A` `07393e3` → `P2-5` `e8412de`); **Wave 2 Complete (`IC-2` + `IC-3`)** (`P1-6` #6 `74d1ef8` → `P2-3B` #7 `7a202ee` → `P1-1` #8 `01b26fd`; `53/53` full typed opcode support, `37` built-in tokens, `2,330/2,330` local `--all`, `6/6` CI green); **12 remaining workstreams** (`6` P1, `2` P2, `4` P3 deferred) + `5` rejected anti-goals. **Next eligible roadmap workstream**: **Wave 3 (`P1-4A` `compiler/modularize-lowering` → `P1-4B` → `P1-4C`)**. Operational state and dependency selection are enforced in [`.agents/memory/workflow_state.json`](../.agents/memory/workflow_state.json) and [`docs/autonomous-workflow.md`](autonomous-workflow.md).
 
 ---
 
@@ -871,17 +871,17 @@ flowchart TD
 4. ~~`P1-3` (`infra/sdist-packaging-hygiene`)~~ — **MERGED** at `172b44a` (PR #4 @ `c028f0c`)
 5. ~~`P2-3A` (`optimizer/liveness-and-defuse`)~~ — **MERGED** at `07393e3` (PR #5 @ `e7eb08d`)
 6. ~~`P2-5` (`infra/jvm-harness-cleanup`)~~ — **MERGED** at `e8412de` (PR #3 @ `f82d28e`) → **`[IC-1]` COMPLETE**
-7. `P1-6` (`fix/world-processor-intrinsic-validation`)
-8. `P1-1` (`runtime/vars-queries-token`)
-9. `P2-3B` (`decompiler/roundtrip-cleanup`) → **`[IC-2]`**
-10. `P1-4A` (`compiler/modularize-lowering`)
+7. ~~`P1-6` (`fix/world-processor-intrinsic-validation`)~~ — **MERGED** at `74d1ef8` (PR #6 @ `dd44900`)
+8. ~~`P2-3B` (`decompiler/roundtrip-cleanup`)~~ — **MERGED** at `7a202ee` (PR #7 @ `1fbfc5f`) → **`[IC-2]` COMPLETE**
+9. ~~`P1-1` (`runtime/vars-queries-token`)~~ — **MERGED** at `01b26fd` (PR #8 @ `adc60fa`, `D2` 7-stub regen clean) → **`[IC-3 / Wave 2]` COMPLETE**
+10. `P1-4A` (`compiler/modularize-lowering`) — **NEXT ELIGIBLE**
 11. `P1-4B` (`infra/modularize-content-dataflow`)
-12. `P1-4C` (`decompiler/modularize-structurer`) → **`[IC-3]`**
+12. `P1-4C` (`decompiler/modularize-structurer`) → **`[IC-W3]`**
 13. `P1-5A` (`decompiler/mypy-remediation`)
 14. `P2-2` (`compiler/ergonomics-diagnostics`)
-15. `P1-5B` (`infra/mypy-core-typing`) → **`[IC-4]`**
+15. `P1-5B` (`infra/mypy-core-typing`) → **`[IC-W4]`**
 16. `P2-4` (`infra/src-mirror-lifecycle`)
-17. `P2-1` (`infra/pep604-typing-style`) → **`[IC-5]`**
+17. `P2-1` (`infra/pep604-typing-style`) → **`[IC-W5]`**
 
 **Keeping `main` Continuously Releasable**:
 - Never commit unverified product code directly to `main`; every workstream lands via its scoped branch after passing `ruff check .`, `isort --check-only .`, `python3 run_tests.py --all`, mirror parity, and required review gate.
@@ -896,11 +896,12 @@ flowchart TD
 
 ### Binding Model Allocation Policy
 
+Authoritative lifecycle, review independence, stop conditions, and gating rules live in [`docs/autonomous-workflow.md`](autonomous-workflow.md) and [ADR-007](adr/0007-autonomous-engineering-workflow.md).
+
 | Phase / Role | Allocated Model | Rules |
 | :--- | :--- | :--- |
-| **Complete Planning Phase (Milestone 3)** | **Gemini 4 Neon** *(exclusively)* | No other model is involved during planning. Planning must finish completely before any independent review begins. |
-| **Feature, Fix, Refactor & Test Implementation (Waves 1–5)** | **Gemini 4 Neon** *(exclusively)* | Gemini 4 Neon implements **100%** of all active workstreams (`P0-1` through `P2-5`). **Never delegate implementation to another model.** |
-| **Independent Code & Semantic Review (Post-Planning, Pre-Merge)** | **Independent Reviewer Model(s)** *(non-implementing)* | Reserved strictly for read-only / adversarial independent review after Gemini 4 Neon completes a branch and before merge into `main`. |
+| **Implementation & Remediation (Waves 1–5)** | **Gemini 4 Neon (High)** *(exclusively)* | Owns roadmap selection, coding, tests, CI verification, finding remediation, and post-gate integration. Never runs Helium as a subagent. |
+| **Independent Code & Semantic Review (Pre-Merge & Re-Review)** | **Gemini 4 Helium (High)** *(exclusively)* | Read-only adversarial review in a **genuinely fresh manually switched `/clear` session** against a clean detached review worktree, emitting `.agents/memory/review_report.json`. |
 
 ### Tiered Independent Review Checkpoints
 
@@ -920,8 +921,8 @@ flowchart TD
 | # | Decision Point | Triggering Workstream | Options & Recommendation |
 | :---: | :--- | :---: | :--- |
 | **D1** | **`BaseRegistry` `@`-prefix normalization on non-`@` enum registries** | `P0-1` (Gate 0 **`PASS`**) | **Decided (Non-blocking):** Retain uniform repo-wide `@`-stripping (`message("@announce")` → `message announce ...`) for backward compatibility across `28` registries. Optional future cleanup for `@`-prefix case/snake asymmetry + contract tests. |
-| **D2** | **Authorization to regenerate the `7` protected `.pyi` stubs** | `P1-1` (Wave 2) | Required before running `python3 -m mlog.metadata` for `Vars.queries` (stub edits are protected by project invariants). |
+| **D2** | **Authorization to regenerate the `7` protected `.pyi` stubs** | `P1-1` (Wave 2) | **Completed (`PASS`):** Approved and executed cleanly in PR #8 (`runtime/vars-queries-token` @ `adc60fa`, merged at `01b26fd`; `0` drift on post-merge re-run). |
 | **D3** | **Manual `workflow_dispatch` execution of `mindustry-v160-9.yml`** | `P1-2` (Wave 1) | **Verified (`PASS`):** Dispatched on `main` (run `51799144754`), completed with conclusion `success`. |
 | **D4** | **Disposition of `14` private `_XCallable` exports in `mlog/__all__`** | `P2-2` (Wave 4) | **(Recommended)** Keep in `__all__` on `0.x` (or emit deprecation note) to preserve `test_public_api_contracts.py` & SemVer stability; remove only with explicit breaking/minor-policy sign-off. |
-| **D5** | **Future retirement of physical duplicated `src/*.py` mirror files** | `P2-4` (Wave 5 ADR) | Preserve byte-for-byte mirror parity throughout Waves 1–5; evaluate `ADR-007` (`Proposed`) separately before ever deleting physical `src/*.py` copies. |
+| **D5** | **Future retirement of physical duplicated `src/*.py` mirror files** | `P2-4` (Wave 5 ADR) | Preserve byte-for-byte mirror parity throughout Waves 1–5; draft next-numbered lifecycle ADR (`ADR-008+`, `Proposed`) separately before ever deleting physical `src/*.py` copies. |
 | **D6** | **Optional stub-template modernization (`typing.Dict`/`List`/`Tuple`)** | `P2-1` (Wave 5) | **(Recommended)** Keep out of `P2-1` solo style commit so `7` protected `.pyi` stubs have `0` diffs; bundle with a future stub-regeneration branch (`P1-1` or `P3-2`) only if approved. |

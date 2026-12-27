@@ -16,7 +16,9 @@ mlog-py/
 │
 ├── .agents/memory/                        # Concise operational state for AI agents
 │   ├── context.md                         # Stable project facts, architecture map, and invariants
-│   └── handoff.md                         # Current task snapshot (replaced at checkpoints, never an endless log)
+│   ├── handoff.md                         # Current task snapshot (replaced at checkpoints, never an endless log)
+│   ├── workflow_state.json                # Machine-readable roadmap DAG, policy invariants, and active run state
+│   └── review_handoff.md                  # Compact generated Helium High review packet (runtime / fresh-review boundary)
 │
 ├── examples/
 │   └── README.md                          # Catalog of paired compiler/decompiler examples & array API comparison
@@ -35,6 +37,7 @@ mlog-py/
     ├── mlog-command-coverage.md           # Mindustry v160.7 53/53 statement & opcode coverage cross-reference
     ├── mindustry-updates.md               # Upstream Mindustry synchronization & Java harness procedure
     ├── agent-memory.md                    # Shared agent memory workflow, tool discovery, and verification
+    ├── autonomous-workflow.md             # Authoritative autonomous engineering lifecycle, review & stop-condition spec
     │
     ├── RELEASE_NOTES_0.11.0.md            # Published v0.11.0 release notes (current release)
     ├── RELEASE_NOTES_0.10.0.md            # Published v0.10.0 release notes (previous release record)
@@ -46,7 +49,8 @@ mlog-py/
     │   ├── 0003-p6-control-flow-and-recursion-contracts.md
     │   ├── 0004-p7-decompiler-fidelity-contracts.md
     │   ├── 0005-p9-p12-hybrid-array-architecture.md
-    │   └── 0006-mindustry-baseline-policy.md
+    │   ├── 0006-mindustry-baseline-policy.md
+    │   └── 0007-autonomous-engineering-workflow.md
     │
     └── history/                           # Point-in-time historical milestone & audit archive (NOT current policy)
         ├── README.md                      # Archive index, era descriptions, and historical accuracy notice
@@ -78,7 +82,8 @@ Every current policy or technical specification has **one** authoritative home. 
 | [`docs/mlog-command-coverage.md`](mlog-command-coverage.md) | Mindustry `v160.7` 53/53 opcode and variant coverage matrix | New Mindustry opcodes, enums, or DSL namespace methods |
 | [`docs/mindustry-updates.md`](mindustry-updates.md) | Upstream Mindustry sync procedure and Java harness discovery | Harness discovery or upstream sync process changes |
 | [`docs/agent-memory.md`](agent-memory.md) | Shared agent memory setup, tool discovery, limits, and structural check | Agent memory mechanism changes |
-| [`docs/adr/`](adr/README.md) | Durable architectural and semantic decisions (`ADR-001`–`ADR-006`+) | Any lasting architecture, semantics, or policy decision |
+| [`docs/autonomous-workflow.md`](autonomous-workflow.md) & [`.agents/memory/workflow_state.json`](../.agents/memory/workflow_state.json) | Authoritative autonomous lifecycle, model ownership, stop conditions, exact-SHA review/CI gates, and machine-readable roadmap state | Workflow policy, gate, or roadmap state changes |
+| [`docs/adr/`](adr/README.md) | Durable architectural and semantic decisions (`ADR-001`–`ADR-007`+) | Any lasting architecture, semantics, or policy decision |
 | [`docs/DEVELOPMENT_STRATEGY.md`](DEVELOPMENT_STRATEGY.md) | Post-`v0.11.0` technical debt, feature backlog, branch strategy, and roadmap | Roadmap updates or completed strategic waves |
 | [`docs/DOCUMENTATION_STRUCTURE.md`](DOCUMENTATION_STRUCTURE.md) | Documentation hierarchy, navigation, and governance rules | Documentation layout or policy changes |
 | [`docs/DOCUMENTATION_AUDIT.md`](DOCUMENTATION_AUDIT.md) | Repository-wide documentation inventory, contradiction log, and cleanup record | Major documentation audits |

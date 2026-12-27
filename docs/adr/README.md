@@ -12,6 +12,7 @@ Keep long rationale here, not in the task handoff.
 | [ADR-004](0004-p7-decompiler-fidelity-contracts.md) | Accepted | Preserve enclosing else edges, emit bare `@` registers through `raw()`, make loop exit addresses authoritative, and separate coarse from statement-level source maps. |
 | [ADR-005](0005-p9-p12-hybrid-array-architecture.md) | Accepted | Implement dual-backend Hybrid Array architecture (`LocalArray` and `BlockArray`) with unified factory `mlog.beta.Array` while isolating legacy `Array`. |
 | [ADR-006](0006-mindustry-baseline-policy.md) | Accepted | Keep Mindustry `v160.7` as default baseline with required single-Python JVM CI (`ci.yml`) and isolate `v160.9` in a non-blocking experimental workflow (`mindustry-v160-9.yml`). |
+| [ADR-007](0007-autonomous-engineering-workflow.md) | Accepted | Establish one authoritative autonomous engineering workflow (`docs/autonomous-workflow.md`), machine-readable operational state (`.agents/memory/workflow_state.json`), executable gates (`tools/autonomous_workflow.py`), and fresh manual `/clear` Gemini 4 Helium (High) independent reviews. |
 
 ## Adding an ADR
 
