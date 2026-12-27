@@ -10,7 +10,7 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
 authors = [
-    { name = "Anzuno", email = "126752953+annguyen2k8@users.noreply.github.com" }
+    { name = "Anzuno", email = "anzunonguyen@gmail.com" }
 ]
 keywords = ["mindustry", "mlog", "compiler", "decompiler", "dsl"]
 classifiers = [

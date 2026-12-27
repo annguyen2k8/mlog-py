@@ -54,7 +54,7 @@
 
 ## 2. Four Existing Local Commits (`origin/main..HEAD`)
 
-All four local commits are intact, linear, authored by `Anzuno <redacted-email>` on `2026-12-24` (`+0700`), and **must not be rewritten or squashed** without explicit authorization.
+All four local commits are intact, linear, authored by `Anzuno <anzunonguyen@gmail.com>` on `2026-12-24` (`+0700`), and **must not be rewritten or squashed** without explicit authorization.
 
 | # | SHA | Subject | Files | Stat | Verified Contents & Purpose |
 | --- | --- | --- | ---: | --- | --- |
