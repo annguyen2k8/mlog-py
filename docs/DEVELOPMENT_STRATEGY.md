@@ -123,7 +123,7 @@ The Milestone 2 (B2) report stated both that:
 | :--- | :---: | :--- | :--- | :--- | :---: | :---: | :--- |
 | **`P0-1`** | P0 | `fix/messaging-cutscene-validation` | **Merged (`66f38c9` · Gate 0 `PASS`)** | `Z1` | Gate 0 ✅ | Low | **Mandatory ✅** |
 | **`P0-2`** | P0 | `fix/content-exception-narrowing` | **Merged (`a67bcb1` · PR #2 · `513ab3a`)** | `Z6A` | W1 ✅ | Low | Lightweight ✅ |
-| **`P1-1`** | P1 | `runtime/vars-queries-token` | Planned | `Z2` (+ 7 stubs) | W2 | Medium | **Mandatory** |
+| **`P1-1`** | P1 | `runtime/vars-queries-token` | **Merged (`01b26fd` · PR #8 · `adc60fa`)** | `Z2` (+ 7 stubs) | W2 ✅ | Medium | **Mandatory ✅** |
 | **`P1-2`** | P1 | `infra/ci-test-hygiene` | **Merged (`76c818c` · PR #1 · `69a0431`)** | `Z5` (+ tests) | W1 ✅ | Low | Lightweight ✅ |
 | **`P1-3`** | P1 | `infra/sdist-packaging-hygiene` | **Merged (`172b44a` · PR #4 · `c028f0c`)** | `Z5` (disjoint) | W1 ✅ | Low | Lightweight ✅ |
 | **`P1-4A`** | P1 | `compiler/modularize-lowering` | Planned | `Z1`, `Z3` | W3 | Medium | **Mandatory** |
@@ -131,11 +131,11 @@ The Milestone 2 (B2) report stated both that:
 | **`P1-4C`** | P1 | `decompiler/modularize-structurer` | Planned | `Z6B`, `Z3` | W3 | Medium | **Mandatory** |
 | **`P1-5A`** | P1 | `decompiler/mypy-remediation` | Planned | `Z6B` | W4 | Low | Lightweight |
 | **`P1-5B`** | P1 | `infra/mypy-core-typing` | Planned | `Z1`, `Z2`, `Z5`, `Z7` | W4 | Medium | **Mandatory** |
-| **`P1-6`** | P1 | `fix/world-processor-intrinsic-validation` | Planned *(New)* | `Z1` | W2 | Medium | **Mandatory** |
+| **`P1-6`** | P1 | `fix/world-processor-intrinsic-validation` | **Merged (`74d1ef8` · PR #6 · `dd44900`)** | `Z1` | W2 ✅ | Medium | **Mandatory ✅** |
 | **`P2-1`** | P2 | `infra/pep604-typing-style` | Planned | `Z4` (Solo) | W5 | Low | Lightweight |
 | **`P2-2`** | P2 | `compiler/ergonomics-diagnostics` | Planned | `Z1`, `Z3` | W4 | Low–Med | **Mandatory** |
 | **`P2-3A`** | P2 | `optimizer/liveness-and-defuse` | **Merged (`07393e3` · PR #5 · `e7eb08d`)** | `Z7` | W1 ✅ | Medium | **Mandatory ✅** |
-| **`P2-3B`** | P2 | `decompiler/roundtrip-cleanup` | Planned | `Z6B` | W2 | Low–Med | **Mandatory** |
+| **`P2-3B`** | P2 | `decompiler/roundtrip-cleanup` | **Merged (`7a202ee` · PR #7 · `1fbfc5f`)** | `Z6B` | W2 ✅ | Low–Med | **Mandatory ✅** |
 | **`P2-4`** | P2 | `infra/src-mirror-lifecycle` | Planned | `Z3`, `Z4` (tests) | W5 | Low–Med | **Mandatory** *(if ADR)* |
 | **`P2-5`** | P2 | `infra/jvm-harness-cleanup` | **Merged (`e8412de` · PR #3 · `f82d28e`)** | `Z8` | W1 ✅ | Low | Lightweight ✅ |
 | **`P3-1`** | P3 | `infra/python-315-support` | **Deferred** | `Z5` | Post-W5 | Medium | **Mandatory** |
@@ -207,7 +207,7 @@ The Milestone 2 (B2) report stated both that:
 ### P1 Workstreams (Essential Parity, Hygiene, Modularity & Type Safety)
 
 #### `P1-1`: Export `Vars.queries` (`@queries`) in Registry & Stubs
-- **Workstream ID**: `P1-1`
+- **Workstream ID**: `P1-1` *(Status: **Merged into `main` at `01b26fd` · PR #8 · `adc60fa`**)*
 - **Proposed branch name**: `runtime/vars-queries-token`
 - **Problem statement**: `query.circle(...)` and `query.rect(...)` populate Mindustry's built-in `@queries` buffer, yet `Vars.queries` does not exist in `mlog-py`. Users must write raw `"@queries"` strings — the sole partial-support gap preventing `53/53` full typed opcode coverage for Mindustry `v160.7`.
 - **Root-cause evidence**: Verified in `../Mindustry/core/src/mindustry/logic/LExecutor.java:139` (`if(builder.privileged) queryResult = builder.putConst("@queries", null);`); absent from `BUILTIN_VARS_SPEC` in `mlog/extract_registry.py:184-226` and `mlog/mlog_registry_data.py:33`; documented as the sole API gap in `docs/mlog-command-coverage.md:65,186,341-343`.
@@ -435,7 +435,7 @@ The Milestone 2 (B2) report stated both that:
 ---
 
 #### `P1-6`: Compile-Time Validation for Sibling World Processor Intrinsics *(Newly Discovered)*
-- **Workstream ID**: `P1-6` *(Discovered during Milestone 2 / Milestone 3 audit)*
+- **Workstream ID**: `P1-6` *(Discovered during Milestone 2 / Milestone 3 audit; **Merged into `main` at `74d1ef8` · PR #6 · `dd44900`**)*
 - **Proposed branch name**: `fix/world-processor-intrinsic-validation`
 - **Problem statement**: Six sibling World Processor intrinsics (`setmarker`, `effect`, `makemarker`, `status`, `weathersense`, `weatherset`) still bypass compile-time token validation and silently emit bogus MLog tokens (e.g., `effect bogus_fx 0 0 0 0 0`, `setmarker bogus_prop 1 0 0 0`, `weatherset bogus_weather 1`).
 - **Root-cause evidence**: Live `compile_py` reproduction in Milestone 3 + direct audit of `../Mindustry/core/src/mindustry/logic/LStatements.java`:
@@ -560,7 +560,7 @@ The Milestone 2 (B2) report stated both that:
 ---
 
 #### `P2-3B`: Decompiler Helper Deduplication & Round-Trip Edge-Case Fixes
-- **Workstream ID**: `P2-3B` *(Parent: `P2-3`)*
+- **Workstream ID**: `P2-3B` *(Parent: `P2-3`; **Merged into `main` at `7a202ee` · PR #7 · `1fbfc5f`**)*
 - **Proposed branch name**: `decompiler/roundtrip-cleanup`
 - **Problem statement**: Three concrete decompiler defects/duplications exist: (1) `is_python_keyword()` is duplicated verbatim in `mlog/decompiler/structured_ir.py:15` and `mlog/decompiler/dataflow.py:13`; (2) a function parameter named `raw` shadowing `raw("@unit")` inside a decompiled function body raises `CompileError` on round-trip (Milestone P); (3) in `mlog/decompiler/semantics.py`, when an MLog program defines a variable matching a static keyword (e.g., `set announce 1; message announce 3 @wait`), `defined_variables` takes precedence over `KEYWORD_OR_ENUM` and renders `message(announce)` instead of `message("announce")`, which B2 (`P0-1`) now rejects on round-trip.
 - **Root-cause evidence**: Verified at `mlog/decompiler/structured_ir.py:15`, `mlog/decompiler/dataflow.py:13`, `mlog/decompiler/semantics.py:188-207`, Milestone P report, and Milestone 2 (`P0-1`) handoff §3.
@@ -901,7 +901,7 @@ Authoritative lifecycle, review independence, stop conditions, and gating rules 
 | Phase / Role | Allocated Model | Rules |
 | :--- | :--- | :--- |
 | **Implementation & Remediation (Waves 1–5)** | **Gemini 4 Neon (High)** *(exclusively)* | Owns roadmap selection, coding, tests, CI verification, finding remediation, and post-gate integration. Never runs Helium as a subagent. |
-| **Independent Code & Semantic Review (Pre-Merge & Re-Review)** | **Gemini 4 Helium (High)** *(exclusively)* | Read-only adversarial review in a **genuinely fresh manually switched `/clear` session** against a clean detached review worktree, emitting `.agents/memory/review_report.json`. |
+| **Independent Code & Semantic Review (Pre-Merge & Re-Review)** | **Gemini 4 Helium (High)** *(exclusively)* | Read-only adversarial review in a **genuinely fresh manually switched `/clear` session** against a clean detached review worktree, emitting `review_report.json` in the shared exchange directory (see [`docs/autonomous-workflow.md`](autonomous-workflow.md)). |
 
 ### Tiered Independent Review Checkpoints
 

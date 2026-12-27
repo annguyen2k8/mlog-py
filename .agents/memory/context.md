@@ -72,7 +72,8 @@ enforced in CI by `tests/test_mirror_parity.py`.
   (High)** owns implementation, remediation, and post-gate integration;
   **Gemini 4 Helium (High)** owns read-only independent review exclusively in a
   genuinely fresh manually switched `/clear` session against a clean detached
-  review worktree. Never run Helium as a Neon subagent.
+  review worktree. Never run Helium as a Neon subagent. Local unsigned JSON
+  cannot cryptographically authenticate LLM model identity or manual `/clear`.
 
 ## Verification
 
@@ -110,8 +111,11 @@ enforced in CI by `tests/test_mirror_parity.py`.
 - `AGENTS.md` is the shared always-on entry point for both OpenCode V2 and
   Antigravity (protected boundary: do not modify without explicit owner
   approval).
-- `.agents/memory/workflow_state.json`, `.agents/memory/review_handoff.md`, and
-  `.agents/memory/review_report.json` hold executable operational state.
+- `.agents/memory/workflow_state.json` (schema v2 with `migrate-state` v1 -> v2)
+  stores executable operational state; per-SHA review exchange artifacts
+  (`review_handoff.md`, `review_handoff.meta.json`, `review_report.json`,
+  `evidence.json`) live under shared
+  `<git-common-dir>/mlog-workflow/reviews/<milestone_id>/<head_sha>/`.
 - `SKILL.md` is a deep manual, not an auto-discovered skill. Read it on demand.
 - `docs/adr/` holds durable decisions (`ADR-001`–`ADR-007`).
 - `docs/history/` holds archived point-in-time reports (not current policy). Do

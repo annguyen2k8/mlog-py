@@ -88,10 +88,46 @@ class TestAgentMemory(unittest.TestCase):
         for rel in autonomous_workflow.POLICY_SCAN_FILES:
             with self.subTest(file=rel):
                 text = self.read(rel)
-                self.assertIsNone(
-                    autonomous_workflow.FORBIDDEN_HELIUM_SUBAGENT_RE.search(text),
-                    f"Forbidden Helium subagent directive detected in {rel}",
+                hits = autonomous_workflow.find_forbidden_helium_subagent_directives(text)
+                self.assertEqual(
+                    hits,
+                    [],
+                    f"Forbidden Helium subagent directive detected in {rel}: {hits}",
                 )
+
+    def test_policy_scan_covers_strategy_and_adr007(self):
+        self.assertIn("docs/DEVELOPMENT_STRATEGY.md", autonomous_workflow.POLICY_SCAN_FILES)
+        self.assertIn(
+            "docs/adr/0007-autonomous-engineering-workflow.md",
+            autonomous_workflow.POLICY_SCAN_FILES,
+        )
+
+    def test_development_strategy_inventory_matches_workflow_state(self):
+        """F-9: Master Workstream Inventory in DEVELOPMENT_STRATEGY.md matches state."""
+        state = json.loads(self.read(".agents/memory/workflow_state.json"))
+        strategy = self.read("docs/DEVELOPMENT_STRATEGY.md")
+        start = strategy.index("### Master Workstream Inventory")
+        end = strategy.index("\n---\n", start)
+        table_block = strategy[start:end]
+
+        for item in state["roadmap"]:
+            ws_id = item["id"]
+            status = item["status"]
+            pattern = re.compile(rf"^\|\s*\*\*`{re.escape(ws_id)}`\*\*\s*\|.*$", re.MULTILINE)
+            match = pattern.search(table_block)
+            with self.subTest(workstream=ws_id, status=status):
+                self.assertIsNotNone(match, f"Missing inventory row for {ws_id}")
+                row = match.group(0)
+                if status == "merged":
+                    short_sha = item["merge_sha"][:7]
+                    self.assertIn("Merged", row)
+                    self.assertIn(short_sha, row)
+                    if item.get("merged_pr") is not None:
+                        self.assertIn(f"PR #{item['merged_pr']}", row)
+                elif status == "deferred":
+                    self.assertIn("Deferred", row)
+                elif status == "planned":
+                    self.assertIn("Planned", row)
 
     def test_workflow_state_json_valid_and_reconciled(self):
         raw = self.read(".agents/memory/workflow_state.json")

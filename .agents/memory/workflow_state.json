@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "updated": "2026-12-27",
   "repository": "annguyen2k8/mlog-py",
   "baseline": {
@@ -109,7 +109,8 @@
       "agent_memory": "pass",
       "fast_suite": "pass",
       "jvm_suite": "pass",
-      "optimize_default": "pass"
+      "optimize_default": "pass",
+      "head_sha": null
     },
     "ci_checks": {
       "head_sha": null,
@@ -118,7 +119,13 @@
       "publish_run_id": null,
       "publish_conclusion": "pending",
       "annotations": null
-    }
+    },
+    "stub_regeneration_decision": null,
+    "review_handoff_id": null,
+    "review_handoff_sha256": null,
+    "consumed_handoff_ids": [],
+    "last_ingested_review": null,
+    "blocking_decisions": []
   },
   "roadmap": [
     {
@@ -129,11 +136,15 @@
       "branch": "fix/messaging-cutscene-validation",
       "status": "merged",
       "depends_on": [],
-      "conflict_zones": ["Z1"],
+      "conflict_zones": [
+        "Z1"
+      ],
       "solo_barrier": false,
       "review_tier": "mandatory",
       "blocking_decisions": [],
-      "advisory_decisions": ["D1"],
+      "advisory_decisions": [
+        "D1"
+      ],
       "merged_pr": null,
       "merge_sha": "66f38c92057b33fcde3837ed76eaebe56cd42f44",
       "acceptance_summary": "Compile-time validation for message/cutscene static tokens.",
@@ -146,12 +157,18 @@
       "wave": "W1",
       "branch": "infra/ci-test-hygiene",
       "status": "merged",
-      "depends_on": ["P0-1"],
-      "conflict_zones": ["Z5"],
+      "depends_on": [
+        "P0-1"
+      ],
+      "conflict_zones": [
+        "Z5"
+      ],
       "solo_barrier": false,
       "review_tier": "lightweight",
       "blocking_decisions": [],
-      "advisory_decisions": ["D3"],
+      "advisory_decisions": [
+        "D3"
+      ],
       "merged_pr": 1,
       "merge_sha": "76c818c09f610b908d5b0987e131bfeff8aa99ef",
       "acceptance_summary": "Zero Mindustry skips in --fast and automated TestMirrorParity gate.",
@@ -164,8 +181,12 @@
       "wave": "W1",
       "branch": "fix/content-exception-narrowing",
       "status": "merged",
-      "depends_on": ["P0-1"],
-      "conflict_zones": ["Z6A"],
+      "depends_on": [
+        "P0-1"
+      ],
+      "conflict_zones": [
+        "Z6A"
+      ],
       "solo_barrier": false,
       "review_tier": "lightweight",
       "blocking_decisions": [],
@@ -182,8 +203,12 @@
       "wave": "W1",
       "branch": "infra/sdist-packaging-hygiene",
       "status": "merged",
-      "depends_on": ["P0-1"],
-      "conflict_zones": ["Z5"],
+      "depends_on": [
+        "P0-1"
+      ],
+      "conflict_zones": [
+        "Z5"
+      ],
       "solo_barrier": false,
       "review_tier": "lightweight",
       "blocking_decisions": [],
@@ -200,8 +225,12 @@
       "wave": "W1",
       "branch": "optimizer/liveness-and-defuse",
       "status": "merged",
-      "depends_on": ["P0-1"],
-      "conflict_zones": ["Z7"],
+      "depends_on": [
+        "P0-1"
+      ],
+      "conflict_zones": [
+        "Z7"
+      ],
       "solo_barrier": false,
       "review_tier": "mandatory",
       "blocking_decisions": [],
@@ -218,8 +247,12 @@
       "wave": "W1",
       "branch": "infra/jvm-harness-cleanup",
       "status": "merged",
-      "depends_on": ["P0-1"],
-      "conflict_zones": ["Z8"],
+      "depends_on": [
+        "P0-1"
+      ],
+      "conflict_zones": [
+        "Z8"
+      ],
       "solo_barrier": false,
       "review_tier": "lightweight",
       "blocking_decisions": [],
@@ -236,12 +269,19 @@
       "wave": "W2",
       "branch": "fix/world-processor-intrinsic-validation",
       "status": "merged",
-      "depends_on": ["P0-1", "P1-2"],
-      "conflict_zones": ["Z1"],
+      "depends_on": [
+        "P0-1",
+        "P1-2"
+      ],
+      "conflict_zones": [
+        "Z1"
+      ],
       "solo_barrier": false,
       "review_tier": "mandatory",
       "blocking_decisions": [],
-      "advisory_decisions": ["D1"],
+      "advisory_decisions": [
+        "D1"
+      ],
       "merged_pr": 6,
       "merge_sha": "74d1ef847293c58bee0ae4afe8ff972dd78ea7c1",
       "acceptance_summary": "Group A static-only and Group B variable-capable World Processor validation.",
@@ -254,8 +294,13 @@
       "wave": "W2",
       "branch": "decompiler/roundtrip-cleanup",
       "status": "merged",
-      "depends_on": ["P0-1", "P1-2"],
-      "conflict_zones": ["Z6B"],
+      "depends_on": [
+        "P0-1",
+        "P1-2"
+      ],
+      "conflict_zones": [
+        "Z6B"
+      ],
       "solo_barrier": false,
       "review_tier": "mandatory",
       "blocking_decisions": [],
@@ -272,11 +317,17 @@
       "wave": "W2",
       "branch": "runtime/vars-queries-token",
       "status": "merged",
-      "depends_on": ["P1-2"],
-      "conflict_zones": ["Z2"],
+      "depends_on": [
+        "P1-2"
+      ],
+      "conflict_zones": [
+        "Z2"
+      ],
       "solo_barrier": false,
       "review_tier": "mandatory",
-      "blocking_decisions": ["D2"],
+      "blocking_decisions": [
+        "D2"
+      ],
       "advisory_decisions": [],
       "merged_pr": 8,
       "merge_sha": "01b26fd549b7b5e051f3e76d99ebbba99165efef",
@@ -290,8 +341,15 @@
       "wave": "W3",
       "branch": "compiler/modularize-lowering",
       "status": "planned",
-      "depends_on": ["P0-1", "P1-2", "P1-6"],
-      "conflict_zones": ["Z1", "Z3"],
+      "depends_on": [
+        "P0-1",
+        "P1-2",
+        "P1-6"
+      ],
+      "conflict_zones": [
+        "Z1",
+        "Z3"
+      ],
       "solo_barrier": false,
       "review_tier": "mandatory",
       "blocking_decisions": [],
@@ -308,8 +366,15 @@
       "wave": "W3",
       "branch": "infra/modularize-content-dataflow",
       "status": "planned",
-      "depends_on": ["P0-2", "P1-2", "P1-4A"],
-      "conflict_zones": ["Z6A", "Z3"],
+      "depends_on": [
+        "P0-2",
+        "P1-2",
+        "P1-4A"
+      ],
+      "conflict_zones": [
+        "Z6A",
+        "Z3"
+      ],
       "solo_barrier": false,
       "review_tier": "mandatory",
       "blocking_decisions": [],
@@ -326,8 +391,15 @@
       "wave": "W3",
       "branch": "decompiler/modularize-structurer",
       "status": "planned",
-      "depends_on": ["P1-2", "P2-3B", "P1-4B"],
-      "conflict_zones": ["Z6B", "Z3"],
+      "depends_on": [
+        "P1-2",
+        "P2-3B",
+        "P1-4B"
+      ],
+      "conflict_zones": [
+        "Z6B",
+        "Z3"
+      ],
       "solo_barrier": false,
       "review_tier": "mandatory",
       "blocking_decisions": [],
@@ -344,8 +416,13 @@
       "wave": "W4",
       "branch": "decompiler/mypy-remediation",
       "status": "planned",
-      "depends_on": ["P1-4C", "P2-3B"],
-      "conflict_zones": ["Z6B"],
+      "depends_on": [
+        "P1-4C",
+        "P2-3B"
+      ],
+      "conflict_zones": [
+        "Z6B"
+      ],
       "solo_barrier": false,
       "review_tier": "lightweight",
       "blocking_decisions": [],
@@ -362,12 +439,20 @@
       "wave": "W4",
       "branch": "compiler/ergonomics-diagnostics",
       "status": "planned",
-      "depends_on": ["P1-4A", "P1-4C"],
-      "conflict_zones": ["Z1", "Z3"],
+      "depends_on": [
+        "P1-4A",
+        "P1-4C"
+      ],
+      "conflict_zones": [
+        "Z1",
+        "Z3"
+      ],
       "solo_barrier": false,
       "review_tier": "mandatory",
       "blocking_decisions": [],
-      "advisory_decisions": ["D4"],
+      "advisory_decisions": [
+        "D4"
+      ],
       "merged_pr": null,
       "merge_sha": null,
       "acceptance_summary": "Omit dead trailing return when provably exhaustive, add opt-in CompileError snippet helper preserving str(CompileError), address message() kwargs/assignment ergonomics while keeping __all__ stable unless D4 approved.",
@@ -380,8 +465,19 @@
       "wave": "W4",
       "branch": "infra/mypy-core-typing",
       "status": "planned",
-      "depends_on": ["P1-1", "P1-4A", "P1-5A", "P2-2", "P2-3A"],
-      "conflict_zones": ["Z1", "Z2", "Z5", "Z7"],
+      "depends_on": [
+        "P1-1",
+        "P1-4A",
+        "P1-5A",
+        "P2-2",
+        "P2-3A"
+      ],
+      "conflict_zones": [
+        "Z1",
+        "Z2",
+        "Z5",
+        "Z7"
+      ],
       "solo_barrier": false,
       "review_tier": "mandatory",
       "blocking_decisions": [],
@@ -398,12 +494,20 @@
       "wave": "W5",
       "branch": "infra/src-mirror-lifecycle",
       "status": "planned",
-      "depends_on": ["P1-2", "P1-5B"],
-      "conflict_zones": ["Z3", "Z4"],
+      "depends_on": [
+        "P1-2",
+        "P1-5B"
+      ],
+      "conflict_zones": [
+        "Z3",
+        "Z4"
+      ],
       "solo_barrier": true,
       "review_tier": "mandatory",
       "blocking_decisions": [],
-      "advisory_decisions": ["D5"],
+      "advisory_decisions": [
+        "D5"
+      ],
       "merged_pr": null,
       "merge_sha": null,
       "acceptance_summary": "Add tools/sync_src_mirror.py, migrate legacy test imports from src.* to mlog.* while keeping src.* shim compat tests and physical mirror parity 100% intact, and draft lifecycle ADR.",
@@ -416,12 +520,18 @@
       "wave": "W5",
       "branch": "infra/pep604-typing-style",
       "status": "planned",
-      "depends_on": ["P2-4"],
-      "conflict_zones": ["Z4"],
+      "depends_on": [
+        "P2-4"
+      ],
+      "conflict_zones": [
+        "Z4"
+      ],
       "solo_barrier": true,
       "review_tier": "lightweight",
       "blocking_decisions": [],
-      "advisory_decisions": ["D6"],
+      "advisory_decisions": [
+        "D6"
+      ],
       "merged_pr": null,
       "merge_sha": null,
       "acceptance_summary": "Rewrite UP007/UP045 sites to PEP 604 on quiet main, remove UP007/UP045 ignores from pyproject.toml (0 Ruff ignores), preserve 0 mypy errors, mirror parity, and 0 diffs on 7 generated stubs.",
@@ -434,8 +544,12 @@
       "wave": "P3",
       "branch": "infra/python-315-support",
       "status": "deferred",
-      "depends_on": ["P2-1"],
-      "conflict_zones": ["Z5"],
+      "depends_on": [
+        "P2-1"
+      ],
+      "conflict_zones": [
+        "Z5"
+      ],
       "solo_barrier": false,
       "review_tier": "mandatory",
       "blocking_decisions": [],
@@ -452,8 +566,14 @@
       "wave": "P3",
       "branch": "runtime/mindustry-v160-9-promotion",
       "status": "deferred",
-      "depends_on": ["P2-1"],
-      "conflict_zones": ["Z2", "Z5", "Z8"],
+      "depends_on": [
+        "P2-1"
+      ],
+      "conflict_zones": [
+        "Z2",
+        "Z5",
+        "Z8"
+      ],
       "solo_barrier": false,
       "review_tier": "mandatory",
       "blocking_decisions": [],
@@ -470,8 +590,13 @@
       "wave": "P3",
       "branch": "compiler/recursive-functions-stack",
       "status": "deferred",
-      "depends_on": ["P2-1"],
-      "conflict_zones": ["Z1", "Z6B"],
+      "depends_on": [
+        "P2-1"
+      ],
+      "conflict_zones": [
+        "Z1",
+        "Z6B"
+      ],
       "solo_barrier": false,
       "review_tier": "mandatory",
       "blocking_decisions": [],
@@ -488,8 +613,12 @@
       "wave": "P3",
       "branch": "optimizer/interprocedural-liveness",
       "status": "deferred",
-      "depends_on": ["P2-1"],
-      "conflict_zones": ["Z7"],
+      "depends_on": [
+        "P2-1"
+      ],
+      "conflict_zones": [
+        "Z7"
+      ],
       "solo_barrier": false,
       "review_tier": "mandatory",
       "blocking_decisions": [],
