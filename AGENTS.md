@@ -48,12 +48,15 @@ Break large milestones (bulk typing cleanups, module splits, test suites,
 multi-area audits) into small, well-scoped subagent tasks when work divides
 cleanly:
 
-- **Match task to subagent tier**: Use smaller/faster subagents (e.g.
-  `research` or `flash`-tier workers) for bounded read-only exploration,
-  mechanical edits on specific files (such as PEP 604 rewrites), targeted
-  regression-test drafting, or isolated doc/link checks. Keep architecture
-  design, ADRs, compiler/decompiler/optimizer semantics, integration, and
-  release steps on the primary orchestrator.
+- **Match task to subagent model**:
+  - Use **`Gemini Helium (Medium)`** for fast, bounded, mechanical, or
+    read-only work (targeted codebase exploration, file-level PEP 604
+    rewrites, doc/link checks, straightforward regression-test drafting).
+  - Use **`Gemini Helium (High)`** for heavier scoped subagent work
+    (multi-file module splits, tricky typing/mypy fixes, complex unit or
+    round-trip test suites, deep read-only audits).
+  - Keep architecture design, ADRs, compiler/decompiler/optimizer semantics,
+    final integration, and release steps on the primary orchestrator.
 - **Prevent write collisions**: Parallelize read-only subagents freely, but
   never run two write-capable subagents in the same working tree. For
   parallel edits, assign strictly disjoint files or isolated workspaces
