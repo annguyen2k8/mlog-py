@@ -1095,6 +1095,7 @@ r2 = (r1 + 5) * helper(r1, 6)
             IRRaw(opcode="stop", args=[]),
             IRLabel(name="L1"),
             IRJump(target="L2", cond="always", a="0", b="0"),
+            IRLabel(name="L_spacer"),
             IRRaw(opcode="print", args=["x"]),
             IRLabel(name="L2"),
             IRRaw(opcode="print", args=["__tmp5"]),

@@ -30,6 +30,7 @@ __all__ = [
     "SelfCopyEliminationPass",
     "SingleUseTempPropagationPass",
     "TempRegisterReusePass",
+    "UnreachableCodeEliminationPass",
     "analyze_liveness",
     "build_ir_cfg",
     "fold_constants",
@@ -2260,6 +2261,50 @@ class TempRegisterReusePass(IROptimizer):
         return out
 
 
+class UnreachableCodeEliminationPass(IROptimizer):
+    """Prune unreachable instructions between an unconditional terminator and the next IRLabel.
+
+    In safe-layout IR (no numeric jump targets, no non-protocol ``@counter`` writes),
+    any non-label instruction immediately following an unconditional terminator
+    (``jump ... always``, ``stop``, ``end``, or ``set @counter ...``) cannot be
+    reached by fallthrough or any jump/return edge until the next ``IRLabel``.
+    ``IRLabel`` nodes themselves are preserved (they emit zero mlog instructions).
+    """
+
+    def optimize(self, instructions: list[IRNode]) -> list[IRNode]:
+        is_unsafe, _ = _check_safe_layout(instructions)
+        if is_unsafe:
+            return list(instructions)
+        result, changed = self._optimize_impl(instructions)
+        return result if changed else list(instructions)
+
+    def _optimize_impl(self, instructions: list[IRNode]) -> tuple[list[IRNode], bool]:
+        out: Optional[list[IRNode]] = None
+        unreachable = False
+        for idx, instr in enumerate(instructions):
+            it = type(instr)
+            if it is IRLabel:
+                unreachable = False
+                if out is not None:
+                    out.append(instr)
+                continue
+            if unreachable:
+                if out is None:
+                    out = instructions[:idx]
+                continue
+            if out is not None:
+                out.append(instr)
+            if (
+                (it is IRJump and instr.cond == "always")
+                or (it is IRRaw and instr.opcode in ("stop", "end"))
+                or (it is IRSet and instr.to == "@counter")
+            ):
+                unreachable = True
+        if out is None:
+            return instructions, False
+        return out, True
+
+
 class IROptimizerPipeline(IROptimizer):
     """Deterministic IR optimization pipeline.
 
@@ -2269,8 +2314,9 @@ class IROptimizerPipeline(IROptimizer):
       3. SelfCopyEliminationPass (skipped when pass 2 made no changes)
       4. JumpThreadingPass
       5. FallthroughJumpEliminationPass
+      6. UnreachableCodeEliminationPass
     Phase 2 (post-peephole, single pass):
-      6. TempRegisterReusePass
+      7. TempRegisterReusePass
     """
 
     def __init__(self, passes: Optional[list[IROptimizer]] = None, max_iterations: int = 8):
@@ -2286,6 +2332,7 @@ class IROptimizerPipeline(IROptimizer):
                 FallthroughJumpEliminationPass(),
             ]
         )
+        self.unreachable_pass = UnreachableCodeEliminationPass()
         self.register_reuse_pass = TempRegisterReusePass()
         self.max_iterations = max_iterations
 
@@ -2311,6 +2358,7 @@ class IROptimizerPipeline(IROptimizer):
         self_copy2 = self.passes[2]
         jump_thread = self.passes[3]
         fallthrough = self.passes[4]
+        unreachable = self.unreachable_pass
 
         need_temp_pass = True
         shared_def_use: Optional[_IRDefUseInfo] = None
@@ -2328,14 +2376,16 @@ class IROptimizerPipeline(IROptimizer):
                     ir, c2b = self_copy2._optimize_impl(ir, label_names)
             ir, c3 = jump_thread._optimize_impl(ir)
             ir, c4 = fallthrough._optimize_impl(ir)
-            if c3 or c4:
+            ir, c5 = unreachable._optimize_impl(ir)
+            if c3 or c4 or c5:
                 shared_def_use = None
             # SingleUseTempPropagationPass already reaches its own fixed point;
             # JumpThreadingPass alone neither creates IRSet nor merges non-empty blocks,
-            # so only SelfCopy2 or FallthroughJumpElimination can unlock further temp passes.
-            if not (c2b or c3 or c4):
+            # so SelfCopy2, FallthroughJumpElimination, or UnreachableCodeElimination
+            # can unlock further temp passes.
+            if not (c2b or c3 or c4 or c5):
                 break
-            need_temp_pass = bool(c2b or c4)
+            need_temp_pass = bool(c2b or c4 or c5)
 
         ir, _ = self.register_reuse_pass._optimize_impl(
             ir, label_names, def_use=shared_def_use, _trusted_def_use=True
