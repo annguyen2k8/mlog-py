@@ -61,8 +61,8 @@ A strict distinction must be drawn between statements visible in the UI and opco
 
 > [!NOTE]
 > **Support Level Classification**:
-> - **Full Support (Đã hỗ trợ đầy đủ)**: 52 / 53 opcodes have full high-level DSL methods/expressions and direct intrinsics with 100% round-trip fidelity.
-> - **Partial Support / API Gap (Được hỗ trợ một phần)**: 1 opcode (`query`) is fully executable and roundtrip capable, but access to the internal `@queries` buffer requires raw string reference `"@queries"` because `Vars.queries` is not currently exported in the typed registry.
+> - **Full Support (Đã hỗ trợ đầy đủ)**: 53 / 53 opcodes have full high-level DSL methods/expressions and direct intrinsics with 100% round-trip fidelity (including `query` with typed `Vars.queries` buffer access).
+> - **Partial Support / API Gap (Được hỗ trợ một phần)**: 0 opcodes (0 / 53).
 > - **Safe Fallback (Chỉ có fallback khi cần thiết)**: Non-canonical zero dummy spellings in `control` (e.g. `0.0`, `0e0`) safely fall back to generic `control(...)` calls to preserve exact token spelling without semantic drift.
 > - **Unsupported (Chưa hỗ trợ)**: 0 opcodes (0 / 53). All Mindustry v160.7 instructions are fully supported.
 
@@ -179,11 +179,11 @@ flowchart TD
 > [!IMPORTANT]
 > All 25 statements below have `privileged() = true` in Mindustry Core (`LStatements.java`) and require World Processor permissions (`#processor: world`). In standard survival processors (Micro, Logic, Hyper), the Mindustry VM rejects them as `InvalidStatement`.
 >
-> In `mlog-py`, all 25 statements are implemented as compiler intrinsics and dedicated namespaces, verified against the Mindustry v160.7 engine in Tier 4 tests. Note the intentional design boundaries and API gaps documented below (e.g. `@queries` buffer access).
+> In `mlog-py`, all 25 statements are implemented as compiler intrinsics and dedicated namespaces, verified against the Mindustry v160.7 engine in Tier 4 tests (including typed `Vars.queries` access for spatial query results).
 
 | UI Name | Opcode | Actual MLog Syntax | Status | Support Level in `mlog-py` | Source Reference | Regression Tests |
 | :--- | :--- | :--- | :---: | :--- | :--- | :--- |
-| **Query** | `query` | `query <shape> <type> <team> <x> <y> <w> <h>` | **Supported** *(World)* | • **Intrinsic & Namespace**: `query.circle(type, team, x, y, radius)` (dummy height 0 auto-filled), `query.rect(type, team, x, y, width, height)`, or legacy `query(shape, type, team, x, y, w, h)` with `QueryShape` and `QueryType`<br>• **API Gap**: Populates engine buffer `@queries`. `Vars.queries` is not currently exported in `mlog-py` registry; reading results requires `sensor(size, "@queries", SensorProperty.SIZE)` and `read(dest, "@queries", index)`. | Mindustry: `LStatements.java:1218`<br>mlog-py: `src/compiler.py:1754` | `tests/test_tier4_world_state.py`<br>`tests/test_decompiler_full_coverage.py`<br>`tests/test_p2_ergonomics.py` |
+| **Query** | `query` | `query <shape> <type> <team> <x> <y> <w> <h>` | **Supported** *(World)* | • **Intrinsic & Namespace**: `query.circle(type, team, x, y, radius)` (dummy height 0 auto-filled), `query.rect(type, team, x, y, width, height)`, or legacy `query(shape, type, team, x, y, w, h)` with `QueryShape` and `QueryType`<br>• **Typed Buffer Access**: Populates read-only engine buffer `@queries`, exported as `Vars.queries` (`n = sensor(Vars.queries, SensorProperty.SIZE)` / `u = read(Vars.queries, index)`). | Mindustry: `LStatements.java:1218`<br>mlog-py: `src/compiler.py:1754` | `tests/test_tier4_world_state.py`<br>`tests/test_vars_api.py`<br>`tests/test_decompiler_full_coverage.py`<br>`tests/test_p2_ergonomics.py` |
 | **Get Block** | `getblock` | `getblock <layer> <result> <x> <y>` | **Supported** *(World)* | • **Intrinsic**: `res = getblock(layer, x, y)` or `getblock(layer, result, x, y)` with `TileLayer`<br>• **Distinction**: Global infinite-range map query; distinct from unit-bound `ucontrol.get_block()`. | Mindustry: `LStatements.java:1270`<br>mlog-py: `src/compiler.py:1774` | `tests/test_tier4_world_state.py`<br>`tests/test_decompiler_full_coverage.py` |
 | **Set Block** | `setblock` | `setblock <layer> <block> <x> <y> <team> <rotation>` | **Supported** *(World)* | • **Intrinsic**: `setblock(layer, block, x, y, [team="@derelict"], [rotation=0])` with `TileLayer` and `Teams` enums. | Mindustry: `LStatements.java:1306`<br>mlog-py: `src/compiler.py:1801` | `tests/test_tier4_world_state.py`<br>`tests/test_decompiler_full_coverage.py` |
 | **Spawn Unit** | `spawn` | `spawn <type> <x> <y> <rotation> <team> <result> [effect]` | **Supported** *(World)* | • **Intrinsic**: `res = spawn(type, x, y, rotation, team, [effect=0])` or statement form `spawn(..., result, [effect=0])`. | Mindustry: `LStatements.java:1357`<br>mlog-py: `src/compiler.py:1819` | `tests/test_tier4_combat_spawning.py`<br>`tests/test_decompiler_full_coverage.py` |
@@ -338,9 +338,9 @@ Supported via `DrawType` enum and `draw.<method>`:
 6. **World Processor Privilege Enforcement**:
    - Standard survival processors (Micro, Logic, Hyper) reject all 25 privileged world statements as `InvalidStatement` in the JVM engine.
    - World processors (`#processor: world`) execute them cleanly with full sandbox mapmaker capabilities.
-7. **Spatial Query Protocol & `@queries` API Gap**:
-   - `query` operations (`circle`/`rect` on `unit`/`building`) populate Mindustry's internal `@queries` array buffer.
-   - Because `@queries` is not currently an exported symbol in `Vars` (`Vars.queries` absent), users access query results via raw string token `"@queries"` through `sensor(count, "@queries", SensorProperty.SIZE)` and `read(dest, "@queries", index)`.
+7. **Spatial Query Protocol & `Vars.queries` (`@queries`)**:
+   - `query` operations (`circle`/`rect` on `unit`/`building`) populate Mindustry's internal read-only `@queries` array buffer (`LExecutor.java:139`, privileged World Processors only; `null` on regular processors).
+   - Exported as `Vars.queries` in the typed `Vars` namespace, enabling `n = sensor(Vars.queries, SensorProperty.SIZE)` / `sensor(n, Vars.queries, SensorProperty.SIZE)` and `u = read(Vars.queries, index)` / `read(u, Vars.queries, index)`.
 8. **Strict Boolean Serialization for Mindustry VM**:
    - Mindustry's `LExecutor` parses boolean flag tokens (e.g. `status clear`, `playsound positional`, `playsound limit`, `playmusic interrupt`) using Java's `Boolean.valueOf()`.
    - `mlog-py` emits literal `true`/`false` rather than numeric `1`/`0` (which `Boolean.valueOf()` treats as `false`), guaranteeing runtime fidelity and exact decompiler round-trips.

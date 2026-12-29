@@ -263,6 +263,16 @@ clientdata "chat" 999 1
         with self.assertRaises(CompileError):
             compile_py("clientdata('channel')")
 
+        # Invalid static marker type / control literals and runtime variables rejected at compile time
+        with self.assertRaises(CompileError):
+            compile_py("from mlog import makemarker\nmakemarker('bogus_type', 1, 10, 20)\n")
+        with self.assertRaises(CompileError):
+            compile_py("from mlog import marker\nmt = 'shape'\nmarker.make(mt, 1, 10, 20)\n")
+        with self.assertRaises(CompileError):
+            compile_py("from mlog import setmarker\nsetmarker('bogus_ctrl', 1, 10, 20)\n")
+        with self.assertRaises(CompileError):
+            compile_py("from mlog import setmarker\nc = 'pos'\nsetmarker(c, 1, 10, 20)\n")
+
 
 if __name__ == "__main__":
     unittest.main()

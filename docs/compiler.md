@@ -279,7 +279,7 @@ print(Vars.clientName)          # Emits: print @clientName
 first_block = lookup(LookupType.BLOCK, Vars.blockCount)
 ```
 
-#### Supported Variable Groups (36 Tokens)
+#### Supported Variable Groups (37 Tokens)
 
 Audited directly from Mindustry source (`v160.7`, `GlobalVars.java`, `LAssembler.java`, `LExecutor.java`):
 
@@ -287,12 +287,14 @@ Audited directly from Mindustry source (`v160.7`, `GlobalVars.java`, `LAssembler
 | :--- | :--- | :--- | :--- |
 | **Processor** | `Vars.this`, `Vars.thisx`, `Vars.thisy`, `Vars.links`, `Vars.ipt`, `Vars.counter`, `Vars.unit` | Processor block, execution metrics, and instruction counter | `Vars.counter` is **Read-Write**; all others **Read-Only** |
 | **General** | `Vars.pi`, `Vars.e`, `Vars.degToRad`, `Vars.radToDeg`, `Vars.ctrlProcessor`, `Vars.ctrlPlayer`, `Vars.ctrlCommand` | Math constants and unit controller enums | **Read-Only** |
-| **Map** | `Vars.time`, `Vars.tick`, `Vars.second`, `Vars.minute`, `Vars.waveNumber`, `Vars.waveTime`, `Vars.mapw`, `Vars.maph`, `Vars.wait` | Playtime, countdown timers, map boundaries, wait marker | **Read-Only** |
+| **Map** | `Vars.time`, `Vars.tick`, `Vars.second`, `Vars.minute`, `Vars.waveNumber`, `Vars.waveTime`, `Vars.mapw`, `Vars.maph`, `Vars.wait`, `Vars.queries` | Playtime, countdown timers, map boundaries, wait marker, spatial query results buffer | **Read-Only** |
 | **Network / Clientside** | `Vars.server`, `Vars.client`, `Vars.clientLocale`, `Vars.clientUnit`, `Vars.clientName`, `Vars.clientTeam`, `Vars.clientMobile`, `Vars.clientMusicPlaying`, `Vars.clientCurrentMusic` | Server/client status, player locale/name/team/unit (World Processor) | **Read-Only** |
 | **Lookup** | `Vars.blockCount`, `Vars.unitCount`, `Vars.itemCount`, `Vars.liquidCount` | Content counts for lookup instructions | **Read-Only** |
 
 > [!NOTE]
-> **About `@wait`**: In Mindustry `GlobalVars.java:77`, `varWait = put("@wait", null, true, true)` is located structurally within `sectionMap`, but is defined with `privileged = true` and `hidden = true`. It does not appear in `bundle.properties` (`lglobal.@wait` does not exist) or in the in-game Variable picker. In practice, `@wait` is an internal message flush synchronization sentinel for World Processors (`LStatements.FlushMessageStatement`). In regular logic processors, reading `@wait` evaluates to `null`.
+> **About `@wait` and `@queries`**:
+> - In Mindustry `GlobalVars.java:77`, `varWait = put("@wait", null, true, true)` is located structurally within `sectionMap`, but is defined with `privileged = true` and `hidden = true`. It does not appear in `bundle.properties` (`lglobal.@wait` does not exist) or in the in-game Variable picker. In practice, `@wait` is an internal message flush synchronization sentinel for World Processors (`LStatements.FlushMessageStatement`). In regular logic processors, reading `@wait` evaluates to `null`.
+> - In Mindustry `LExecutor.java:139`, `if(builder.privileged) queryResult = builder.putConst("@queries", null)` creates a read-only privileged constant buffer populated by `query` (`query.circle` / `query.rect`). Use `sensor(Vars.queries, SensorProperty.SIZE)` and `read(Vars.queries, index)` to inspect results on World Processors; on regular logic processors, `@queries` evaluates to `null`.
 
 #### Read / Write Semantics & Runtime Behavior
 

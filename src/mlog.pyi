@@ -68,6 +68,7 @@ class Vars:
     mapw: int
     minute: float
     pi: float
+    queries: Any
     radToDeg: float
     second: float
     server: int

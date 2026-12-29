@@ -323,7 +323,12 @@ from mlog import (
 )
 from mlog.beta import Array, BlockArray, LocalArray
 from mlog.decompiler import SourceMap, decompile as decomp_fn
-from mlog.mlog_registry import Items as RegItems, SensorProperty as RegSensor
+from mlog.mlog_registry import (
+    BuiltinVarToken,
+    Items as RegItems,
+    SensorProperty as RegSensor,
+    Vars as RegVars,
+)
 
 res: CompileResult = compile_py("x = 1")
 mlog_txt: str = res.mlog
@@ -376,6 +381,10 @@ u_res: Any = ucontrol.within(0, 0, 5)
 s_val: Any = sensor("core1", prop)
 r_val: Any = read("cell1", 0)
 t_val: Any = Vars.this
+q_val: Any = Vars.queries
+q_reg: BuiltinVarToken = RegVars.queries
+q_len: Any = sensor(Vars.queries, SensorProperty.SIZE)
+q_item: Any = read(Vars.queries, 0)
 """
         with tempfile.TemporaryDirectory(prefix="mlog_mypy_") as tmpdir:
             test_py = os.path.join(tmpdir, "check_stubs.py")

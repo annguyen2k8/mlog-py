@@ -841,6 +841,7 @@ class Vars(metaclass=_VarsMeta):
     mapw: BuiltinVarToken
     minute: BuiltinVarToken
     pi: BuiltinVarToken
+    queries: BuiltinVarToken
     radToDeg: BuiltinVarToken
     second: BuiltinVarToken
     server: BuiltinVarToken
