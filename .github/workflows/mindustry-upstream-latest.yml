@@ -1,0 +1,57 @@
+# Upstream Mindustry Latest Release Tracker (Non-Blocking).
+#
+# Runs weekly and on manual dispatch to detect new upstream Mindustry releases
+# beyond the pinned baseline in mlog.content.MINDUSTRY_VERSION so mlog-py can
+# stay aligned with the latest Mindustry release cleanly.
+name: Upstream — Mindustry Latest Release Check
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mindustry-upstream-latest-check
+  cancel-in-progress: false
+
+jobs:
+  check-upstream-release:
+    name: Check Latest Anuken/Mindustry Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Compare MINDUSTRY_VERSION against latest upstream Mindustry release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          CURRENT="$(python -c 'from mlog.content import MINDUSTRY_VERSION; print(MINDUSTRY_VERSION)')"
+          LATEST_JSON="$(gh api repos/Anuken/Mindustry/releases/latest)"
+          LATEST_TAG="$(printf '%s' "$LATEST_JSON" | python -c 'import json, sys; print(json.load(sys.stdin)["tag_name"])')"
+          PUBLISHED="$(printf '%s' "$LATEST_JSON" | python -c 'import json, sys; print(json.load(sys.stdin)["published_at"])')"
+          echo "Current mlog-py baseline: $CURRENT"
+          echo "Latest upstream Mindustry release: $LATEST_TAG ($PUBLISHED)"
+          {
+            echo "### Upstream Mindustry Release Check"
+            echo ""
+            echo "- **mlog-py baseline (`MINDUSTRY_VERSION`)**: \`$CURRENT\`"
+            echo "- **Latest `Anuken/Mindustry` release**: \`$LATEST_TAG\` (\`$PUBLISHED\`)"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$CURRENT" != "$LATEST_TAG" ]; then
+            echo "::warning::Newer Mindustry release detected ($LATEST_TAG > $CURRENT). Follow docs/mindustry-updates.md and ADR-006 to audit and promote."
+            echo "- **Status**: Update available (\`$CURRENT\` -> \`$LATEST_TAG\`)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- **Status**: Up to date (\`$CURRENT\`)" >> "$GITHUB_STEP_SUMMARY"
+          fi

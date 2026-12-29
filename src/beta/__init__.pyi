@@ -188,6 +188,15 @@ class _ArrayFactory:
         *,
         size: int,
         block: Optional[str] = None,
+        default: _T,
+        dtype: Optional[Union[type, str]] = None,
+    ) -> Union[LocalArray[_T], BlockArray[_T]]: ...
+    @overload
+    def __call__(
+        self,
+        *,
+        size: int,
+        block: Optional[str] = None,
         default: None = None,
         dtype: type[_T],
     ) -> Union[LocalArray[_T], BlockArray[_T]]: ...

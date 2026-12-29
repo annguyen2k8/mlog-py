@@ -11,9 +11,13 @@ Verifies:
 """
 
 import os
+import subprocess
 import unittest
+from pathlib import Path
 
 from mlog import compile_py
+from mlog.content import MINDUSTRY_VERSION
+from mlog.mindustry_discovery import discover
 from mlog.mindustry_validator import (
     get_mindustry_unavailable_reason,
     is_mindustry_available,
@@ -33,6 +37,26 @@ _EXPECTED_CONFIG_BY_VERSION = {
 }
 
 
+def _detect_discovered_mindustry_version() -> str:
+    """Detect the git tag of the discovered Mindustry checkout when env is unset."""
+    info = discover()
+    if info.core_path:
+        cur = Path(info.core_path).resolve()
+        for parent in (cur, *cur.parents):
+            if (parent / ".git").exists():
+                proc = subprocess.run(
+                    ["git", "-C", str(parent), "describe", "--tags", "--exact-match", "HEAD"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                tag = proc.stdout.strip()
+                if proc.returncode == 0 and tag in _EXPECTED_CONFIG_BY_VERSION:
+                    return tag
+                break
+    return MINDUSTRY_VERSION
+
+
 class TestMilestoneALUnitAssemblerJVM(unittest.TestCase):
     """Live JVM runtime tests for UnitAssembler linking and @config sensing."""
 
@@ -40,7 +64,7 @@ class TestMilestoneALUnitAssemblerJVM(unittest.TestCase):
     def setUpClass(cls):
         if not is_mindustry_available():
             raise unittest.SkipTest(get_mindustry_unavailable_reason())
-        cls.expected_version = os.environ.get("MLOG_MINDUSTRY_VERSION", "v160.7")
+        cls.expected_version = os.environ.get("MLOG_MINDUSTRY_VERSION") or _detect_discovered_mindustry_version()
         if cls.expected_version not in _EXPECTED_CONFIG_BY_VERSION:
             raise ValueError(
                 f"Unsupported MLOG_MINDUSTRY_VERSION={cls.expected_version!r}; "

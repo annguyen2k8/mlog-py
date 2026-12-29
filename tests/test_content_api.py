@@ -51,8 +51,8 @@ class TestContentAPI(unittest.TestCase):
 
         self.assertIs(mlog.content, src.content)
         self.assertIs(content, src_content)
-        self.assertEqual(content.version, "v160.7")
-        self.assertEqual(MINDUSTRY_VERSION, "v160.7")
+        self.assertEqual(content.version, "v160.9")
+        self.assertEqual(MINDUSTRY_VERSION, "v160.9")
 
     def test_lookup_by_name_attr_token_and_id(self):
         copper = items.copper
