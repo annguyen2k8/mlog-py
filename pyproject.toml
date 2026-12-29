@@ -82,6 +82,9 @@ combine-as-imports = true
 "src/mlog.py" = ["F401", "PLE0605"]
 # 3-line compatibility alias (`from . import *` and `from . import __all__`).
 "mlog/mlog.py" = ["F401"]
+# Facade re-exporting split internal _content_dataflow_* symbols for backward compatibility.
+"mlog/content_dataflow.py" = ["F401"]
+"src/content_dataflow.py" = ["F401"]
 # Intentional enum alias: BlockCategory.UTILITY = "effect" (mirrors Mindustry Category.effect).
 "mlog/content/models.py" = ["PIE796"]
 "src/content/models.py" = ["PIE796"]

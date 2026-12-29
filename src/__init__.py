@@ -15,6 +15,12 @@ _SUBMODULES = (
     "_compiler_constfold",
     "_compiler_intrinsics",
     "_compiler_namespaces",
+    "_content_dataflow_expr",
+    "_content_dataflow_interproc",
+    "_content_dataflow_lattice",
+    "_content_dataflow_mlog",
+    "_content_dataflow_project",
+    "_content_dataflow_walker",
     "allocator",
     "beta",
     "clipboard",
@@ -27,6 +33,7 @@ _SUBMODULES = (
     "content_dataflow",
     "content_explain",
     "content_validator",
+    "decompiler",
     "emitter",
     "errors",
     "extract_content",
@@ -40,7 +47,6 @@ _SUBMODULES = (
     "optimizer",
     "parser",
     "validator",
-    "decompiler",
 )
 
 for _mod in _SUBMODULES:
@@ -53,6 +59,8 @@ for _mod in _SUBMODULES:
 
 # Also forward all decompiler submodules so exception classes and types match identity
 _DECOMP_SUBMODULES = (
+    "_structurer_analysis",
+    "_structurer_regions",
     "cfg",
     "content_resolver",
     "dataflow",
