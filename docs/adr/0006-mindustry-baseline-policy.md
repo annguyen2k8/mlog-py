@@ -66,7 +66,9 @@ A future baseline promotion requires **all** of the following:
 
 ## Verification Evidence
 
-- Milestone AK audit: [`docs/MILESTONE_AK_MINDUSTRY_160_9_COMPATIBILITY.md`](../MILESTONE_AK_MINDUSTRY_160_9_COMPATIBILITY.md)
-- Milestone AL JVM verification: [`docs/MILESTONE_AL_MINDUSTRY_160_9_VERIFICATION.md`](../MILESTONE_AL_MINDUSTRY_160_9_VERIFICATION.md)
-- Milestone AM discovery fix & policy: [`docs/MILESTONE_AM_BASELINE_POLICY.md`](../MILESTONE_AM_BASELINE_POLICY.md)
-- Milestone AN CI implementation: [`docs/MILESTONE_AN_CI_IMPLEMENTATION.md`](../MILESTONE_AN_CI_IMPLEMENTATION.md)
+Historical milestone reports (`MILESTONE_AK`–`MILESTONE_AN`) were removed from the active `docs/` tree after `v0.11.0` and remain preserved in Git history at tag `v0.11.0` (`e65aac6`):
+
+- Milestone AK audit: `docs/MILESTONE_AK_MINDUSTRY_160_9_COMPATIBILITY.md` (at tag `v0.11.0`)
+- Milestone AL JVM verification: `docs/MILESTONE_AL_MINDUSTRY_160_9_VERIFICATION.md` (at tag `v0.11.0`)
+- Milestone AM discovery fix & policy: `docs/MILESTONE_AM_BASELINE_POLICY.md` (at tag `v0.11.0`)
+- Milestone AN CI implementation: `docs/MILESTONE_AN_CI_IMPLEMENTATION.md` (at tag `v0.11.0`)

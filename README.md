@@ -446,7 +446,6 @@ Detailed architecture specifications are available in [`docs/`](docs/):
 - [Upstream Mindustry Sync Guide](docs/mindustry-updates.md): Guide for updating and syncing mlog-py when new Mindustry versions release.
 - [0.11.0 Release Notes](docs/RELEASE_NOTES_0.11.0.md): Release notes covering all changes since `v0.10.0` (Python `>=3.11` policy, native chained comparisons with volatile operand snapshotting, AO5–B9 Ruff/`isort`/typing cleanup, isolated stub tests, and Mindustry `v160.7` / `v160.9` CI workflows).
 - [0.10.0 Release Notes](docs/RELEASE_NOTES_0.10.0.md): Release notes covering all changes since `v0.9.0` (`mlog.content`, analysis/validation/caching, interprocedural analysis, optimizer equivalence, performance engineering, and intentional behavior changes).
-- [Milestone V Release Candidate Report](docs/MILESTONE_V_RELEASE_CANDIDATE.md): Packaging, compatibility, artifact hashes, and release readiness verification.
 
 ---
 

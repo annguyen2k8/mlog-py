@@ -194,4 +194,4 @@ CI total across 6 matrix jobs: `8892` ran / `8832` passed / `60` skipped / `0` f
 7. **Pre-Existing Typing & Platform Boundaries**:
    - Pre-existing `mypy` narrowing diagnostics remain on `type(x) is ...` exact-type dispatch paths in `optimizer.py`, `emitter.py`, and `validator.py` (no runtime impact).
    - Mindustry v8 (`v160.7`) flat memory model, `is` → `strictEqual` semantics, World Processor privilege requirements for the 25 privileged opcodes, and conservative `UnstructuredNode` fallbacks remain unchanged.
-   - Historical `docs/release-readiness-0.9.0.md`, `docs/MILESTONE_V_RELEASE_CANDIDATE.md`, and `docs/MILESTONE_W_FINAL_FREEZE.md` are retained as historical audit records and intentionally keep their original `0.9.0` references.
+   - Historical pre-release audit snapshots (`release-readiness-0.9.0.md`, `MILESTONE_V_RELEASE_CANDIDATE.md`, `MILESTONE_W_FINAL_FREEZE.md`) are preserved in Git history at tag `v0.11.0` (`e65aac6`).
