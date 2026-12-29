@@ -239,6 +239,157 @@ class TestMilestonePJVM(unittest.TestCase):
                 res = self._assert_trace_roundtrip(mlog, max_steps=400)
                 self.assertTrue(res.rt_trace.halted)
 
+    def test_p2_3b_keyword_collision_and_raw_param_shadowing_jvm(self):
+        """Verify P2-3B static-keyword variable collision and raw-parameter shadowing on JVM."""
+        # 1. World Processor message/cutscene with colliding defined variables
+        world_mlog = (
+            'print "wave2"\n'
+            "set announce 1\n"
+            "message announce 3 @wait\n"
+            "set pan 7\n"
+            "cutscene pan 10 20 0.06 0\n"
+            "stop\n"
+        )
+        py, sm = decompile_with_source_map(world_mlog)
+        ast.parse(py)
+        self.assertEqual(sm.missing_addresses(6, include_coarse=True), [])
+        rt = compile_py(py, allow_functions=True, optimize=False, validate=True).mlog
+        r_orig = run_with_mindustry("#processor: world\n" + world_mlog, max_steps=100)
+        r_rt = run_with_mindustry("#processor: world\n" + rt, max_steps=100)
+        self.assertTrue(r_orig.success, r_orig.message)
+        self.assertTrue(r_rt.success, r_rt.message)
+        self.assertEqual(r_rt.vars.get("announce"), 1.0)
+        self.assertEqual(r_rt.vars.get("pan"), 7.0)
+        self.assertEqual(r_rt.announce_text, r_orig.announce_text)
+
+        # 2. Function with 'raw' parameter register calling raw("@unit") and RAW dependence
+        raw_param_cases = [
+            (
+                "raw_param_multi_call",
+                (
+                    "jump 4 always 0 0\n"
+                    "sensor hp @unit @health\n"
+                    "op add __retval_f hp raw\n"
+                    "set @counter __ret_f\n"
+                    "set raw 10\n"
+                    "set __ret_f 7\n"
+                    "jump 1 always 0 0\n"
+                    "set x __retval_f\n"
+                    "set raw 25\n"
+                    "set __ret_f 11\n"
+                    "jump 1 always 0 0\n"
+                    "set y __retval_f\n"
+                    "stop\n"
+                ),
+                {"raw": 25.0, "x": 10.0, "y": 25.0},
+            ),
+            (
+                "raw_param_with_data_dependence",
+                (
+                    "jump 5 always 0 0\n"
+                    "sensor hp @unit @health\n"
+                    "op add __tmp0 hp raw\n"
+                    "op add __retval_f __tmp0 a\n"
+                    "set @counter __ret_f\n"
+                    "set raw 7\n"
+                    "set a raw\n"
+                    "set raw 10\n"
+                    "set __ret_f 10\n"
+                    "jump 1 always 0 0\n"
+                    "set out __retval_f\n"
+                    "stop\n"
+                ),
+                {"a": 7.0, "raw": 10.0, "out": 17.0},
+            ),
+            (
+                "ret_raw_function_name_shadowing",
+                (
+                    "jump 4 always 0 0\n"
+                    "sensor hp @unit @health\n"
+                    "op add __retval_raw hp x\n"
+                    "set @counter __ret_raw\n"
+                    "set x 10\n"
+                    "set __ret_raw 7\n"
+                    "jump 1 always 0 0\n"
+                    "set r __retval_raw\n"
+                    "stop\n"
+                ),
+                {"x": 10.0, "r": 10.0},
+            ),
+            (
+                "ret_raw_and_raw_param_combined_shadowing",
+                (
+                    "jump 4 always 0 0\n"
+                    "sensor hp @unit @health\n"
+                    "op add __retval_raw hp raw\n"
+                    "set @counter __ret_raw\n"
+                    "set raw 12\n"
+                    "set __ret_raw 7\n"
+                    "jump 1 always 0 0\n"
+                    "set r __retval_raw\n"
+                    "stop\n"
+                ),
+                {"raw": 12.0, "r": 12.0},
+            ),
+            (
+                "numeric_suffix_candidate_pair_avoids_ret_label_collision",
+                (
+                    "jump 5 always 0 0\n"
+                    "op add __retval_foo x 1\n"
+                    "set @counter __ret_foo\n"
+                    "op add __retval_foo_1 y 2\n"
+                    "set @counter __ret_foo_1\n"
+                    "set x 10\n"
+                    "set __ret_foo 8\n"
+                    "jump 1 always 0 0\n"
+                    "set r1 __retval_foo\n"
+                    "set y 20\n"
+                    "set __ret_foo_1 12\n"
+                    "jump 3 always 0 0\n"
+                    "set r2 __retval_foo_1\n"
+                    "stop\n"
+                ),
+                {"x": 10.0, "y": 20.0, "r1": 11.0, "r2": 22.0},
+            ),
+        ]
+        for label, mlog_case, expected_vars in raw_param_cases:
+            with self.subTest(case=label):
+                res = self._assert_trace_roundtrip(mlog_case, max_steps=200)
+                self.assertTrue(res.rt_trace.halted)
+                for k, v in expected_vars.items():
+                    self.assertEqual(res.rt_trace.final_result.vars.get(k), v)
+
+        # 3. Duplicate candidate name (non-__ret_ link register 'ret' colliding with '__ret_func_3')
+        # must use _alt<N> instead of _<N> so return-site label __ret_func_3_1 cannot cause a loop.
+        dup_mlog = (
+            "jump 5 always 0 0\n"
+            "op add __retval_func_3 x 1\n"
+            "set @counter __ret_func_3\n"
+            "op add __retval_ret y 2\n"
+            "set @counter ret\n"
+            "set x 10\n"
+            "set __ret_func_3 8\n"
+            "jump 1 always 0 0\n"
+            "set r1 __retval_func_3\n"
+            "set y 20\n"
+            "set ret 12\n"
+            "jump 3 always 0 0\n"
+            "set r2 __retval_ret\n"
+            "stop\n"
+        )
+        dup_py, dup_sm = decompile_with_source_map(dup_mlog)
+        ast.parse(dup_py)
+        self.assertEqual(dup_sm.missing_addresses(14, include_coarse=True), [])
+        self.assertIn("def func_3_alt1(y):", dup_py)
+        dup_rt = compile_py(dup_py, allow_functions=True, optimize=False, validate=True).mlog
+        r_dup_orig = run_with_mindustry(dup_mlog, max_steps=100)
+        r_dup_rt = run_with_mindustry(dup_rt, max_steps=100)
+        self.assertTrue(r_dup_orig.success, r_dup_orig.message)
+        self.assertTrue(r_dup_rt.success, r_dup_rt.message)
+        for k, v in {"x": 10.0, "y": 20.0, "r1": 11.0, "r2": 22.0}.items():
+            self.assertEqual(r_dup_orig.vars.get(k), v)
+            self.assertEqual(r_dup_rt.vars.get(k), v)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,27 +4,24 @@ Represents recovered structured program constructs (If, While, Break, Continue, 
 Instruction, Unstructured) independent of high-level expression synthesis or variable analysis.
 """
 
-import keyword
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from ..mlog_registry import REG_CUTSCENE_ACTIONS
 from .instruction import MlogInstruction
-
-
-def is_python_keyword(name: str) -> bool:
-    """Check if name is a Python reserved keyword or literal that cannot be assigned to."""
-    return keyword.iskeyword(name) or name in ("None", "True", "False")
-
 from .semantics import (
     UNARY_LOGIC_OPS,
     format_semantic_argument,
     is_mlog_color_literal,
     is_numeric_literal,
+    is_python_keyword,
     is_string_literal,
     parse_mlog_float,
     quote_string_literal,
 )
+
+_VALID_CUTSCENE_ACTIONS = frozenset(e.mlog_token for e in REG_CUTSCENE_ACTIONS.entries)
 
 # Mapping of Mindustry logic comparison operators to Python operators
 CMP_TO_PY = {
@@ -567,41 +564,53 @@ def instruction_to_python(
         out_arg = format_semantic_argument("message", 2, out_success, defined_variables, args)
         return f"message({type_}, {duration}, {out_arg})"
 
-    if op == "cutscene" and len(args) == 5:
-        action = args[0]
-        if action == "active":
-            dest = args[1]
-            if dest.isidentifier() and not dest.startswith("@") and not is_python_keyword(dest):
-                return f"{dest} = cutscene.active()"
-            return f"cutscene.active({quote_string_literal(dest)})"
-        elif action in ("getHud", "get_hud"):
-            dest = args[1]
-            if dest.isidentifier() and not dest.startswith("@") and not is_python_keyword(dest):
-                return f"{dest} = cutscene.get_hud()"
-            return f"cutscene.get_hud({quote_string_literal(dest)})"
-        elif action == "pan":
-            x = format_semantic_argument("cutscene", 1, args[1], defined_variables, args)
-            y = format_semantic_argument("cutscene", 2, args[2], defined_variables, args)
-            speed = format_semantic_argument("cutscene", 3, args[3], defined_variables, args)
-            if speed in ("0.06", "0.060000"):
-                return f"cutscene.pan({x}, {y})"
-            return f"cutscene.pan({x}, {y}, {speed})"
-        elif action == "zoom":
-            level = format_semantic_argument("cutscene", 1, args[1], defined_variables, args)
-            return f"cutscene.zoom({level})"
-        elif action == "stop":
-            return "cutscene.stop()"
-        elif action == "shake":
-            amount = format_semantic_argument("cutscene", 1, args[1], defined_variables, args)
-            duration = format_semantic_argument("cutscene", 2, args[2], defined_variables, args)
-            return f"cutscene.shake({amount}, {duration})"
-        elif action in ("setHud", "set_hud"):
-            shown = format_semantic_argument("cutscene", 1, args[1], defined_variables, args)
-            if shown == "1":
-                return "cutscene.set_hud(True)"
-            elif shown == "0":
-                return "cutscene.set_hud(False)"
-            return f"cutscene.set_hud({shown})"
+    if op == "cutscene":
+        if len(args) == 5 and args[0] in _VALID_CUTSCENE_ACTIONS:
+            action = args[0]
+            if action == "active":
+                dest = args[1]
+                if dest.isidentifier() and not dest.startswith("@") and not is_python_keyword(dest):
+                    return f"{dest} = cutscene.active()"
+                return f"cutscene.active({quote_string_literal(dest)})"
+            elif action == "getHud":
+                dest = args[1]
+                if dest.isidentifier() and not dest.startswith("@") and not is_python_keyword(dest):
+                    return f"{dest} = cutscene.get_hud()"
+                return f"cutscene.get_hud({quote_string_literal(dest)})"
+            elif action == "pan":
+                x = format_semantic_argument("cutscene", 1, args[1], defined_variables, args)
+                y = format_semantic_argument("cutscene", 2, args[2], defined_variables, args)
+                speed = format_semantic_argument("cutscene", 3, args[3], defined_variables, args)
+                if speed in ("0.06", "0.060000"):
+                    return f"cutscene.pan({x}, {y})"
+                return f"cutscene.pan({x}, {y}, {speed})"
+            elif action == "zoom":
+                level = format_semantic_argument("cutscene", 1, args[1], defined_variables, args)
+                return f"cutscene.zoom({level})"
+            elif action == "stop":
+                return "cutscene.stop()"
+            elif action == "shake":
+                amount = format_semantic_argument("cutscene", 1, args[1], defined_variables, args)
+                duration = format_semantic_argument("cutscene", 2, args[2], defined_variables, args)
+                return f"cutscene.shake({amount}, {duration})"
+            elif action == "setHud":
+                shown = format_semantic_argument("cutscene", 1, args[1], defined_variables, args)
+                if shown == "1":
+                    return "cutscene.set_hud(True)"
+                elif shown == "0":
+                    return "cutscene.set_hud(False)"
+                return f"cutscene.set_hud({shown})"
+        # Zero-guessing: never normalize invalid cutscene tokens (e.g. get_hud / set_hud)
+        # into valid cutscene DSL calls; preserve the raw action token via raw(...) so
+        # recompilation does not silently heal invalid MLog into valid bytecode.
+        if args:
+            action_arg = f"raw({quote_string_literal(args[0])})"
+            rest = [
+                format_semantic_argument("cutscene", idx, arg, defined_variables, args)
+                for idx, arg in enumerate(args[1:], start=1)
+            ]
+            return f"cutscene({', '.join([action_arg, *rest])})"
+        return "cutscene()"
 
     # Format arguments using semantic roles from SSOT metadata.
     # Generic control instructions preserve noncanonical zero dummy spellings.
