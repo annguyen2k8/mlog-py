@@ -2,7 +2,8 @@
 
 import ast
 import difflib
-from typing import TYPE_CHECKING, Any
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from ._compiler_constfold import OP_METHOD_NAME_MAP
 from .content import ContentType
@@ -20,6 +21,7 @@ class _CompilerNamespacesMixin:
     """Mixin implementing namespace method compilers on Compiler."""
 
     if TYPE_CHECKING:
+        def error(self, msg: str, node: ast.AST) -> NoReturn: ...
         def __getattr__(self, name: str) -> Any: ...
 
     def compile_draw_method(
@@ -269,11 +271,11 @@ class _CompilerNamespacesMixin:
                 align_val = self.format_intrinsic_arg(align_arg, is_ident=False)
                 raw_str = str(align_val)
                 if raw_str in REG_ALIGN.by_token or raw_str in REG_ALIGN.by_source_name:
-                    align = REG_ALIGN.get_token(raw_str)
+                    align = REG_ALIGN.get_token(raw_str) or raw_str
                 elif raw_str.startswith('"') and raw_str.endswith('"'):
                     unquoted = raw_str[1:-1]
                     if unquoted in REG_ALIGN.by_token or unquoted in REG_ALIGN.by_source_name:
-                        align = REG_ALIGN.get_token(unquoted)
+                        align = REG_ALIGN.get_token(unquoted) or unquoted
                     else:
                         self.error(f"unknown align '{unquoted}'", align_arg)
                 elif raw_str.isdigit() or (raw_str.startswith("-") and raw_str[1:].isdigit()) or raw_str.isidentifier():
@@ -1591,7 +1593,7 @@ class _CompilerNamespacesMixin:
                 return target_dest
             return "0"
 
-        elif method_name == "rect":
+        else:  # method_name == "rect"
             # query.rect(type, team, x, y, width, height) -> query rect <type> <team> <x> <y> <width> <height>
             if len(args) != 6:
                 self.error(
@@ -1684,7 +1686,7 @@ class _CompilerNamespacesMixin:
         return dest if (target_dest is not None or not is_statement) else "0"
 
 
-_NAMESPACE_METHOD_MAP = {
+_NAMESPACE_METHOD_MAP: dict[str, Callable[..., str]] = {
     "draw": _CompilerNamespacesMixin.compile_draw_method,
     "control": _CompilerNamespacesMixin.compile_control_method,
     "ucontrol": _CompilerNamespacesMixin.compile_ucontrol_method,

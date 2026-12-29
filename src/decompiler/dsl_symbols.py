@@ -92,7 +92,7 @@ def _collect_instruction_symbols(instr: Any, symbols: set[str]) -> None:
         symbols.add("jump")
         return
     op = getattr(instr, "opcode", "")
-    args = getattr(instr, "args", ())
+    args: tuple[str, ...] | list[str] = getattr(instr, "args", ())
     if op == "set":
         if len(args) == 2:
             dest = args[0]
@@ -440,9 +440,9 @@ class _DSLSymbolASTVisitor(ast.NodeVisitor):
         args = node.args
         for default in args.defaults:
             self.visit(default)
-        for default in args.kw_defaults:
-            if default is not None:
-                self.visit(default)
+        for kw_default in args.kw_defaults:
+            if kw_default is not None:
+                self.visit(kw_default)
         for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs):
             if arg.annotation is not None:
                 self.visit(arg.annotation)
@@ -482,9 +482,9 @@ class _DSLSymbolASTVisitor(ast.NodeVisitor):
         args = node.args
         for default in args.defaults:
             self.visit(default)
-        for default in args.kw_defaults:
-            if default is not None:
-                self.visit(default)
+        for kw_default in args.kw_defaults:
+            if kw_default is not None:
+                self.visit(kw_default)
 
         lam_scope = _LexicalScope()
         for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs):

@@ -218,10 +218,10 @@ def get_node_defs(node: StructuredNode) -> set[str]:
         return set()
 
     if isinstance(node, UnstructuredNode):
-        defs: set[str] = set()
+        unstructured_defs: set[str] = set()
         for instr in node.instructions:
-            defs.update(get_instruction_dest_vars(instr))
-        return defs
+            unstructured_defs.update(get_instruction_dest_vars(instr))
+        return unstructured_defs
 
     return set()
 
@@ -261,11 +261,11 @@ def get_node_uses(node: StructuredNode) -> set[str]:
         return set(get_instruction_read_vars(node.instruction, getattr(node, "defined_variables", None)))
 
     if isinstance(node, UnstructuredNode):
-        uses: set[str] = set()
+        unstructured_uses: set[str] = set()
         defined_vars = getattr(node, "defined_variables", None)
         for instr in node.instructions:
-            uses.update(get_instruction_read_vars(instr, defined_vars))
-        return uses
+            unstructured_uses.update(get_instruction_read_vars(instr, defined_vars))
+        return unstructured_uses
 
     return set()
 
@@ -578,6 +578,7 @@ class DataflowTransformer:
                     if op_name in MLOG_TO_PY_BINARY_OPS and not _unsafe_bitwise:
                         py_op = MLOG_TO_PY_BINARY_OPS[op_name]
                         # Special unary cases:
+                        expr: Expr
                         if op_name == "sub" and isinstance(a_expr, ConstantExpr) and a_expr.value == 0:
                             expr = UnaryExpr("-", b_expr)
                         elif op_name == "equal" and isinstance(b_expr, ConstantExpr) and b_expr.value == 0:
@@ -995,9 +996,9 @@ class DataflowTransformer:
         elif isinstance(node, InstructionNode):
             instr = node.instruction
             if instr.opcode == "print" and len(instr.args) == 1:
-                arg = instr.args[0]
-                if arg.startswith('"') and arg.endswith('"'):
-                    return unescape_mlog_string(arg), list(node.source_addresses)
+                raw_arg = instr.args[0]
+                if raw_arg.startswith('"') and raw_arg.endswith('"'):
+                    return unescape_mlog_string(raw_arg), list(node.source_addresses)
         return None
 
     def _extract_format_arg(self, node: StructuredNode) -> tuple[Expr, list[int]] | None:

@@ -26,14 +26,18 @@ class Emitter:
         self.label_table.clear()
         address = 0
         for instr in self.ir_instructions:
-            it = type(instr)
-            if it is IRLabel:
+            if type(instr) is IRLabel:
                 if instr.name in self.label_table:
                     raise CompileError(
                         f"Duplicate label: '{instr.name}'", instr.loc
                     )
                 self.label_table[instr.name] = address
-            elif it is IRSet or it is IROp or it is IRRaw or it is IRJump:
+            elif (
+                type(instr) is IRSet
+                or type(instr) is IROp
+                or type(instr) is IRRaw
+                or type(instr) is IRJump
+            ):
                 address += 1
             elif isinstance(instr, IRLabel):
                 if instr.name in self.label_table:
@@ -53,11 +57,10 @@ class Emitter:
         labels = self.label_table
         jump_count = 0
         for instr in self.ir_instructions:
-            it = type(instr)
-            if it is IRLabel:
+            if type(instr) is IRLabel:
                 # Labels are not emitted in vanilla mlog
                 continue
-            elif it is IRJump:
+            elif type(instr) is IRJump:
                 jump_count += 1
                 target = instr.target
                 if target in labels:
@@ -72,13 +75,13 @@ class Emitter:
                     )
                 emit_append(f"jump {numeric_address} {instr.cond} {instr.a} {instr.b}")
 
-            elif it is IRSet:
+            elif type(instr) is IRSet:
                 from_val = instr.from_
                 if from_val in labels:
                     from_val = str(labels[from_val])
                 emit_append(f"set {instr.to} {from_val}")
 
-            elif it is IROp or it is IRRaw:
+            elif type(instr) is IROp or type(instr) is IRRaw:
                 emit_append(instr.emit_vanilla())
 
             elif isinstance(instr, IRLabel):

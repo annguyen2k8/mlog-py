@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   lint:
-    name: Lint (Ruff, isort & Mirror Parity, Python 3.13)
+    name: Lint & Typecheck (Ruff, isort, mypy & Mirror Parity, Python 3.13)
     runs-on: ubuntu-latest
 
     steps:
@@ -30,6 +30,7 @@ jobs:
           python -m pip install -r requirements-dev.txt
           ruff --version
           isort --version-number
+          mypy --version
 
       - name: Verify mlog/ -> src/ mirror parity
         run: python tools/sync_src_mirror.py --check
@@ -39,6 +40,9 @@ jobs:
 
       - name: Run isort check
         run: isort --check-only .
+
+      - name: Run mypy typecheck
+        run: mypy mlog
 
   test-matrix:
     name: Python ${{ matrix.python-version }} (${{ matrix.os }})

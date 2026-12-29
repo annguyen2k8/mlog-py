@@ -109,7 +109,7 @@ class FunctionProgram(StructuredProgram):
     unstructured_reasons: list[str] = field(default_factory=list)
     instruction_by_address: dict[int, MlogInstruction] = field(default_factory=dict)
 
-    @property
+    @property  # type: ignore[misc]
     def body(self) -> list[StructuredNode]:
         """Return combined functions and global statements for StructuredProgram compatibility."""
         return list(self.functions) + list(self.global_statements)

@@ -3142,6 +3142,7 @@ class Array:
         if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
             raise ValueError(f"Array size must be a positive integer, got {size!r}")
 
+        self.dtype: type[int | float | bool]
         if dtype in (int, "int"):
             self.dtype = int
             self._data: list[int | float | bool] = [0] * size
@@ -4497,7 +4498,7 @@ def generate_content_pyi() -> str:
         "",
     ]
 
-    def _emit_typed_collection(cls_name: str, elem_type: str, entries: tuple[object, ...]) -> None:
+    def _emit_typed_collection(cls_name: str, elem_type: str, entries: tuple[Any, ...]) -> None:
         lines.append(f"class {cls_name}(ContentCollection[{elem_type}]):")
         seen: set[str] = set()
         for entry in entries:

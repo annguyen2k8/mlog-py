@@ -12,11 +12,24 @@ import shutil
 import subprocess
 import threading
 import time
+from typing import TYPE_CHECKING, Any
 
-try:
-    from .mindustry_discovery import MindustryDiscovery, discover as _discover_mindustry
-except ImportError:  # pragma: no cover - allows running this file directly
-    from mindustry_discovery import MindustryDiscovery, discover as _discover_mindustry
+if TYPE_CHECKING:
+    from .mindustry_discovery import (
+        MindustryDiscovery,
+        discover as _discover_mindustry,
+    )
+else:
+    try:
+        from .mindustry_discovery import (
+            MindustryDiscovery,
+            discover as _discover_mindustry,
+        )
+    except ImportError:  # pragma: no cover - allows running this file directly
+        from mindustry_discovery import (
+            MindustryDiscovery,
+            discover as _discover_mindustry,
+        )
 
 
 class RunResult(tuple):
@@ -120,14 +133,14 @@ class RunResult(tuple):
         self.memory = memory if memory is not None else {}
 
 
-_DISCOVERY = None
+_DISCOVERY: MindustryDiscovery | None = None
 _CHECKED_DISCOVERY = False
 
 
 def _get_discovery() -> MindustryDiscovery:
     """Return the cached, fully validated harness discovery result."""
     global _DISCOVERY, _CHECKED_DISCOVERY
-    if not _CHECKED_DISCOVERY:
+    if not _CHECKED_DISCOVERY or _DISCOVERY is None:
         _DISCOVERY = _discover_mindustry()
         _CHECKED_DISCOVERY = True
     return _DISCOVERY
@@ -198,13 +211,13 @@ def _parse_validate_output(lines: list[str]) -> tuple[bool, str, int]:
 
 
 def _parse_run_output(lines: list[str]) -> RunResult:
-    vars_dict = {}
+    vars_dict: dict[str, float | str] = {}
     steps_msg = "OK"
     text_buffer = ""
-    messages = {}
+    messages: dict[str, str] = {}
     ticks = 0
     ipt = 0
-    displays = {}
+    displays: dict[str, Any] = {}
     graphics_buffer_size = 0
     bound_unit = None
     announce_text = None
@@ -220,7 +233,7 @@ def _parse_run_output(lines: list[str]) -> RunResult:
     has_pan = False
     shake_intensity = None
     markers_total = None
-    markers = {}
+    markers: dict[int, dict[str, Any]] = {}
     halted: bool | None = None
     memory: dict[str, dict[int, object]] = {}
     text_buffer_len: int | None = None
@@ -658,7 +671,7 @@ class _MindustryDaemonClient:
 
     def validate(self, mlog_text: str, timeout_sec: float = 30.0) -> tuple[bool, str, int] | None:
         with self._lock:
-            if not self._ensure_started():
+            if not self._ensure_started() or self._proc is None or self._proc.stdin is None:
                 return None
             try:
                 b64 = base64.b64encode(mlog_text.encode("utf-8")).decode("ascii")
@@ -677,7 +690,7 @@ class _MindustryDaemonClient:
 
     def run(self, mlog_text: str, max_steps: int = 1000, timeout_sec: float = 30.0) -> RunResult | None:
         with self._lock:
-            if not self._ensure_started():
+            if not self._ensure_started() or self._proc is None or self._proc.stdin is None:
                 return None
             try:
                 b64 = base64.b64encode(mlog_text.encode("utf-8")).decode("ascii")
@@ -698,7 +711,7 @@ class _MindustryDaemonClient:
         self, mlog_text: str, max_steps: int = 1000, timeout_sec: float = 30.0
     ) -> tuple[RunResult, list[tuple[int, int, int, int]], list[tuple[int, int, int, RunResult]]] | None:
         with self._lock:
-            if not self._ensure_started():
+            if not self._ensure_started() or self._proc is None or self._proc.stdin is None:
                 return None
             try:
                 b64 = base64.b64encode(mlog_text.encode("utf-8")).decode("ascii")

@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
-from .cfg import BasicBlock, CFGEdge
+from .cfg import BasicBlock, CFGEdge, ControlFlowGraph
 from .dataflow import condition_to_expr
 from .instruction import MlogInstruction
 from .structured_ir import (
@@ -43,6 +43,31 @@ class _LoopLatchPlan:
 
 class _StructurerAnalysisMixin:
     """Dominator analysis, natural loop detection, reducibility, and latch planning."""
+
+    if TYPE_CHECKING:
+        cfg: ControlFlowGraph
+        blocks: list[BasicBlock]
+        block_by_address: dict[int, BasicBlock]
+        instructions: list[MlogInstruction]
+        n_instructions: int
+        _entry_address: int
+        _stop_address: int
+        _excluded_ranges: tuple[tuple[int, int], ...]
+        _call_map: dict[int, tuple[Any, Any]]
+        _absorbed_addresses: set[int]
+        _return_addresses: set[int]
+        dom: dict[int, set[int]]
+        idom: dict[int, int]
+        loops: list[LoopInfo]
+        loop_by_header: dict[int, LoopInfo]
+        _rotated_continue_target: dict[int, int]
+        _loop_latch_plans: dict[int, _LoopLatchPlan]
+        _allow_epilogue_continue: bool
+        _used_epilogue_duplication: bool
+        is_reducible: bool
+        unstructured_reasons: list[str]
+
+        def _make_instruction_node(self, instr: MlogInstruction) -> StructuredNode: ...
 
     def _is_excluded(self, addr: int) -> bool:
         """Return True if addr lies inside an excluded function range."""

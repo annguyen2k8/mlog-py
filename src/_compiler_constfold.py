@@ -3,6 +3,7 @@
 import ast
 import math
 import re
+from typing import Any
 
 from .constants import NamedConstantRegistry
 from .errors import CompileError
@@ -118,12 +119,11 @@ def _constant_truthiness(node: ast.AST) -> bool | None:
     """
     ok, val = _extract_const_val(node)
     if ok:
-        vt = type(val)
-        if vt is bool:
+        if type(val) is bool:
             return val is True
-        if vt is int:
+        if type(val) is int:
             return val != 0
-        if vt is float:
+        if isinstance(val, float):
             if math.isnan(val) or math.isinf(val):
                 return None
             return val != 0.0
@@ -132,12 +132,11 @@ def _constant_truthiness(node: ast.AST) -> bool | None:
         # Strings (including "") are truthy in Mindustry; defer to runtime.
         return None
 
-    nt = type(node)
-    if nt is ast.UnaryOp and type(node.op) is ast.Not:
+    if type(node) is ast.UnaryOp and type(node.op) is ast.Not:
         inner = _constant_truthiness(node.operand)
         return None if inner is None else (not inner)
 
-    if nt is ast.BoolOp:
+    if type(node) is ast.BoolOp:
         op_t = type(node.op)
         if op_t is ast.And:
             for val_node in node.values:
@@ -167,10 +166,9 @@ def _is_constant_true(node: ast.AST) -> bool:
 
 def _is_literal_float(node: ast.AST) -> bool:
     """Check if node is an explicit float literal."""
-    t = type(node)
-    if t is ast.Constant:
+    if type(node) is ast.Constant:
         return type(node.value) is float
-    if t is ast.UnaryOp:
+    if type(node) is ast.UnaryOp:
         op_t = type(node.op)
         if op_t is ast.USub or op_t is ast.UAdd:
             operand = node.operand
@@ -180,11 +178,10 @@ def _is_literal_float(node: ast.AST) -> bool:
 
 def _get_literal_int(node: ast.AST) -> int | None:
     """Extract integer value if node is a literal integer or negated literal integer."""
-    t = type(node)
-    if t is ast.Constant:
+    if type(node) is ast.Constant:
         val = node.value
         return val if type(val) is int else None
-    if t is ast.UnaryOp:
+    if type(node) is ast.UnaryOp:
         op_t = type(node.op)
         operand = node.operand
         if type(operand) is ast.Constant:
@@ -354,7 +351,7 @@ _CF_SKIP_STMT_TYPES = frozenset({
 })
 
 
-def _make_const_node(value: object, src_node: ast.AST) -> ast.Constant:
+def _make_const_node(value: Any, src_node: ast.AST) -> ast.Constant:
     """Create an ast.Constant copying source coordinates without ast.copy_location overhead."""
     new_node = ast.Constant(value=value)
     try:
@@ -539,16 +536,16 @@ class ConstantFolder(ast.NodeTransformer):
                     elif not (math.isnan(val) or math.isinf(val)):
                         return _make_const_node(-val, node)
         elif op_t is ast.Not:
-            ok, val = _extract_const_val(node.operand)
+            ok, not_val = _extract_const_val(node.operand)
             # Mindustry strings are non-null objects and always truthy when compared with 0.
             # Only fold 'not' on finite numeric, boolean, and None literals to prevent truthiness divergence.
             if ok:
-                if isinstance(val, bool) or val is None:
-                    return _make_const_node(not val, node)
-                if isinstance(val, int):
-                    return _make_const_node(not val, node)
-                if isinstance(val, float) and not (math.isnan(val) or math.isinf(val)):
-                    return _make_const_node(not val, node)
+                if isinstance(not_val, bool) or not_val is None:
+                    return _make_const_node(not not_val, node)
+                if isinstance(not_val, int):
+                    return _make_const_node(not not_val, node)
+                if isinstance(not_val, float) and not (math.isnan(not_val) or math.isinf(not_val)):
+                    return _make_const_node(not not_val, node)
         return node
 
     def visit_UnaryOp(self, node: ast.UnaryOp):
@@ -575,7 +572,7 @@ class ConstantFolder(ast.NodeTransformer):
         ):
             return node
 
-        res = None
+        res: int | float | str | None = None
         op_t = type(node.op)
 
         # Arithmetic & String
@@ -729,14 +726,16 @@ class ConstantFolder(ast.NodeTransformer):
                     or ((v1 is None or v2 is None) and (op_t is ast.Is or op_t is ast.IsNot))
                 )
                 if types_ok:
-                    if op_t is ast.Eq: res = (v1 == v2)
-                    elif op_t is ast.NotEq: res = (v1 != v2)
-                    elif op_t is ast.Lt: res = (v1 < v2)
-                    elif op_t is ast.LtE: res = (v1 <= v2)
-                    elif op_t is ast.Gt: res = (v1 > v2)
-                    elif op_t is ast.GtE: res = (v1 >= v2)
-                    elif op_t is ast.Is: res = (v1 is v2)
-                    elif op_t is ast.IsNot: res = (v1 is not v2)
+                    lhs: Any = v1
+                    rhs: Any = v2
+                    if op_t is ast.Eq: res = (lhs == rhs)
+                    elif op_t is ast.NotEq: res = (lhs != rhs)
+                    elif op_t is ast.Lt: res = (lhs < rhs)
+                    elif op_t is ast.LtE: res = (lhs <= rhs)
+                    elif op_t is ast.Gt: res = (lhs > rhs)
+                    elif op_t is ast.GtE: res = (lhs >= rhs)
+                    elif op_t is ast.Is: res = (lhs is rhs)
+                    elif op_t is ast.IsNot: res = (lhs is not rhs)
                 if res is not None:
                     return _make_const_node(bool(res), node)
         return node
@@ -761,17 +760,17 @@ class ConstantFolder(ast.NodeTransformer):
         op_t = type(node.op)
         if op_t is ast.And:
             res = vals[0]
-            for v in vals[1:]:
+            for val_item in vals[1:]:
                 if not res:
                     break
-                res = v
+                res = val_item
             return _make_const_node(res, node)
         if op_t is ast.Or:
             res = vals[0]
-            for v in vals[1:]:
+            for val_item in vals[1:]:
                 if res:
                     break
-                res = v
+                res = val_item
             return _make_const_node(res, node)
         return node
 

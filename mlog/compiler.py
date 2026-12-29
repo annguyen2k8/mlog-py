@@ -4,6 +4,7 @@ import ast
 import difflib
 import math
 from collections.abc import Callable
+from typing import NoReturn
 
 from ._compiler_arrays import (
     _is_block_array_constructor,
@@ -137,8 +138,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
         """Return 'beta', 'legacy', 'local', 'block', or None if func_node is not an Array constructor."""
         if type(func_node) is ast.Subscript:
             func_node = func_node.value
-        t = type(func_node)
-        if t is ast.Name:
+        if type(func_node) is ast.Name:
             fid = func_node.id
             if (
                 fid not in _BASE_ARRAY_CTOR_NAMES
@@ -159,20 +159,19 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
             if fid == "BlockArray" or fid in self.beta_block_array_symbols:
                 return "block"
             return None
-        if t is ast.Attribute:
+        if type(func_node) is ast.Attribute:
             attr = func_node.attr
             if attr not in _BASE_ARRAY_CTOR_NAMES:
                 return None
             val = func_node.value
-            vt = type(val)
             if attr == "Array":
-                if vt is ast.Name:
+                if type(val) is ast.Name:
                     vid = val.id
                     if vid in self.beta_module_aliases or vid == "beta":
                         return "beta"
                     if vid in ("mlog", "src.mlog"):
                         return "legacy"
-                elif vt is ast.Attribute and val.attr == "beta":
+                elif type(val) is ast.Attribute and val.attr == "beta":
                     return "beta"
                 return None
             if attr == "LocalArray":
@@ -199,10 +198,9 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
 
     def _expr_may_read_var(self, expr: ast.AST, var_name: str) -> bool:
         """Return True if ``expr`` may read ``var_name`` (directly, via LocalArray, or via a call)."""
-        t = type(expr)
-        if t is ast.Constant:
+        if type(expr) is ast.Constant:
             return False
-        if t is ast.Name:
+        if type(expr) is ast.Name:
             return expr.id == var_name or self.format_name(expr.id, expr) == var_name
         has_local_arrays = bool(self.allocator.local_arrays)
         allow_funcs = self.allow_functions
@@ -210,37 +208,36 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
         stack: list[ast.AST] = [expr]
         while stack:
             node = stack.pop()
-            nt = type(node)
-            if nt is ast.Constant:
+            if type(node) is ast.Constant:
                 continue
-            if nt is ast.Name:
+            if type(node) is ast.Name:
                 nid = node.id
                 if nid == var_name or self.format_name(nid, node) == var_name:
                     return True
                 continue
-            if nt is ast.BinOp:
+            if type(node) is ast.BinOp:
                 stack.append(node.right)
                 stack.append(node.left)
                 continue
-            if nt is ast.UnaryOp:
+            if type(node) is ast.UnaryOp:
                 stack.append(node.operand)
                 continue
-            if nt is ast.Attribute:
+            if type(node) is ast.Attribute:
                 stack.append(node.value)
                 continue
-            if nt is ast.Compare:
+            if type(node) is ast.Compare:
                 stack.extend(node.comparators)
                 stack.append(node.left)
                 continue
-            if nt is ast.BoolOp:
+            if type(node) is ast.BoolOp:
                 stack.extend(node.values)
                 continue
-            if nt is ast.IfExp:
+            if type(node) is ast.IfExp:
                 stack.append(node.orelse)
                 stack.append(node.body)
                 stack.append(node.test)
                 continue
-            if nt is ast.Subscript:
+            if type(node) is ast.Subscript:
                 val = node.value
                 if has_local_arrays and type(val) is ast.Name:
                     larr_name = val.id
@@ -254,7 +251,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                 stack.append(node.slice)
                 stack.append(val)
                 continue
-            if nt is ast.Call:
+            if type(node) is ast.Call:
                 fn_node = node.func
                 if type(fn_node) is ast.Name:
                     fn_id = fn_node.id
@@ -267,10 +264,10 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                 stack.extend(node.args)
                 stack.append(fn_node)
                 continue
-            if nt is ast.JoinedStr:
+            if type(node) is ast.JoinedStr:
                 stack.extend(node.values)
                 continue
-            if nt is ast.FormattedValue:
+            if type(node) is ast.FormattedValue:
                 if node.format_spec is not None:
                     stack.append(node.format_spec)
                 stack.append(node.value)
@@ -294,19 +291,21 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
 
     def loc(self, node: ast.AST) -> SourceLocation:
         """Get source location for an AST node."""
-        try:
-            end_col = node.end_col_offset
-            return SourceLocation(
-                filename=self.filename,
-                line=node.lineno,
-                col=node.col_offset + 1,
-                end_line=node.end_lineno,
-                end_col=end_col + 1 if end_col is not None else None,
-            )
-        except AttributeError:
-            return get_loc(node, self.filename)
+        if isinstance(node, (ast.expr, ast.stmt)):
+            try:
+                end_col = node.end_col_offset
+                return SourceLocation(
+                    filename=self.filename,
+                    line=node.lineno,
+                    col=node.col_offset + 1,
+                    end_line=node.end_lineno,
+                    end_col=end_col + 1 if end_col is not None else None,
+                )
+            except AttributeError:
+                pass
+        return get_loc(node, self.filename)
 
-    def error(self, msg: str, node: ast.AST):
+    def error(self, msg: str, node: ast.AST) -> NoReturn:
         """Raise a CompileError at the AST node's source location."""
         raise CompileError(msg, self.loc(node))
 
@@ -347,8 +346,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
         error_node: ast.AST | None = None,
     ) -> str:
         """Format a constant literal for mlog."""
-        t = type(val)
-        if t is int:
+        if type(val) is int:
             max_limit = -MIN_INT64 if is_negated else MAX_INT64
             if val < MIN_INT64 or val > max_limit:
                 err_loc = loc if loc is not None else (self.loc(error_node) if error_node is not None else SourceLocation(self.filename))
@@ -357,7 +355,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                     err_loc,
                 )
             return str(val)
-        elif t is str:
+        elif type(val) is str:
             if _STR_NEEDS_ESCAPE_SEARCH(val) is None:
                 return f'"{val}"'
             escaped = (
@@ -368,9 +366,9 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                 .replace("\n", "\\n")
             )
             return f'"{escaped}"'
-        elif t is float:
+        elif type(val) is float:
             return str(val)
-        elif t is bool:
+        elif type(val) is bool:
             return "true" if val else "false"
         elif val is None:
             return "null"
@@ -414,9 +412,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
         """Compile an expression, optionally writing result directly to target_dest.
         Returns the variable name or literal string holding the result.
         """
-        t = type(expr)
-
-        if t is ast.Name:
+        if type(expr) is ast.Name:
             expr_id = expr.id
             if expr_id in self.allocator.arrays:
                 self.error(f"cannot use Array '{expr_id}' directly in an expression; use element indexing '{expr_id}[i]'", expr)
@@ -426,7 +422,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                 return target_dest
             return name_str
 
-        elif t is ast.Constant:
+        elif type(expr) is ast.Constant:
             if target_dest is not None:
                 loc = self.loc(expr)
                 val_str = self.format_constant(expr.value, loc)
@@ -434,7 +430,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                 return target_dest
             return self.format_constant(expr.value, None, error_node=expr)
 
-        elif t is ast.BinOp:
+        elif type(expr) is ast.BinOp:
             op_cls = type(expr.op)
             op_name = BIN_OP_MAP.get(op_cls)
             if op_name is None:
@@ -464,19 +460,17 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
             no_arrays = not arrays and not local_arrays
 
             left_node = expr.left
-            lt = type(left_node)
-            if lt is ast.Name and no_arrays and not left_node.id.startswith("__tmp"):
+            if type(left_node) is ast.Name and no_arrays and not left_node.id.startswith("__tmp"):
                 left_val = left_node.id
-            elif lt is ast.Constant and type(left_node.value) is int and MIN_INT64 <= left_node.value <= MAX_INT64:
+            elif type(left_node) is ast.Constant and type(left_node.value) is int and MIN_INT64 <= left_node.value <= MAX_INT64:
                 left_val = str(left_node.value)
             else:
                 left_val = self.compile_expr(left_node)
 
             right_node = expr.right
-            rt = type(right_node)
-            if rt is ast.Name and no_arrays and not right_node.id.startswith("__tmp"):
+            if type(right_node) is ast.Name and no_arrays and not right_node.id.startswith("__tmp"):
                 right_val = right_node.id
-            elif rt is ast.Constant and type(right_node.value) is int and MIN_INT64 <= right_node.value <= MAX_INT64:
+            elif type(right_node) is ast.Constant and type(right_node.value) is int and MIN_INT64 <= right_node.value <= MAX_INT64:
                 right_val = str(right_node.value)
             else:
                 right_val = self.compile_expr(right_node)
@@ -488,7 +482,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
             )
             return dest
 
-        elif t is ast.UnaryOp:
+        elif type(expr) is ast.UnaryOp:
             op_t = type(expr.op)
             if op_t is ast.USub:
                 operand = expr.operand
@@ -505,9 +499,8 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                             IROp(op="shl", dest=dest, a="1", b="63", loc=loc)
                         )
                         return dest
-                    vt = type(val)
                     if (
-                        vt is int or (vt is float and not (math.isnan(val) or math.isinf(val)))
+                        type(val) is int or (type(val) is float and not (math.isnan(val) or math.isinf(val)))
                     ):
                         self.format_constant(val, None, is_negated=True, error_node=operand)
                         if target_dest is not None:
@@ -598,7 +591,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
             )
             return dest
 
-        elif t is ast.BoolOp:
+        elif type(expr) is ast.BoolOp:
             # Use temporary accumulator to avoid prematurely overwriting target_dest
             # if subsequent expressions read the target variable (CRIT-02).
             loc = self.loc(expr)
@@ -609,14 +602,18 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                     self._expr_may_read_var(v, target_dest) for v in expr.values[1:]
                 )
             )
-            accum = target_dest if can_use_target_directly else self.new_temp(loc)
+            accum = (
+                target_dest
+                if (target_dest is not None and can_use_target_directly)
+                else self.new_temp(loc)
+            )
             end_lbl = self.new_label("boolop_end")
-            op_t = type(expr.op)
-            jump_cond = "equal" if op_t is ast.And else ("notEqual" if op_t is ast.Or else None)
+            bool_op_t = type(expr.op)
+            jump_cond = "equal" if bool_op_t is ast.And else ("notEqual" if bool_op_t is ast.Or else None)
             if jump_cond is not None:
                 last_idx = len(expr.values) - 1
-                for i, val in enumerate(expr.values):
-                    v = self.compile_expr(val, target_dest=accum)
+                for i, sub_expr in enumerate(expr.values):
+                    v = self.compile_expr(sub_expr, target_dest=accum)
                     if v != accum:
                         self.instructions.append(IRSet(to=accum, from_=v, loc=loc))
                     if i < last_idx:
@@ -630,7 +627,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                 return target_dest
             return accum
 
-        elif t is ast.Call:
+        elif type(expr) is ast.Call:
             fn_node = expr.func
             if type(fn_node) is ast.Name:
                 fn_id = fn_node.id
@@ -664,7 +661,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                 expr, target_dest=target_dest, is_statement=is_statement
             )
 
-        elif t is ast.Subscript:
+        elif type(expr) is ast.Subscript:
             if not isinstance(expr.value, ast.Name):
                 self.error("subscript indexing is only supported on simple array names", expr.value)
             arr_name = expr.value.id
@@ -698,8 +695,8 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                     return target_dest
                 return reg_name
 
-            arr = self.allocator.get_array(arr_name)
-            if arr is None:
+            block_arr = self.allocator.get_array(arr_name)
+            if block_arr is None:
                 self.error(f"'{arr_name}' is not an Array", expr.value)
 
             if _is_literal_float(expr.slice):
@@ -710,49 +707,49 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                 self.error("array index must be an integer, got boolean literal", expr.slice)
 
             literal_idx = _get_literal_int(expr.slice)
-            arr_type_name = "BlockArray" if arr.is_block_array else "Array"
+            arr_type_name = "BlockArray" if block_arr.is_block_array else "Array"
             loc = self.loc(expr)
             if literal_idx is not None:
-                if literal_idx < 0 or literal_idx >= arr.size:
+                if literal_idx < 0 or literal_idx >= block_arr.size:
                     self.error(
-                        f"array index out of bounds: index {literal_idx} is outside valid range [0, {arr.size}) for {arr_type_name} '{arr_name}'",
+                        f"array index out of bounds: index {literal_idx} is outside valid range [0, {block_arr.size}) for {arr_type_name} '{arr_name}'",
                         expr.slice,
                     )
-                abs_addr = str(arr.base_offset + literal_idx)
+                abs_addr = str(block_arr.base_offset + literal_idx)
                 dest = target_dest if target_dest is not None else self.new_temp(loc)
                 self.instructions.append(
-                    IRRaw(opcode="read", args=[dest, arr.block, abs_addr], loc=loc)
+                    IRRaw(opcode="read", args=[dest, block_arr.block, abs_addr], loc=loc)
                 )
                 return dest
             else:
                 idx_expr = self.compile_expr(expr.slice)
-                if arr.base_offset == 0:
+                if block_arr.base_offset == 0:
                     addr = idx_expr
                 else:
                     addr = self.new_temp(loc)
                     self.instructions.append(
-                        IROp(op="add", dest=addr, a=idx_expr, b=str(arr.base_offset), loc=loc)
+                        IROp(op="add", dest=addr, a=idx_expr, b=str(block_arr.base_offset), loc=loc)
                     )
                 dest = target_dest if target_dest is not None else self.new_temp(loc)
                 self.instructions.append(
-                    IRRaw(opcode="read", args=[dest, arr.block, addr], loc=loc)
+                    IRRaw(opcode="read", args=[dest, block_arr.block, addr], loc=loc)
                 )
                 return dest
 
-        elif t is ast.Attribute:
+        elif type(expr) is ast.Attribute:
             val_str = self.compile_attribute(expr)
             if target_dest is not None:
                 self.instructions.append(IRSet(to=target_dest, from_=val_str, loc=self.loc(expr)))
                 return target_dest
             return val_str
 
-        elif t is ast.IfExp:
+        elif type(expr) is ast.IfExp:
             return self.compile_if_exp(expr, target_dest=target_dest)
 
-        elif t is ast.JoinedStr:
+        elif type(expr) is ast.JoinedStr:
             self.error("f-strings cannot be assigned to variables (Mindustry Logic only supports string formatting via the print buffer)", expr)
 
-        self.error(f"unsupported expression type: {t.__name__}", expr)
+        self.error(f"unsupported expression type: {type(expr).__name__}", expr)
 
     def compile_if_exp(self, node: ast.IfExp, target_dest: str | None = None) -> str:
         """Compile a Python ternary expression (a if cond else b).
@@ -1025,7 +1022,10 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
         call = node.value
         assert isinstance(call, ast.Call)
 
-        target_names = [self.format_name(elt.id, elt) for elt in target.elts]
+        target_names: list[str] = []
+        for elt in target.elts:
+            assert isinstance(elt, ast.Name)
+            target_names.append(self.format_name(elt.id, elt))
 
         if isinstance(call.func, ast.Name) and call.func.id in ("unpackcolor", "ulocate"):
             fn_id = call.func.id
@@ -1229,15 +1229,14 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
     def compile_assignment(self, node: ast.Assign):
         """Compile an assignment statement: target = value"""
         target = node.targets[0]
-        tt = type(target)
 
         # Case 0: Tuple / List unpacking: core_x, core_y, found_core, core_build = ulocate.building(...)
-        if tt is ast.Tuple or tt is ast.List:
+        if type(target) is ast.Tuple or type(target) is ast.List:
             self.compile_unpacking_assignment(node, target)
             return
 
         # Case 1: Array element assignment: a[i] = value
-        if tt is ast.Subscript:
+        if type(target) is ast.Subscript:
             loc = self.loc(node)
             if not isinstance(target.value, ast.Name):
                 self.error("subscript assignment is only supported on simple array names", target.value)
@@ -1371,7 +1370,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
             return
 
         # Case 2: Target is Vars attribute: Vars.counter = value
-        if tt is ast.Attribute and type(target.value) is ast.Name and target.value.id == "Vars":
+        if type(target) is ast.Attribute and type(target.value) is ast.Name and target.value.id == "Vars":
             token = BUILTIN_VARIABLES_DATA.get(target.attr)
             if token is None:
                 self.error(f"unknown Mindustry built-in variable: 'Vars.{target.attr}'", target)
@@ -1380,17 +1379,16 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
             self.compile_expr(node.value, target_dest=token.token)
             return
 
-        if tt is ast.Attribute and type(target.value) is ast.Name and self.constant_registry.has_namespace(target.value.id):
+        if type(target) is ast.Attribute and type(target.value) is ast.Name and self.constant_registry.has_namespace(target.value.id):
             self.error(f"cannot assign to enum member '{target.value.id}.{target.attr}'", target)
 
         # Case 3: Target is a simple Name
-        assert tt is ast.Name
+        assert type(target) is ast.Name
         target_name = target.id
         val_node = node.value
-        vt = type(val_node)
 
         # Check if value is an Array / LocalArray / BlockArray declaration
-        if vt is ast.Call:
+        if type(val_node) is ast.Call:
             ctor_kind = self._array_constructor_kind(val_node.func)
             if ctor_kind is not None:
                 loc = self.loc(node)
@@ -1468,7 +1466,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
             self.error(f"cannot reassign Array variable '{target_name}'", target)
 
         # Cannot assign an Array, BlockArray, or LocalArray directly to another variable
-        if vt is ast.Name:
+        if type(val_node) is ast.Name:
             if val_node.id in self.allocator.arrays:
                 arr_sym = self.allocator.arrays[val_node.id]
                 arr_type = "BlockArray" if arr_sym.is_block_array else "Array"
@@ -1483,7 +1481,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                 )
 
         formatted_target = self.format_name(target_name, target)
-        if vt is ast.Call:
+        if type(val_node) is ast.Call:
             fn_node = val_node.func
             if type(fn_node) is ast.Name:
                 fn_id = fn_node.id
@@ -1928,7 +1926,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
         loc = self.loc(node)
         need_false_label = false_label is None
         f_lbl = (
-            false_label if not need_false_label else self.new_label("cmp_chain_false")
+            false_label if false_label is not None else self.new_label("cmp_chain_false")
         )
         last_idx = len(ops) - 1
 
@@ -1991,21 +1989,20 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
         false_label: str | None = None,
     ):
         """Compile a boolean condition for control flow with strict short-circuiting."""
-        tt = type(test)
         # 1. 'not' expression
-        if tt is ast.UnaryOp and type(test.op) is ast.Not:
+        if type(test) is ast.UnaryOp and type(test.op) is ast.Not:
             self.compile_condition(
                 test.operand, true_label=false_label, false_label=true_label
             )
             return
 
         # 2. 'and' / 'or' expression: short-circuit
-        if tt is ast.BoolOp:
+        if type(test) is ast.BoolOp:
             op_t = type(test.op)
             if op_t is ast.And:
                 need_false_label = false_label is None
                 f_lbl = (
-                    false_label if not need_false_label else self.new_label("and_false")
+                    false_label if false_label is not None else self.new_label("and_false")
                 )
                 last_idx = len(test.values) - 1
                 for i, val in enumerate(test.values):
@@ -2021,7 +2018,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                 return
             if op_t is ast.Or:
                 need_true_label = true_label is None
-                t_lbl = true_label if not need_true_label else self.new_label("or_true")
+                t_lbl = true_label if true_label is not None else self.new_label("or_true")
                 last_idx = len(test.values) - 1
                 for i, val in enumerate(test.values):
                     if i < last_idx:
@@ -2038,7 +2035,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
         loc = self.loc(test)
 
         # 4. Comparison expression (e.g. a == b, a < b, a < b < c)
-        if tt is ast.Compare:
+        if type(test) is ast.Compare:
             if len(test.ops) != len(test.comparators) or not test.ops:
                 self.error("malformed comparison expression", test)
             if len(test.ops) > 1:
@@ -2061,20 +2058,20 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
             return
 
         # 5. General truthiness expression (e.g. if x:)
-        val = self.compile_expr(test)
+        test_val = self.compile_expr(test)
         if false_label is not None and true_label is None:
             # If val == 0 / false, jump to false_label
             self.instructions.append(
-                IRJump(target=false_label, cond="equal", a=val, b="0", loc=loc)
+                IRJump(target=false_label, cond="equal", a=test_val, b="0", loc=loc)
             )
         elif true_label is not None and false_label is None:
             # If val != 0 / false, jump to true_label
             self.instructions.append(
-                IRJump(target=true_label, cond="notEqual", a=val, b="0", loc=loc)
+                IRJump(target=true_label, cond="notEqual", a=test_val, b="0", loc=loc)
             )
         elif true_label is not None and false_label is not None:
             self.instructions.append(
-                IRJump(target=true_label, cond="notEqual", a=val, b="0", loc=loc)
+                IRJump(target=true_label, cond="notEqual", a=test_val, b="0", loc=loc)
             )
             self.instructions.append(
                 IRJump(target=false_label, cond="always", a="0", b="0", loc=loc)
@@ -2096,11 +2093,10 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
         has_terminator = False
         for abs_idx in range(start_idx, end_idx):
             instr = instructions[abs_idx]
-            it = type(instr)
             if (
-                (it is IRJump and instr.cond == "always")
-                or (it is IRRaw and instr.opcode in ("stop", "end"))
-                or (it is IRSet and instr.to == "@counter")
+                (type(instr) is IRJump and instr.cond == "always")
+                or (type(instr) is IRRaw and instr.opcode in ("stop", "end"))
+                or (type(instr) is IRSet and instr.to == "@counter")
             ):
                 has_terminator = True
                 break
@@ -2108,11 +2104,11 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
             return False
 
         n = end_idx - start_idx
-        local_labels = {
-            instructions[start_idx + idx].name: idx
-            for idx in range(n)
-            if type(instructions[start_idx + idx]) is IRLabel
-        }
+        local_labels: dict[str, int] = {}
+        for idx in range(n):
+            lbl_instr = instructions[start_idx + idx]
+            if type(lbl_instr) is IRLabel:
+                local_labels[lbl_instr.name] = idx
 
         visited: set[int] = set()
         worklist: list[int] = [0]
@@ -2125,10 +2121,9 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
             visited.add(idx)
 
             instr = instructions[start_idx + idx]
-            it = type(instr)
-            if it is IRLabel:
+            if type(instr) is IRLabel:
                 worklist.append(idx + 1)
-            elif it is IRJump:
+            elif type(instr) is IRJump:
                 if instr.target in local_labels:
                     worklist.append(local_labels[instr.target])
                 if instr.cond != "always":
@@ -2137,12 +2132,12 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                     # Preserve downstream jumps after raw numeric jump(...) calls
                     # whose target addresses may depend on static layout.
                     return False
-            elif (it is IRRaw and instr.opcode in ("stop", "end")) or (
-                it is IRSet and instr.to == "@counter"
+            elif (type(instr) is IRRaw and instr.opcode in ("stop", "end")) or (
+                type(instr) is IRSet and instr.to == "@counter"
             ):
                 continue
             else:
-                if it is IRSet and instr.from_ in local_labels:
+                if type(instr) is IRSet and instr.from_ in local_labels:
                     # User function call stores return-site label before jumping to __fn_*.
                     worklist.append(local_labels[instr.from_])
                 worklist.append(idx + 1)
@@ -2440,10 +2435,15 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
         always runs before the next condition check.
         """
         loc = self.loc(node)
+        assert isinstance(node.target, ast.Name)
         target_name = self.format_name(node.target.id, node.target)
 
         # Parse range arguments
+        assert isinstance(node.iter, ast.Call)
         args = node.iter.args
+        start_expr: ast.expr
+        stop_expr: ast.expr
+        step_expr: ast.expr
         if len(args) == 1:
             start_expr = ast.Constant(value=0)
             stop_expr = args[0]
@@ -2628,25 +2628,23 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
 
     def compile_stmt(self, stmt: ast.stmt):
         """Compile a single statement."""
-        st = type(stmt)
-        if st is ast.Assign:
+        if type(stmt) is ast.Assign:
             self.compile_assignment(stmt)
-        elif st is ast.AugAssign:
+        elif type(stmt) is ast.AugAssign:
             self.compile_aug_assign(stmt)
-        elif st is ast.If:
+        elif type(stmt) is ast.If:
             self.compile_if(stmt)
-        elif st is ast.While:
+        elif type(stmt) is ast.While:
             self.compile_while(stmt)
-        elif st is ast.For:
+        elif type(stmt) is ast.For:
             self.compile_for(stmt)
-        elif st is ast.Break:
+        elif type(stmt) is ast.Break:
             self.compile_break(stmt)
-        elif st is ast.Continue:
+        elif type(stmt) is ast.Continue:
             self.compile_continue(stmt)
-        elif st is ast.Expr:
+        elif type(stmt) is ast.Expr:
             stmt_val = stmt.value
-            vt = type(stmt_val)
-            if vt is ast.Constant:
+            if type(stmt_val) is ast.Constant:
                 cval = stmt_val.value
                 if cval is Ellipsis:
                     return
@@ -2663,7 +2661,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                                 is_statement=True,
                             )
                     return
-            if vt is ast.Call:
+            if type(stmt_val) is ast.Call:
                 ctor_kind = self._array_constructor_kind(stmt_val.func)
                 if ctor_kind is not None:
                     if ctor_kind == "local":
@@ -2693,9 +2691,9 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                     return
             self.compile_expr(stmt_val, is_statement=True)
 
-        elif st is ast.Pass or st is ast.Import or st is ast.ImportFrom or st is ast.ClassDef:
+        elif type(stmt) is ast.Pass or type(stmt) is ast.Import or type(stmt) is ast.ImportFrom or type(stmt) is ast.ClassDef:
             pass
-        elif st is ast.FunctionDef:
+        elif type(stmt) is ast.FunctionDef:
             if not self.allow_functions:
                 self.error("function definitions are not supported", stmt)
             if self._current_function is not None or self.functions.get(stmt.name) is not stmt:
@@ -2704,13 +2702,13 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                     stmt,
                 )
             self.compile_function_def(stmt)
-        elif st is ast.Return:
+        elif type(stmt) is ast.Return:
             if not self.allow_functions:
                 self.error("return statements are not supported", stmt)
             self.compile_return(stmt)
         else:
             self.error(
-                f"statement type '{st.__name__}' not supported in this phase",
+                f"statement type '{type(stmt).__name__}' not supported in this phase",
                 stmt,
             )
 
@@ -2723,10 +2721,9 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
         stack: list[ast.AST] = list(reversed(fn.body))
         while stack:
             node = stack.pop()
-            nt = type(node)
-            if nt is ast.Constant or nt is ast.Name or nt is ast.Pass or nt is ast.Break or nt is ast.Continue:
+            if type(node) is ast.Constant or type(node) is ast.Name or type(node) is ast.Pass or type(node) is ast.Break or type(node) is ast.Continue:
                 continue
-            if nt is ast.Call:
+            if type(node) is ast.Call:
                 fn_node = node.func
                 if type(fn_node) is ast.Name and fn_node.id in functions:
                     calls.append(node)
@@ -2736,79 +2733,79 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                     stack.append(kw.value)
                 stack.extend(node.args)
                 continue
-            if nt is ast.Assign:
+            if type(node) is ast.Assign:
                 stack.append(node.value)
                 for tgt in node.targets:
                     if type(tgt) is not ast.Name:
                         stack.append(tgt)
                 continue
-            if nt is ast.AugAssign:
+            if type(node) is ast.AugAssign:
                 stack.append(node.value)
                 if type(node.target) is not ast.Name:
                     stack.append(node.target)
                 continue
-            if nt is ast.Expr:
+            if type(node) is ast.Expr:
                 stack.append(node.value)
                 continue
-            if nt is ast.Return:
+            if type(node) is ast.Return:
                 if node.value is not None:
                     stack.append(node.value)
                 continue
-            if nt is ast.BinOp:
+            if type(node) is ast.BinOp:
                 stack.append(node.right)
                 stack.append(node.left)
                 continue
-            if nt is ast.UnaryOp:
+            if type(node) is ast.UnaryOp:
                 stack.append(node.operand)
                 continue
-            if nt is ast.Compare:
+            if type(node) is ast.Compare:
                 stack.extend(node.comparators)
                 stack.append(node.left)
                 continue
-            if nt is ast.BoolOp:
+            if type(node) is ast.BoolOp:
                 stack.extend(node.values)
                 continue
-            if nt is ast.IfExp:
+            if type(node) is ast.IfExp:
                 stack.append(node.orelse)
                 stack.append(node.body)
                 stack.append(node.test)
                 continue
-            if nt is ast.If:
+            if type(node) is ast.If:
                 stack.extend(reversed(node.orelse))
                 stack.extend(reversed(node.body))
                 stack.append(node.test)
                 continue
-            if nt is ast.While:
+            if type(node) is ast.While:
                 stack.extend(reversed(node.orelse))
                 stack.extend(reversed(node.body))
                 stack.append(node.test)
                 continue
-            if nt is ast.For:
+            if type(node) is ast.For:
                 stack.extend(reversed(node.orelse))
                 stack.extend(reversed(node.body))
                 stack.append(node.iter)
                 if type(node.target) is not ast.Name:
                     stack.append(node.target)
                 continue
-            if nt is ast.Attribute:
+            if type(node) is ast.Attribute:
                 stack.append(node.value)
                 continue
-            if nt is ast.Subscript:
+            if type(node) is ast.Subscript:
                 stack.append(node.slice)
                 stack.append(node.value)
                 continue
-            if nt is ast.JoinedStr:
+            if type(node) is ast.JoinedStr:
                 stack.extend(node.values)
                 continue
-            if nt is ast.FormattedValue:
+            if type(node) is ast.FormattedValue:
                 if node.format_spec is not None:
                     stack.append(node.format_spec)
                 stack.append(node.value)
                 continue
-            if nt is ast.Tuple or nt is ast.List:
+            if type(node) is ast.Tuple or type(node) is ast.List:
                 stack.extend(node.elts)
                 continue
-            if nt is ast.Import or nt is ast.ImportFrom or nt is ast.ClassDef:
+            if type(node) is ast.Import or type(node) is ast.ImportFrom or type(node) is ast.ClassDef:
                 continue
             stack.extend(ast.iter_child_nodes(node))
         return calls
@@ -2833,6 +2830,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
             state[name] = gray
             path.append(name)
             for call in call_graph[name]:
+                assert isinstance(call.func, ast.Name)
                 callee = call.func.id
                 if state[callee] == gray:
                     cycle_start = path.index(callee)
@@ -2902,7 +2900,9 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
             )
 
         if self.fold_constants:
-            tree = fold_constants(tree, self.filename, constant_registry=self.constant_registry)
+            folded = fold_constants(tree, self.filename, constant_registry=self.constant_registry)
+            assert isinstance(folded, ast.Module)
+            tree = folded
 
         # Pre-register top-level Array declarations so they are visible to functions and global statements
         for stmt in tree.body:

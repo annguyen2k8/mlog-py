@@ -73,6 +73,7 @@ class TestSyncSrcMirror(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn("python tools/sync_src_mirror.py --check", ci_text)
+        self.assertIn("mypy mlog", ci_text)
 
         pyproject_text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
         self.assertNotIn('"UP007"', pyproject_text)

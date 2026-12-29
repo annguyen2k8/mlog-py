@@ -2,7 +2,7 @@
 
 import ast
 import difflib
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from ._compiler_constfold import (
     _INVALID_CONST_UNARY,
@@ -121,6 +121,7 @@ class _CompilerIntrinsicsMixin:
     """Mixin implementing intrinsic validation, operand formatting, and call lowering."""
 
     if TYPE_CHECKING:
+        def error(self, msg: str, node: ast.AST) -> NoReturn: ...
         def __getattr__(self, name: str) -> Any: ...
 
     def validate_arg(
@@ -364,13 +365,11 @@ class _CompilerIntrinsicsMixin:
         is_string_literal: bool = False,
     ) -> str | RawValue:
         """Format an argument to a compiler intrinsic."""
-        t = type(arg)
-        if t is ast.Constant:
+        if type(arg) is ast.Constant:
             val = arg.value
-            vt = type(val)
-            if vt is int or vt is float:
+            if type(val) is int or type(val) is float:
                 return str(val)
-            if vt is str:
+            if type(val) is str:
                 if is_ident and not is_string_literal:
                     return val
                 if _STR_NEEDS_ESCAPE_SEARCH(val) is None:
@@ -383,7 +382,7 @@ class _CompilerIntrinsicsMixin:
                     .replace("\n", "\\n")
                 )
                 return f'"{escaped}"'
-            if vt is bool:
+            if type(val) is bool:
                 return "true" if val else "false"
             if val is None:
                 return "null"
@@ -393,12 +392,12 @@ class _CompilerIntrinsicsMixin:
                     arg,
                 )
             return str(val)
-        if t is ast.Name:
+        if type(arg) is ast.Name:
             return self.format_name(arg.id, arg)
-        if t is ast.Attribute:
+        if type(arg) is ast.Attribute:
             return self.compile_attribute(arg)
         # Explicit raw() escape hatch (unless shadowed by a parameter or user function)
-        if t is ast.Call and type(arg.func) is ast.Name and arg.func.id == "raw":
+        if type(arg) is ast.Call and type(arg.func) is ast.Name and arg.func.id == "raw":
             if self._current_param_names and "raw" in self._current_param_names:
                 self.error(
                     f"cannot call parameter 'raw' as a function inside '{self._current_function}'",
@@ -436,6 +435,7 @@ class _CompilerIntrinsicsMixin:
             if node.id in ("null", "None"):
                 return "null"
             return self.format_name(node.id, node)
+        assert isinstance(node, ast.expr)
         team_val = self.format_intrinsic_arg(node, is_ident=True)
         if isinstance(team_val, RawValue):
             return str(team_val)
@@ -459,6 +459,7 @@ class _CompilerIntrinsicsMixin:
             return str(node.value)
         if isinstance(node, ast.Name):
             return self.format_name(node.id, node)
+        assert isinstance(node, ast.expr)
         type_val = self.format_intrinsic_arg(node, is_ident=True)
         if isinstance(type_val, RawValue):
             return str(type_val)
@@ -541,8 +542,7 @@ class _CompilerIntrinsicsMixin:
                 if ctor_kind == "block":
                     self.error("BlockArray declaration must be assigned to a variable, e.g. 'a = BlockArray(...)'", call)
                 self.error("Array declaration must be assigned to a variable, e.g. 'a = Array(...)'", call)
-        ft = type(func_node)
-        if ft is ast.Attribute:
+        if type(func_node) is ast.Attribute:
             if func_node.attr == "fill":
                 if type(func_node.value) is not ast.Name:
                     self.error("fill() must be called on a simple array variable", call)
@@ -596,7 +596,7 @@ class _CompilerIntrinsicsMixin:
                 call,
             )
 
-        if ft is not ast.Name:
+        if type(func_node) is not ast.Name:
             self.error("unsupported function call expression", call)
 
         loc = self.loc(call)
@@ -882,11 +882,11 @@ class _CompilerIntrinsicsMixin:
                         align_val = self.format_intrinsic_arg(args[i], is_ident=False)
                         raw_str = str(align_val)
                         if raw_str in REG_ALIGN.by_token or raw_str in REG_ALIGN.by_source_name:
-                            param_strs.append(REG_ALIGN.get_token(raw_str))
+                            param_strs.append(REG_ALIGN.get_token(raw_str) or raw_str)
                         elif raw_str.startswith('"') and raw_str.endswith('"'):
                             unquoted = raw_str[1:-1]
                             if unquoted in REG_ALIGN.by_token or unquoted in REG_ALIGN.by_source_name:
-                                param_strs.append(REG_ALIGN.get_token(unquoted))
+                                param_strs.append(REG_ALIGN.get_token(unquoted) or raw_str)
                             else:
                                 param_strs.append(raw_str)
                         else:
@@ -1446,19 +1446,19 @@ class _CompilerIntrinsicsMixin:
                 )
             locate_arg = str(self.format_intrinsic_arg(args[0], is_ident=True))
             params = []
-            for idx_arg, a in enumerate(args):
+            for idx_arg, arg_node in enumerate(args):
                 if idx_arg == 3 and locate_arg == "ore":
                     params.append(
                         str(
                             self._format_content_or_arg(
-                                a,
+                                arg_node,
                                 allowed_types=(ContentType.ITEM,),
                                 context="ulocate ore",
                             )
                         )
                     )
                 else:
-                    params.append(str(self.format_intrinsic_arg(a, is_ident=True)))
+                    params.append(str(self.format_intrinsic_arg(arg_node, is_ident=True)))
             self.instructions.append(
                 IRRaw(opcode="ulocate", args=params, loc=loc)
             )

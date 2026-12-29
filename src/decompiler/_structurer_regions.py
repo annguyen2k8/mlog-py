@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
 from ..mlog_registry import REG_CUTSCENE_ACTIONS
-from ._structurer_analysis import LoopInfo
+from ._structurer_analysis import LoopInfo, _LoopLatchPlan
 from .dataflow import condition_to_expr, is_compiler_temporary, substitute_variable
 from .expression import (
     MLOG_TO_PY_BINARY_OPS,
@@ -38,6 +40,49 @@ _VALID_CUTSCENE_ACTIONS = frozenset(e.mlog_token for e in REG_CUTSCENE_ACTIONS.e
 
 class _StructurerRegionsMixin:
     """Region builders (loops, branches, calls/returns) and fallback/deferred-else helpers."""
+
+    if TYPE_CHECKING:
+        instructions: list[MlogInstruction]
+        n_instructions: int
+        defined_variables: set[str]
+        _call_map: dict[int, tuple[Any, Any]]
+        _absorbed_addresses: set[int]
+        _return_addresses: set[int]
+        _retval_var: str | None
+        _is_function_body: bool
+        loop_by_header: dict[int, LoopInfo]
+        _rotated_continue_target: dict[int, int]
+        _loop_latch_plans: dict[int, _LoopLatchPlan]
+        _address_shift_positions: list[int]
+
+        def _is_excluded(self, addr: int) -> bool: ...
+        def _region_instructions(self) -> list[MlogInstruction]: ...
+        def _find_loop_max_gap_exit(
+            self, loop: LoopInfo, loop_stack: list[LoopInfo]
+        ) -> int: ...
+        @staticmethod
+        def _is_loop_latch_target(loop: LoopInfo, target: int) -> bool: ...
+        def _build_loop_latch_plan(
+            self,
+            loop: LoopInfo,
+            latch_instr: MlogInstruction | None,
+            *,
+            needs_latch_exit_check: bool,
+        ) -> _LoopLatchPlan | None: ...
+        def _emit_continue_with_plan(
+            self,
+            loop: LoopInfo,
+            jump_addr: int,
+            *,
+            include_epilogue: bool,
+        ) -> list[StructuredNode]: ...
+        def _structure_range(
+            self,
+            start_address: int,
+            stop_address: int,
+            loop_stack: list[LoopInfo],
+            deferred_else_target: int | None = None,
+        ) -> list[StructuredNode]: ...
 
     def _make_instruction_node(self, instr: MlogInstruction) -> StructuredNode:
         """Wrap an instruction as InstructionNode, or UnstructuredNode if semantics are invalid."""
@@ -136,10 +181,11 @@ class _StructurerRegionsMixin:
 
     def _combine_and_expr(self, exprs: list[Expr | None]) -> Expr | None:
         """Combine condition expressions with logical ``and`` when all are known."""
-        if not exprs or any(e is None for e in exprs):
+        non_none = [e for e in exprs if e is not None]
+        if not non_none or len(non_none) != len(exprs):
             return None
-        combined = exprs[0]
-        for expr in exprs[1:]:
+        combined: Expr = non_none[0]
+        for expr in non_none[1:]:
             combined = BinaryExpr("and", combined, expr)
         return combined
 
@@ -390,7 +436,7 @@ class _StructurerRegionsMixin:
                 for p in loop.header.instructions[:-1]
             )
 
-            if has_exit_jump and not header_has_special:
+            if has_exit_jump and header_instr is not None and not header_has_special:
                 # Inverted condition: loop executes while NOT (jump_to_exit)
                 cond_str = condition_to_python(
                     header_instr.jump_condition or "always",
@@ -406,7 +452,7 @@ class _StructurerRegionsMixin:
                 )
                 # Check for pre-jump instructions inside loop header (e.g. temp calculations for condition)
                 pre_instrs = loop.header.instructions[:-1]
-                unhandled_pre_nodes = []
+                unhandled_pre_nodes: list[StructuredNode] = []
 
                 # Check variables read in the loop body outside the header
                 body_reads = set()
@@ -433,6 +479,7 @@ class _StructurerRegionsMixin:
                         ):
                             a_expr = parse_operand_to_expr(p_instr.args[2])
                             b_expr = parse_operand_to_expr(p_instr.args[3]) if len(p_instr.args) > 3 else ConstantExpr(0)
+                            sub_expr: Expr
                             if op_name in MLOG_TO_PY_BINARY_OPS:
                                 py_op = MLOG_TO_PY_BINARY_OPS[op_name]
                                 sub_expr = BinaryExpr(py_op, a_expr, b_expr)
@@ -1085,7 +1132,7 @@ class _StructurerRegionsMixin:
                 instr.args[3] if len(instr.args) > 3 else "0",
                 invert=True,
             )
-            cond_expr = condition_to_expr(
+            cond_expr_branch: Expr | None = condition_to_expr(
                 instr.jump_condition or "always",
                 instr.args[2] if len(instr.args) > 2 else "0",
                 instr.args[3] if len(instr.args) > 3 else "0",
@@ -1125,7 +1172,8 @@ class _StructurerRegionsMixin:
                     if not prev_is_uncond:
                         has_else = False
 
-            if has_else:
+            merge_addr: int | None = None
+            if has_else and last_then_instr.jump_target is not None:
                 merge_addr = last_then_instr.jump_target
                 then_stop = jump_target - 1  # exclude the skip-else jump
 
@@ -1146,7 +1194,9 @@ class _StructurerRegionsMixin:
                         cond_str = " and ".join(
                             f"({text})" for text in [cond_str] + inner_texts
                         )
-                        cond_expr = self._combine_and_expr([cond_expr] + inner_exprs)
+                        cond_expr_branch = self._combine_and_expr(
+                            [cond_expr_branch] + inner_exprs
+                        )
                         then_body = final_then
 
                 if self._contains_deferred_else(then_body, jump_target):
@@ -1171,7 +1221,7 @@ class _StructurerRegionsMixin:
                     else:
                         then_body = self._materialize_deferred(then_body, jump_target)
 
-            if has_else:
+            if has_else and merge_addr is not None:
                 else_body = self._structure_range(
                     start_address=jump_target,
                     stop_address=merge_addr,
@@ -1184,7 +1234,9 @@ class _StructurerRegionsMixin:
                 if len(else_body) == 1 and isinstance(else_body[0], IfNode):
                     else_body[0].is_elif = True
 
-                if cond_str in ("True", "False") or (cond_expr is not None and cond_expr.is_constant):
+                if cond_str in ("True", "False") or (
+                    cond_expr_branch is not None and cond_expr_branch.is_constant
+                ):
                     self._address_shift_positions.append(curr_addr)
 
                 nodes.append(
@@ -1192,7 +1244,7 @@ class _StructurerRegionsMixin:
                         condition_str=cond_str,
                         then_body=then_body,
                         else_body=else_body,
-                        condition_expr=cond_expr,
+                        condition_expr=cond_expr_branch,
                         source_addresses=sorted(
                             set([instr.address, last_then_instr.address] + extra_addrs)
                         ),
@@ -1211,7 +1263,9 @@ class _StructurerRegionsMixin:
                 if not then_body:
                     then_body = [PassNode()]
 
-                if cond_str in ("True", "False") or (cond_expr is not None and cond_expr.is_constant):
+                if cond_str in ("True", "False") or (
+                    cond_expr_branch is not None and cond_expr_branch.is_constant
+                ):
                     self._address_shift_positions.append(curr_addr)
 
                 nodes.append(
@@ -1219,7 +1273,7 @@ class _StructurerRegionsMixin:
                         condition_str=cond_str,
                         then_body=then_body,
                         else_body=[],
-                        condition_expr=cond_expr,
+                        condition_expr=cond_expr_branch,
                         source_addresses=[instr.address],
                     )
                 )

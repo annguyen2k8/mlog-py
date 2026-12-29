@@ -4,6 +4,7 @@ import ast
 import difflib
 import re
 from dataclasses import dataclass, field
+from typing import NoReturn
 
 from .content import ContentDef, content as _mlog_content
 from .errors import CompileError, SourceLocation
@@ -420,29 +421,31 @@ def scan_module_imports(
 
 def get_loc(node: ast.AST, filename: str) -> SourceLocation:
     """Extract SourceLocation from an AST node."""
-    try:
-        end_col = node.end_col_offset
-        return SourceLocation(
-            filename=filename,
-            line=node.lineno,
-            col=node.col_offset + 1,
-            end_line=node.end_lineno,
-            end_col=end_col + 1 if end_col is not None else None,
-        )
-    except AttributeError:
-        line = getattr(node, "lineno", 1)
-        col = getattr(node, "col_offset", 0) + 1
-        end_line = getattr(node, "end_lineno", None)
-        end_col = getattr(node, "end_col_offset", None)
-        if end_col is not None:
-            end_col += 1
-        return SourceLocation(
-            filename=filename,
-            line=line,
-            col=col,
-            end_line=end_line,
-            end_col=end_col,
-        )
+    if isinstance(node, (ast.expr, ast.stmt)):
+        try:
+            end_col = node.end_col_offset
+            return SourceLocation(
+                filename=filename,
+                line=node.lineno,
+                col=node.col_offset + 1,
+                end_line=node.end_lineno,
+                end_col=end_col + 1 if end_col is not None else None,
+            )
+        except AttributeError:
+            pass
+    line = getattr(node, "lineno", 1)
+    col = getattr(node, "col_offset", 0) + 1
+    end_line = getattr(node, "end_lineno", None)
+    end_col = getattr(node, "end_col_offset", None)
+    if end_col is not None:
+        end_col += 1
+    return SourceLocation(
+        filename=filename,
+        line=line,
+        col=col,
+        end_line=end_line,
+        end_col=end_col,
+    )
 
 
 class ASTValidator(ast.NodeVisitor):
@@ -467,7 +470,7 @@ class ASTValidator(ast.NodeVisitor):
         self.content_module_aliases: set[str] = set()
         self.content_collection_aliases: dict[str, str] = {}
 
-    def error(self, msg: str, node: ast.AST):
+    def error(self, msg: str, node: ast.AST) -> NoReturn:
         loc = get_loc(node, self.filename)
         raise CompileError(msg, loc)
 
@@ -521,54 +524,52 @@ class ASTValidator(ast.NodeVisitor):
             validate_stmt(stmt)
 
     def _validate_stmt(self, node: ast.AST) -> None:
-        t = type(node)
-        if t is ast.Assign:
+        if type(node) is ast.Assign:
             self.visit_Assign(node)
-        elif t is ast.If:
+        elif type(node) is ast.If:
             self._validate_expr(node.test)
             self._validate_stmts(node.body)
             if node.orelse:
                 self._validate_stmts(node.orelse)
-        elif t is ast.Expr:
+        elif type(node) is ast.Expr:
             self.visit_Expr(node)
-        elif t is ast.AugAssign:
+        elif type(node) is ast.AugAssign:
             self.visit_AugAssign(node)
-        elif t is ast.While:
+        elif type(node) is ast.While:
             self._validate_expr(node.test)
             self._validate_stmts(node.body)
             if node.orelse:
                 self._validate_stmts(node.orelse)
-        elif t is ast.For:
+        elif type(node) is ast.For:
             self.visit_For(node)
-        elif t is ast.Return:
+        elif type(node) is ast.Return:
             self.visit_Return(node)
-        elif t is ast.Break or t is ast.Continue or t is ast.Pass:
+        elif type(node) is ast.Break or type(node) is ast.Continue or type(node) is ast.Pass:
             return
-        elif t is ast.FunctionDef:
+        elif type(node) is ast.FunctionDef:
             self.visit_FunctionDef(node)
-        elif t is ast.Import:
+        elif type(node) is ast.Import:
             self.visit_Import(node)
-        elif t is ast.ImportFrom:
+        elif type(node) is ast.ImportFrom:
             self.visit_ImportFrom(node)
-        elif t is ast.ClassDef:
+        elif type(node) is ast.ClassDef:
             self.visit_ClassDef(node)
         else:
             self._reject_unsupported(node)
 
     def _validate_expr(self, node: ast.AST) -> None:
-        t = type(node)
-        if t is ast.Name:
+        if type(node) is ast.Name:
             if self._constant_namespaces and node.id in self._constant_namespaces:
                 self.error(f"enum '{node.id}' cannot be used as a standalone value", node)
             if type(node.ctx) not in _ALLOWED_CTX_TYPES:
                 self._reject_unsupported(node.ctx)
-        elif t is ast.Constant:
+        elif type(node) is ast.Constant:
             if node.value is Ellipsis:
                 self.error(
                     "Ellipsis (...) is only supported as a placeholder statement, not as an expression value",
                     node,
                 )
-        elif t is ast.BinOp:
+        elif type(node) is ast.BinOp:
             left = node.left
             right = node.right
             if type(left) is ast.JoinedStr or type(right) is ast.JoinedStr:
@@ -577,7 +578,7 @@ class ASTValidator(ast.NodeVisitor):
                 self._reject_unsupported(node.op)
             self._validate_expr(left)
             self._validate_expr(right)
-        elif t is ast.Compare:
+        elif type(node) is ast.Compare:
             left = node.left
             comparators = node.comparators
             if type(left) is ast.JoinedStr:
@@ -591,36 +592,36 @@ class ASTValidator(ast.NodeVisitor):
             self._validate_expr(left)
             for c in comparators:
                 self._validate_expr(c)
-        elif t is ast.Call:
+        elif type(node) is ast.Call:
             self.visit_Call(node)
-        elif t is ast.Attribute:
+        elif type(node) is ast.Attribute:
             self.visit_Attribute(node)
-        elif t is ast.BoolOp:
+        elif type(node) is ast.BoolOp:
             if type(node.op) not in _ALLOWED_BOOLOP_TYPES:
                 self._reject_unsupported(node.op)
             for v in node.values:
                 self._validate_expr(v)
-        elif t is ast.UnaryOp:
+        elif type(node) is ast.UnaryOp:
             if type(node.op) not in _ALLOWED_UNARYOP_TYPES:
                 self._reject_unsupported(node.op)
             self._validate_expr(node.operand)
-        elif t is ast.Subscript:
+        elif type(node) is ast.Subscript:
             self.visit_Subscript(node)
-        elif t is ast.IfExp:
+        elif type(node) is ast.IfExp:
             self._validate_expr(node.test)
             self._validate_expr(node.body)
             self._validate_expr(node.orelse)
-        elif t is ast.JoinedStr:
+        elif type(node) is ast.JoinedStr:
             self.visit_JoinedStr(node)
-        elif t is ast.FormattedValue:
+        elif type(node) is ast.FormattedValue:
             self.visit_FormattedValue(node)
         else:
             self._reject_unsupported(node)
 
     def visit(self, node: ast.AST):
-        t = type(node)
-        if t is ast.Module:
+        if type(node) is ast.Module:
             return self.visit_Module(node)
+        t = type(node)
         if t in _EXPR_DISPATCH_TYPES:
             return self._validate_expr(node)
         if t in _STMT_DISPATCH_TYPES:
@@ -628,9 +629,9 @@ class ASTValidator(ast.NodeVisitor):
         if t in _LEAF_NODE_TYPES:
             return None
         if self.allow_functions:
-            if t is ast.arguments:
+            if type(node) is ast.arguments:
                 return self._validate_arguments(node)
-            if t is ast.arg:
+            if type(node) is ast.arg:
                 if node.annotation is not None:
                     self._validate_expr(node.annotation)
                 return None
@@ -909,8 +910,8 @@ class ASTValidator(ast.NodeVisitor):
             and call.func.id == "unpackcolor"
         )
 
-        if is_ulocate_call or is_unpackcolor_call:
-            fn_id = call.func.id  # type: ignore[union-attr]
+        if isinstance(call.func, ast.Name) and (is_ulocate_call or is_unpackcolor_call):
+            fn_id = call.func.id
             if self._current_param_names and fn_id in self._current_param_names:
                 self.error(
                     f"cannot call parameter '{fn_id}' as a function inside '{self._current_function_name}'",
@@ -965,7 +966,7 @@ class ASTValidator(ast.NodeVisitor):
             self.error("assignment target must be a simple variable name: tuple unpacking is only supported for 'ulocate' operations (e.g., core_x, core_y, found, building = ulocate.building(...)), 'ucontrol.get_block' (e.g., type, building, floor = ucontrol.get_block(x, y)), and 'unpackcolor' (e.g., r, g, b, a = unpackcolor(color))", node.value)
 
         target_count = len(target.elts)
-        if is_ulocate_method:
+        if is_ulocate_method and isinstance(call.func, ast.Attribute):
             method_name = call.func.attr
             kw_map = {kw.arg: kw.value for kw in call.keywords if kw.arg}
             if method_name == "building":
@@ -1315,15 +1316,19 @@ def parse_and_validate(
 
     validator = ASTValidator(filename, allow_functions=allow_functions)
     validator.visit(tree)
-    tree.constant_registry = validator.constant_registry
-    tree._validated_module_meta = ValidatedModuleMetadata(
-        constant_registry=validator.constant_registry,
-        beta_array_symbols=validator.beta_array_symbols,
-        beta_local_array_symbols=validator.beta_local_array_symbols,
-        beta_block_array_symbols=validator.beta_block_array_symbols,
-        legacy_array_symbols=validator.legacy_array_symbols,
-        beta_module_aliases=validator.beta_module_aliases,
-        content_module_aliases=validator.content_module_aliases,
-        content_collection_aliases=validator.content_collection_aliases,
+    setattr(tree, "constant_registry", validator.constant_registry)  # noqa: B010 - dynamic attribute on ast.Module
+    setattr(  # noqa: B010 - dynamic attribute on ast.Module
+        tree,
+        "_validated_module_meta",
+        ValidatedModuleMetadata(
+            constant_registry=validator.constant_registry,
+            beta_array_symbols=validator.beta_array_symbols,
+            beta_local_array_symbols=validator.beta_local_array_symbols,
+            beta_block_array_symbols=validator.beta_block_array_symbols,
+            legacy_array_symbols=validator.legacy_array_symbols,
+            beta_module_aliases=validator.beta_module_aliases,
+            content_module_aliases=validator.content_module_aliases,
+            content_collection_aliases=validator.content_collection_aliases,
+        ),
     )
     return tree

@@ -259,10 +259,14 @@ class MlogValidator:
             label_table = {}
             address = 0
             for node in ir:
-                nt = type(node)
-                if nt is IRLabel:
+                if type(node) is IRLabel:
                     label_table[node.name] = address
-                elif nt is IRSet or nt is IROp or nt is IRRaw or nt is IRJump:
+                elif (
+                    type(node) is IRSet
+                    or type(node) is IROp
+                    or type(node) is IRRaw
+                    or type(node) is IRJump
+                ):
                     address += 1
                 elif isinstance(node, IRLabel):
                     label_table[node.name] = address
@@ -272,10 +276,15 @@ class MlogValidator:
         if len(ir) > MAX_INSTRUCTIONS:
             line_count = 0
             for node in ir:
-                nt = type(node)
-                if nt is IRLabel:
+                if type(node) is IRLabel:
                     continue
-                if nt is IRSet or nt is IROp or nt is IRRaw or nt is IRJump or not isinstance(node, IRLabel):
+                if (
+                    type(node) is IRSet
+                    or type(node) is IROp
+                    or type(node) is IRRaw
+                    or type(node) is IRJump
+                    or not isinstance(node, IRLabel)
+                ):
                     line_count += 1
             if line_count > MAX_INSTRUCTIONS:
                 raise ValidationError(
@@ -301,13 +310,12 @@ class MlogValidator:
         jump_count = 0
         line_idx = 0
         for node in ir:
-            node_type = type(node)
-            if node_type is IRLabel:
+            if type(node) is IRLabel:
                 continue
 
             line_idx += 1
 
-            if node_type is IRSet:
+            if type(node) is IRSet:
                 to_val = node.to
                 if node.from_ in label_table:
                     if (to_val in safe_tokens) or _tok_safe(to_val):
@@ -328,7 +336,7 @@ class MlogValidator:
                     jump_count = cls._validate_tokens(tokens, line_idx, raw_line, jump_count)
                 continue
 
-            if node_type is IROp:
+            if type(node) is IROp:
                 op_v, dest_v, a_v, b_v = node.op, node.dest, node.a, node.b
                 if (
                     (op_v in safe_tokens or _tok_safe(op_v))
@@ -345,7 +353,7 @@ class MlogValidator:
                     jump_count = cls._validate_tokens(tokens, line_idx, raw_line, jump_count)
                 continue
 
-            if node_type is IRJump:
+            if type(node) is IRJump:
                 target_str = node.target
                 if target_str in label_table:
                     resolved_dest = label_table[target_str]
@@ -411,7 +419,7 @@ class MlogValidator:
                     jump_count = cls._validate_tokens(tokens, line_idx, raw_line, jump_count)
                 continue
 
-            if node_type is IRRaw:
+            if type(node) is IRRaw:
                 opcode = node.opcode
                 args = node.args
                 args_safe = opcode in safe_tokens or _tok_safe(opcode)
@@ -516,16 +524,15 @@ class MlogValidator:
     def _emit_ir_text(ir: Sequence[IRNode], label_table: dict[str, int]) -> str:
         lines: list[str] = []
         for node in ir:
-            nt = type(node)
-            if nt is IRLabel:
+            if type(node) is IRLabel:
                 continue
-            if nt is IRJump:
+            if type(node) is IRJump:
                 addr = label_table[node.target] if node.target in label_table else int(node.target)
                 lines.append(node.emit_with_address(addr))
-            elif nt is IRSet:
+            elif type(node) is IRSet:
                 fv = str(label_table[node.from_]) if node.from_ in label_table else node.from_
                 lines.append(f"set {node.to} {fv}")
-            elif nt is IROp or nt is IRRaw:
+            elif type(node) is IROp or type(node) is IRRaw:
                 lines.append(node.emit_vanilla())
             elif isinstance(node, IRLabel):
                 continue

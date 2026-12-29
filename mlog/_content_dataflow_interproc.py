@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ast
 from collections.abc import Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ._content_dataflow_expr import (
     _AST_MATCH_TYPES,
@@ -54,9 +54,110 @@ from ._content_dataflow_project import (
     build_call_graph,
 )
 
+if TYPE_CHECKING:
+    from ._content_dataflow_lattice import (
+        CallGraph,
+        ContentInferenceRecord,
+        TokenIndexFn,
+    )
+    from ._content_dataflow_project import (
+        _ModuleStaticInfo,
+        _ProjectModuleResolution,
+    )
+    from .content import ContentDef, ContentType
+
 
 class _InterproceduralDataflowMixin:
     """Interprocedural summary-based dataflow & SCC fixpoint methods."""
+
+    if TYPE_CHECKING:
+        filename: str
+        content_aliases: set[str]
+        collection_aliases: dict[str, str]
+        acc: Any
+        token_index_fn: TokenIndexFn
+        non_content_tokens: set[str]
+        interprocedural: bool
+        module_id: str
+        module_info: _ModuleStaticInfo | None
+        project_res: _ProjectModuleResolution | None
+        shared_module_consts: dict[str, dict[str, AbstractVal]] | None
+        functions: dict[str, ast.FunctionDef]
+        called_functions: set[str]
+        active_functions: set[str]
+        call_graph: CallGraph | None
+        summaries: dict[str, _FunctionSummary]
+        _emitted_functions: set[str]
+        _emitted_sinks: set[tuple[Any, ...]]
+        _summarizing_fn: str | None
+        _summary_param_sinks: list[_ParamSink]
+        _local_shadow_names: set[str]
+        _dynamic_shadowed: set[str]
+        _active_local_imports: (
+            tuple[dict[str, _ResolvedBinding], dict[tuple[str, ...], _ResolvedBinding]]
+            | None
+        )
+        _flow_imports: dict[str, Any]
+        _flow_prefixes: dict[tuple[str, ...], Any]
+        _last_call_vals: dict[int, AbstractVal]
+        _immutable_module_consts: dict[str, AbstractVal]
+        _interproc_stats: InterproceduralStats | None
+        _visited_closures: set[tuple[int, int]]
+        _in_module_top_level: bool
+
+        def _emit_content(
+            self, cdef: ContentDef, loc: ContentReferenceLocation
+        ) -> None: ...
+        def _emit_unknown(
+            self,
+            *,
+            token: str,
+            reason: str,
+            message: str,
+            loc: ContentReferenceLocation,
+            candidates: tuple[ContentDef, ...] = (),
+        ) -> None: ...
+        def _emit_inference(self, rec: ContentInferenceRecord) -> None: ...
+        def _eval_expr(
+            self, node: ast.expr, env: dict[str, AbstractVal]
+        ) -> AbstractVal: ...
+        def _name_resolver(
+            self, name: str, node: ast.Name, env: dict[str, AbstractVal]
+        ) -> AbstractVal | None: ...
+        def _attr_resolver(
+            self, node: ast.Attribute, env: dict[str, AbstractVal]
+        ) -> AbstractVal | None: ...
+        def _apply_resolved_value_at_loc(
+            self,
+            loc: ContentReferenceLocation,
+            expr_text: str,
+            val: AbstractVal,
+            allowed: tuple[ContentType, ...] | None,
+            func_name: str,
+            *,
+            skip_add_content_on_match: bool = False,
+        ) -> None: ...
+        def _visit_expr_for_side_effects(
+            self, node: ast.AST, env: dict[str, AbstractVal]
+        ) -> None: ...
+        def _kill_nonlocals_in_nested(
+            self,
+            fn_node: ast.FunctionDef | ast.AsyncFunctionDef,
+            env: dict[str, AbstractVal],
+        ) -> None: ...
+        def _apply_merged_branches(
+            self,
+            branches: Sequence[
+                tuple[
+                    dict[str, AbstractVal],
+                    dict[str, Any],
+                    dict[tuple[str, ...], Any],
+                    set[str],
+                ]
+            ],
+            env: dict[str, AbstractVal],
+            join_loc: ContentReferenceLocation,
+        ) -> bool: ...
 
     def _collect_immutable_module_consts(self, tree: ast.Module) -> None:
         """Collect module-level constants safely readable by intra-module functions."""

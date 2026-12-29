@@ -65,12 +65,16 @@ def _check_safe_layout(instructions: list[IRNode]) -> tuple[bool, set[str]]:
     """
     label_names: set[str] = set()
     for instr in instructions:
-        it = type(instr)
-        if it is IRLabel:
+        if type(instr) is IRLabel:
             if instr.name in label_names:
                 return True, label_names
             label_names.add(instr.name)
-        elif it is not IRSet and it is not IROp and it is not IRJump and it is not IRRaw:
+        elif (
+            type(instr) is not IRSet
+            and type(instr) is not IROp
+            and type(instr) is not IRJump
+            and type(instr) is not IRRaw
+        ):
             # Custom IRNode subclasses may have opaque effects or @counter writes
             return True, label_names
 
@@ -79,8 +83,7 @@ def _check_safe_layout(instructions: list[IRNode]) -> tuple[bool, set[str]]:
     other_var_uses: set[str] = set()
 
     for instr in instructions:
-        it = type(instr)
-        if it is IRJump:
+        if type(instr) is IRJump:
             if _is_numeric_target(instr.target):
                 return True, label_names
             if instr.cond != "always":
@@ -88,7 +91,7 @@ def _check_safe_layout(instructions: list[IRNode]) -> tuple[bool, set[str]]:
                     return True, label_names
                 other_var_uses.add(instr.a)
                 other_var_uses.add(instr.b)
-        elif it is IROp:
+        elif type(instr) is IROp:
             if instr.dest == "@counter" or instr.a == "@counter":
                 return True, label_names
             is_unary = instr.op in UNARY_LOGIC_OPS
@@ -98,12 +101,12 @@ def _check_safe_layout(instructions: list[IRNode]) -> tuple[bool, set[str]]:
             other_var_uses.add(instr.a)
             if not is_unary:
                 other_var_uses.add(instr.b)
-        elif it is IRRaw:
+        elif type(instr) is IRRaw:
             if "@counter" in instr.args:
                 return True, label_names
             for arg in instr.args:
                 other_var_uses.add(arg)
-        elif it is IRSet:
+        elif type(instr) is IRSet:
             if instr.from_ == "@counter":
                 return True, label_names
             if instr.to == "@counter":
@@ -289,8 +292,8 @@ def _classify_ir_raw_fast(
             return _EMPTY_INT_TUPLE, _EMPTY_FSET, _EMPTY_FSET, False
         return def_tuple, def_fset, non_sub_fset, True
 
-    expected_arity = OPCODE_ARG_COUNTS.get(op)
-    if expected_arity is None or len(args) != expected_arity or op in _RAW_BARRIER_OPS:
+    dyn_arity = OPCODE_ARG_COUNTS.get(op)
+    if dyn_arity is None or len(args) != dyn_arity or op in _RAW_BARRIER_OPS:
         return _EMPTY_INT_TUPLE, _EMPTY_FSET, _EMPTY_FSET, False
 
     def_list: list[int] = []
@@ -369,11 +372,10 @@ def _get_ir_defs_uses(
     instr: IRNode, label_names: set[str]
 ) -> tuple[list[str], list[str], bool]:
     """Return (defs, uses, is_opaque_barrier) for an IRNode."""
-    it = type(instr)
-    if it is IRLabel:
+    if type(instr) is IRLabel:
         return [], [], False
 
-    if it is IRSet:
+    if type(instr) is IRSet:
         defs = [instr.to] if not _is_literal_or_constant_token(instr.to, label_names) else []
         uses = (
             [instr.from_]
@@ -382,16 +384,16 @@ def _get_ir_defs_uses(
         )
         return defs, uses, False
 
-    if it is IROp:
+    if type(instr) is IROp:
         defs = [instr.dest] if not _is_literal_or_constant_token(instr.dest, label_names) else []
-        uses: list[str] = []
+        uses = []
         if not _is_literal_or_constant_token(instr.a, label_names):
             uses.append(instr.a)
         if instr.op not in UNARY_LOGIC_OPS and not _is_literal_or_constant_token(instr.b, label_names):
             uses.append(instr.b)
         return defs, uses, False
 
-    if it is IRJump:
+    if type(instr) is IRJump:
         uses = []
         if instr.cond != "always":
             if not _is_literal_or_constant_token(instr.a, label_names):
@@ -400,7 +402,7 @@ def _get_ir_defs_uses(
                 uses.append(instr.b)
         return [], uses, False
 
-    if it is IRRaw:
+    if type(instr) is IRRaw:
         raw_defs, raw_uses, is_barrier = _extract_ir_raw_tokens(instr)
         if is_barrier:
             tokens = [
@@ -422,10 +424,9 @@ def _collect_referenced_labels(instructions: list[IRNode], label_names: set[str]
     """Return all label names referenced by IRJump targets or IRSet label assignments."""
     refs: set[str] = set()
     for instr in instructions:
-        it = type(instr)
-        if it is IRJump and instr.target in label_names:
+        if type(instr) is IRJump and instr.target in label_names:
             refs.add(instr.target)
-        elif it is IRSet and instr.from_ in label_names:
+        elif type(instr) is IRSet and instr.from_ in label_names:
             refs.add(instr.from_)
     return refs
 
@@ -441,17 +442,16 @@ def _compute_basic_block_ids(instructions: list[IRNode], label_names: set[str]) 
     bb_ids = [0] * n
     curr_bb = 0
     for idx, instr in enumerate(instructions):
-        it = type(instr)
-        if it is IRLabel:
+        if type(instr) is IRLabel:
             if instr.name in ref_labels or instr.name.startswith("__fn_"):
                 curr_bb += 1
             bb_ids[idx] = curr_bb
             continue
         bb_ids[idx] = curr_bb
         ends_block = False
-        if it is IRJump or (it is IRSet and instr.to == "@counter"):
+        if type(instr) is IRJump or (type(instr) is IRSet and instr.to == "@counter"):
             ends_block = True
-        elif it is IRRaw:
+        elif type(instr) is IRRaw:
             _, _, _, is_known = _classify_ir_raw_fast(instr)
             if not is_known or instr.opcode in ("stop", "end"):
                 ends_block = True
@@ -507,8 +507,11 @@ class FallthroughJumpEliminationPass(IROptimizer):
                     # resolves to the exact address immediately following this jump.
                     is_fallthrough = False
                     j = i + 1
-                    while j < n and type(ir[j]) is IRLabel:
-                        if ir[j].name == instr.target:
+                    while j < n:
+                        nxt_instr = ir[j]
+                        if type(nxt_instr) is not IRLabel:
+                            break
+                        if nxt_instr.name == instr.target:
                             is_fallthrough = True
                             break
                         j += 1
@@ -549,15 +552,14 @@ class JumpThreadingPass(IROptimizer):
         uncond_jumps: list[int] = []
         cond_jumps: list[int] = []
         for idx, instr in enumerate(ir):
-            it = type(instr)
-            if it is IRLabel:
+            if type(instr) is IRLabel:
                 pending_labels.append(instr.name)
             else:
                 if pending_labels:
                     for lbl in pending_labels:
                         first_exec_idx[lbl] = idx
                     pending_labels.clear()
-                if it is IRJump:
+                if type(instr) is IRJump:
                     if instr.cond == "always":
                         uncond_jumps.append(idx)
                     else:
@@ -597,30 +599,32 @@ class JumpThreadingPass(IROptimizer):
         # Pass 1: thread unconditional jumps first.
         for idx in uncond_jumps:
             instr = result[idx]
-            new_target = resolve_chain(instr.target)
-            if new_target != instr.target:
-                result[idx] = IRJump(
-                    target=new_target,
-                    cond=instr.cond,
-                    a=instr.a,
-                    b=instr.b,
-                    loc=instr.loc,
-                )
-                changed = True
+            if type(instr) is IRJump:
+                new_target = resolve_chain(instr.target)
+                if new_target != instr.target:
+                    result[idx] = IRJump(
+                        target=new_target,
+                        cond=instr.cond,
+                        a=instr.a,
+                        b=instr.b,
+                        loc=instr.loc,
+                    )
+                    changed = True
 
         # Pass 2: thread conditional jumps targeting unconditional jump chains.
         for idx in cond_jumps:
             instr = result[idx]
-            new_target = resolve_chain(instr.target)
-            if new_target != instr.target:
-                result[idx] = IRJump(
-                    target=new_target,
-                    cond=instr.cond,
-                    a=instr.a,
-                    b=instr.b,
-                    loc=instr.loc,
-                )
-                changed = True
+            if type(instr) is IRJump:
+                new_target = resolve_chain(instr.target)
+                if new_target != instr.target:
+                    result[idx] = IRJump(
+                        target=new_target,
+                        cond=instr.cond,
+                        a=instr.a,
+                        b=instr.b,
+                        loc=instr.loc,
+                    )
+                    changed = True
 
         return (result, True) if changed else (ir, False)
 
@@ -693,23 +697,22 @@ def _ir_structural_snapshot(ir: list[IRNode]) -> tuple[object, ...]:
     out: list[object] = []
     append = out.append
     for instr in ir:
-        it = type(instr)
-        if it is IROp:
+        if type(instr) is IROp:
             append((1, instr.op, instr.dest, instr.a, instr.b))
-        elif it is IRSet:
+        elif type(instr) is IRSet:
             append((2, instr.to, instr.from_))
-        elif it is IRJump:
+        elif type(instr) is IRJump:
             append((3, instr.target, instr.cond, instr.a, instr.b))
-        elif it is IRLabel:
+        elif type(instr) is IRLabel:
             append((4, instr.name))
-        elif it is IRRaw:
+        elif type(instr) is IRRaw:
             append((5, instr.opcode, tuple(instr.args)))
         else:
             state = getattr(instr, "__dict__", None)
             if state is not None:
-                append((6, it, id(instr), tuple(sorted(state.items()))))
+                append((6, type(instr), id(instr), tuple(sorted(state.items()))))
             else:
-                append((6, it, id(instr)))
+                append((6, type(instr), id(instr)))
     return tuple(out)
 
 
@@ -755,10 +758,9 @@ def _build_ir_def_use(
     use_setdefault = use_sites.setdefault
 
     for idx, instr in enumerate(ir_in):
-        it = type(instr)
-        if it is IRLabel:
+        if type(instr) is IRLabel:
             continue
-        if it is IRSet:
+        if type(instr) is IRSet:
             to_tok = instr.to
             from_tok = instr.from_
             c_to = const_cache.get(to_tok)
@@ -779,7 +781,7 @@ def _build_ir_def_use(
                     from_tok.startswith("__tmp") and is_temp(from_tok)
                 ):
                     use_setdefault(from_tok, []).append(idx)
-        elif it is IROp:
+        elif type(instr) is IROp:
             dest_tok = instr.dest
             a_tok = instr.a
             c_d = const_cache.get(dest_tok)
@@ -820,7 +822,7 @@ def _build_ir_def_use(
                 instr_uses[idx] = (b_tok,)
                 if b_tok in known_tmps or (b_tok.startswith("__tmp") and is_temp(b_tok)):
                     use_setdefault(b_tok, []).append(idx)
-        elif it is IRJump:
+        elif type(instr) is IRJump:
             if instr.cond != "always":
                 a_tok = instr.a
                 b_tok = instr.b
@@ -848,7 +850,7 @@ def _build_ir_def_use(
                     instr_uses[idx] = (b_tok,)
                     if b_tok in known_tmps or (b_tok.startswith("__tmp") and is_temp(b_tok)):
                         use_setdefault(b_tok, []).append(idx)
-        elif it is IRRaw:
+        elif type(instr) is IRRaw:
             raw_defs, raw_uses, is_barrier = _extract_ir_raw_tokens(instr)
             if is_barrier:
                 instr_barriers[idx] = True
@@ -998,14 +1000,13 @@ class SingleUseTempPropagationPass(IROptimizer):
                     if not d_sites or len(d_sites) != 1:
                         break
 
-                    uses_of_tmp = use_sites.get(tmp, _EMPTY_TUPLE)
-                    it = type(instr)
+                    uses_of_tmp = use_sites.get(tmp, _EMPTY_INT_TUPLE)
 
                     # 1. Dead pure temporary elimination
                     if len(uses_of_tmp) == 0:
                         is_pure_producer = False
-                        if (it is IRSet and not instr.to.startswith("@")) or (
-                            it is IROp
+                        if (type(instr) is IRSet and not instr.to.startswith("@")) or (
+                            type(instr) is IROp
                             and instr.op != "rand"
                             and not instr.dest.startswith("@")
                         ):
@@ -1034,9 +1035,13 @@ class SingleUseTempPropagationPass(IROptimizer):
                         break
 
                     consumer = ir_in[j] if ir is None else ir[j]
+                    if consumer is None:
+                        break
                     # Quick structural reject before computing bb_ids:
                     # Rule 2 requires producer IRSet; Rule 3 requires consumer IRSet(from_=tmp).
-                    if it is not IRSet and not (type(consumer) is IRSet and consumer.from_ == tmp):
+                    if type(instr) is not IRSet and not (
+                        type(consumer) is IRSet and consumer.from_ == tmp
+                    ):
                         break
 
                     if bb_ids is None:
@@ -1054,7 +1059,7 @@ class SingleUseTempPropagationPass(IROptimizer):
                         break
 
                     # 2. Forward copy propagation: set tmp val; ... use(tmp)
-                    if it is IRSet:
+                    if type(instr) is IRSet:
                         val = instr.from_
                         # Never propagate special @ registers (@time, @counter, @unit, ...) or labels
                         if val.startswith("@") or val in label_names:
@@ -1073,11 +1078,10 @@ class SingleUseTempPropagationPass(IROptimizer):
                             if val_redefined:
                                 break
 
-                        ct = type(consumer)
                         new_consumer: IRNode | None = None
-                        if ct is IRSet and consumer.from_ == tmp:
+                        if type(consumer) is IRSet and consumer.from_ == tmp:
                             new_consumer = IRSet(to=consumer.to, from_=val, loc=consumer.loc)
-                        elif ct is IROp:
+                        elif type(consumer) is IROp:
                             a_new = val if consumer.a == tmp else consumer.a
                             b_new = (
                                 val
@@ -1092,7 +1096,7 @@ class SingleUseTempPropagationPass(IROptimizer):
                                     b=b_new,
                                     loc=consumer.loc,
                                 )
-                        elif ct is IRJump and consumer.cond != "always":
+                        elif type(consumer) is IRJump and consumer.cond != "always":
                             a_new = val if consumer.a == tmp else consumer.a
                             b_new = val if consumer.b == tmp else consumer.b
                             if a_new != consumer.a or b_new != consumer.b:
@@ -1103,7 +1107,7 @@ class SingleUseTempPropagationPass(IROptimizer):
                                     b=b_new,
                                     loc=consumer.loc,
                                 )
-                        elif ct is IRRaw:
+                        elif type(consumer) is IRRaw:
                             _, _, non_sub, is_known = _classify_ir_raw_fast(consumer)
                             if is_known:
                                 c_args = consumer.args
@@ -1173,21 +1177,20 @@ class SingleUseTempPropagationPass(IROptimizer):
                             mid = ir_in[k] if ir is None else ir[k]
                             if mid is None:
                                 continue
-                            mt = type(mid)
-                            if mt is IRSet or mt is IROp:
-                                if (mt is IROp and mid.op == "rand") or any(
+                            if type(mid) is IRSet or type(mid) is IROp:
+                                if (type(mid) is IROp and mid.op == "rand") or any(
                                     not _is_compiler_temp(d) for d in defs_k
                                 ):
                                     x_aliased = True
                                     break
-                            elif mt is not IRLabel:
+                            elif type(mid) is not IRLabel:
                                 x_aliased = True
                                 break
                     if x_aliased:
                         break
 
                     new_producer: IRNode | None = None
-                    if it is IROp and instr.dest == tmp:
+                    if type(instr) is IROp and instr.dest == tmp:
                         new_producer = IROp(
                             op=instr.op,
                             dest=x,
@@ -1195,7 +1198,7 @@ class SingleUseTempPropagationPass(IROptimizer):
                             b=instr.b,
                             loc=instr.loc,
                         )
-                    elif it is IRRaw:
+                    elif type(instr) is IRRaw:
                         def_tuple, _, _, is_known = _classify_ir_raw_fast(instr)
                         if is_known and instr.opcode in _SINGLE_DEST_RAW_OPCODES and len(def_tuple) == 1:
                             d_idx = def_tuple[0]
@@ -1306,20 +1309,19 @@ def build_ir_cfg(
     leaders: set[int] = {0}
 
     for i, instr in enumerate(instructions):
-        it = type(instr)
-        if it is IRLabel:
+        if type(instr) is IRLabel:
             label_to_idx[instr.name] = i
             leaders.add(i)
-        elif it is IRJump:
+        elif type(instr) is IRJump:
             if i + 1 < n:
                 leaders.add(i + 1)
-        elif it is IRSet:
+        elif type(instr) is IRSet:
             if instr.to == "@counter":
                 if i + 1 < n:
                     leaders.add(i + 1)
             elif instr.to.startswith("__ret_"):
                 ret_site_pairs.append((instr.to, instr.from_))
-        elif it is IRRaw and instr.opcode in ("stop", "end") and i + 1 < n:
+        elif type(instr) is IRRaw and instr.opcode in ("stop", "end") and i + 1 < n:
             leaders.add(i + 1)
 
     # Map __ret_<fn> -> set of return-site label instruction indices
@@ -1349,8 +1351,7 @@ def build_ir_cfg(
     for blk in blocks:
         b_id = blk.block_id
         last = instructions[blk.end_idx]
-        lt = type(last)
-        if lt is IRJump:
+        if type(last) is IRJump:
             if last.target in label_to_block:
                 dst_id = label_to_block[last.target]
                 if dst_id not in blk.succs:
@@ -1363,16 +1364,16 @@ def build_ir_cfg(
                     blk.succs.append(dst_id)
                 if b_id not in blocks[dst_id].preds:
                     blocks[dst_id].preds.append(b_id)
-        elif lt is IRSet and last.to == "@counter":
+        elif type(last) is IRSet and last.to == "@counter":
             for r_idx in sorted(ret_sites.get(last.from_, _EMPTY_SET)):
                 dst_id = idx_to_block[r_idx]
                 if dst_id not in blk.succs:
                     blk.succs.append(dst_id)
                 if b_id not in blocks[dst_id].preds:
                     blocks[dst_id].preds.append(b_id)
-        elif lt is IRRaw and last.opcode == "stop":
+        elif type(last) is IRRaw and last.opcode == "stop":
             pass
-        elif lt is IRRaw and last.opcode == "end":
+        elif type(last) is IRRaw and last.opcode == "end":
             # end restarts processor execution at instruction 0
             if 0 not in blk.succs:
                 blk.succs.append(0)
@@ -1460,20 +1461,19 @@ def _build_compact_cfg(
     leaders_add = leaders.add
 
     for i, instr in enumerate(instructions):
-        it = type(instr)
-        if it is IRLabel:
+        if type(instr) is IRLabel:
             label_to_idx[instr.name] = i
             leaders_add(i)
-        elif it is IRJump:
+        elif type(instr) is IRJump:
             if i + 1 < n:
                 leaders_add(i + 1)
-        elif it is IRSet:
+        elif type(instr) is IRSet:
             if instr.to == "@counter":
                 if i + 1 < n:
                     leaders_add(i + 1)
             elif instr.to.startswith("__ret_"):
                 ret_site_pairs.append((instr.to, instr.from_))
-        elif it is IRRaw and instr.opcode in ("stop", "end") and i + 1 < n:
+        elif type(instr) is IRRaw and instr.opcode in ("stop", "end") and i + 1 < n:
             leaders_add(i + 1)
 
     ret_sites: dict[str, set[int]] = {}
@@ -1500,8 +1500,7 @@ def _build_compact_cfg(
     for b_id in range(num_blocks):
         end_idx = ends[b_id]
         last = instructions[end_idx]
-        lt = type(last)
-        if lt is IRJump:
+        if type(last) is IRJump:
             b_succs: list[int] = []
             dst_id = label_to_block.get(last.target)
             if dst_id is not None:
@@ -1511,16 +1510,16 @@ def _build_compact_cfg(
                 if fall_id != dst_id:
                     b_succs.append(fall_id)
             succs_append(b_succs)
-        elif lt is IRSet and last.to == "@counter":
+        elif type(last) is IRSet and last.to == "@counter":
             b_succs = []
             for r_idx in sorted(ret_sites.get(last.from_, _EMPTY_SET)):
                 dst_id = start_to_block[r_idx]
                 if dst_id not in b_succs:
                     b_succs.append(dst_id)
             succs_append(b_succs)
-        elif lt is IRRaw and last.opcode == "stop":
+        elif type(last) is IRRaw and last.opcode == "stop":
             succs_append([])
-        elif lt is IRRaw and last.opcode == "end":
+        elif type(last) is IRRaw and last.opcode == "end":
             succs_append([0])
         elif end_idx + 1 < n:
             succs_append([start_to_block[end_idx + 1]])
@@ -1662,10 +1661,9 @@ def _analyze_liveness_bitsets(
         instr_barriers = [False] * n
         unary_ops = UNARY_LOGIC_OPS
         for idx, instr in enumerate(instructions):
-            it = type(instr)
-            if it is IRLabel:
+            if type(instr) is IRLabel:
                 continue
-            if it is IROp:
+            if type(instr) is IROp:
                 a = instr.a
                 u_mask = 0
                 if a not in label_names and (
@@ -1697,7 +1695,7 @@ def _analyze_liveness_bitsets(
                         bit = temp_to_bit[d]
                     instr_def_masks[idx] = bit
                     instr_single_def_idx[idx] = t_i
-            elif it is IRSet:
+            elif type(instr) is IRSet:
                 u = instr.from_
                 if u not in label_names and (
                     u in known_tmps or (u.startswith("__tmp") and is_temp(u))
@@ -1717,7 +1715,7 @@ def _analyze_liveness_bitsets(
                         bit = temp_to_bit[d]
                     instr_def_masks[idx] = bit
                     instr_single_def_idx[idx] = t_i
-            elif it is IRJump:
+            elif type(instr) is IRJump:
                 if instr.cond != "always":
                     a = instr.a
                     b = instr.b
@@ -1738,7 +1736,7 @@ def _analyze_liveness_bitsets(
                         u_mask |= bit
                     if u_mask:
                         instr_use_masks[idx] = u_mask
-            elif it is IRRaw:
+            elif type(instr) is IRRaw:
                 raw_defs, raw_uses, is_barrier = _extract_ir_raw_tokens(instr)
                 if is_barrier:
                     instr_barriers[idx] = True
@@ -1989,8 +1987,7 @@ def _rewrite_ir_temps(
     raw_kw_fsets = _RAW_KW_FSETS
     empty_fs = _EMPTY_FSET
     for instr in instructions:
-        it = type(instr)
-        if it is IRSet:
+        if type(instr) is IRSet:
             to_v = instr.to
             from_v = instr.from_
             new_to = map_get(to_v, to_v)
@@ -1999,7 +1996,7 @@ def _rewrite_ir_temps(
                 out_append(IRSet(to=new_to, from_=new_from, loc=instr.loc))
             else:
                 out_append(instr)
-        elif it is IROp:
+        elif type(instr) is IROp:
             dest_v = instr.dest
             a_v = instr.a
             b_v = instr.b
@@ -2012,7 +2009,7 @@ def _rewrite_ir_temps(
                 )
             else:
                 out_append(instr)
-        elif it is IRJump:
+        elif type(instr) is IRJump:
             if instr.cond == "always":
                 out_append(instr)
             else:
@@ -2032,7 +2029,7 @@ def _rewrite_ir_temps(
                     )
                 else:
                     out_append(instr)
-        elif it is IRRaw:
+        elif type(instr) is IRRaw:
             _, _, _, is_known = _classify_ir_raw_fast(instr)
             if not is_known:
                 out_append(instr)
@@ -2083,24 +2080,23 @@ class TempRegisterReusePass(IROptimizer):
             active_trusted = False
             has_any_temp = False
             for instr in ir:
-                it = type(instr)
-                if it is IRSet:
+                if type(instr) is IRSet:
                     if _is_compiler_temp(instr.to) or _is_compiler_temp(instr.from_):
                         has_any_temp = True
                         break
-                elif it is IROp:
+                elif type(instr) is IROp:
                     if _is_compiler_temp(instr.dest) or _is_compiler_temp(instr.a) or (
                         instr.op not in UNARY_LOGIC_OPS and _is_compiler_temp(instr.b)
                     ):
                         has_any_temp = True
                         break
-                elif it is IRJump:
+                elif type(instr) is IRJump:
                     if instr.cond != "always" and (
                         _is_compiler_temp(instr.a) or _is_compiler_temp(instr.b)
                     ):
                         has_any_temp = True
                         break
-                elif it is IRRaw and any(_is_compiler_temp(a) for a in instr.args):
+                elif type(instr) is IRRaw and any(_is_compiler_temp(a) for a in instr.args):
                     has_any_temp = True
                     break
             if not has_any_temp:
@@ -2281,8 +2277,7 @@ class UnreachableCodeEliminationPass(IROptimizer):
         out: list[IRNode] | None = None
         unreachable = False
         for idx, instr in enumerate(instructions):
-            it = type(instr)
-            if it is IRLabel:
+            if type(instr) is IRLabel:
                 unreachable = False
                 if out is not None:
                     out.append(instr)
@@ -2294,9 +2289,9 @@ class UnreachableCodeEliminationPass(IROptimizer):
             if out is not None:
                 out.append(instr)
             if (
-                (it is IRJump and instr.cond == "always")
-                or (it is IRRaw and instr.opcode in ("stop", "end"))
-                or (it is IRSet and instr.to == "@counter")
+                (type(instr) is IRJump and instr.cond == "always")
+                or (type(instr) is IRRaw and instr.opcode in ("stop", "end"))
+                or (type(instr) is IRSet and instr.to == "@counter")
             ):
                 unreachable = True
         if out is None:
@@ -2358,6 +2353,11 @@ class IROptimizerPipeline(IROptimizer):
         jump_thread = self.passes[3]
         fallthrough = self.passes[4]
         unreachable = self.unreachable_pass
+        assert isinstance(self_copy1, SelfCopyEliminationPass)
+        assert isinstance(single_use, SingleUseTempPropagationPass)
+        assert isinstance(self_copy2, SelfCopyEliminationPass)
+        assert isinstance(jump_thread, JumpThreadingPass)
+        assert isinstance(fallthrough, FallthroughJumpEliminationPass)
 
         need_temp_pass = True
         shared_def_use: _IRDefUseInfo | None = None

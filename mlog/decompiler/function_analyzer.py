@@ -243,6 +243,7 @@ class FunctionAnalyzer:
         first_instr = self.instructions[0]
         if (
             first_instr.is_jump
+            and first_instr.jump_type is not None
             and first_instr.jump_type.name == "UNCONDITIONAL"
             and first_instr.jump_target is not None
             and first_instr.jump_target > 1
@@ -448,7 +449,11 @@ class FunctionAnalyzer:
                         candidate_addr = set_ret_addr + offset
                         if candidate_addr in self.instr_by_addr:
                             ci = self.instr_by_addr[candidate_addr]
-                            if ci.is_jump and ci.jump_type.name == "UNCONDITIONAL":
+                            if (
+                                ci.is_jump
+                                and ci.jump_type is not None
+                                and ci.jump_type.name == "UNCONDITIONAL"
+                            ):
                                 call_jump_instr = ci
                                 break
 
@@ -496,6 +501,7 @@ class FunctionAnalyzer:
                 if (
                     instr.address >= global_start_addr
                     and instr.is_jump
+                    and instr.jump_type is not None
                     and instr.jump_type.name == "UNCONDITIONAL"
                     and instr.jump_target is not None
                     and 1 <= instr.jump_target < global_start_addr
@@ -514,6 +520,7 @@ class FunctionAnalyzer:
                         callee_i = self.instr_by_addr[a]
                         if (
                             callee_i.is_jump
+                            and callee_i.jump_type is not None
                             and callee_i.jump_type.name == "UNCONDITIONAL"
                             and callee_i.jump_target == ret_site
                         ):
@@ -704,12 +711,9 @@ class FunctionAnalyzer:
         n = len(nodes)
         while i < n:
             curr = nodes[i]
-            if (
-                i + 1 < n
-                and isinstance(nodes[i + 1], ReturnNode)
-                and nodes[i + 1].value is None
-            ):
-                ret_node = nodes[i + 1]
+            next_node = nodes[i + 1] if i + 1 < n else None
+            if isinstance(next_node, ReturnNode) and next_node.value is None:
+                ret_node = next_node
                 if (
                     isinstance(curr, AssignNode)
                     and curr.target == retval_var
@@ -810,7 +814,7 @@ class FunctionAnalyzer:
         if hasattr(self, "_last_fn_all_calls"):
             self._last_fn_all_calls[cand.entry_address] = all_calls
 
-        params = [Parameter(name=p) for p in cand.parameters]
+        params: list[str | Parameter] = [Parameter(name=p) for p in cand.parameters]
 
         return (
             FunctionDef(

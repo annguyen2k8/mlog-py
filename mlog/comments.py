@@ -66,7 +66,7 @@ def transform_comments_to_print(
         return source, is_active
 
     # Map line number to list of comment tokens on that line: (start_col, end_col, comment_str)
-    comments_by_line = {}
+    comments_by_line: dict[int, list[tuple[int, int, str]]] = {}
     for tok in tokens:
         if tok.type == tokenize.COMMENT:
             comments_by_line.setdefault(tok.start[0], []).append(
