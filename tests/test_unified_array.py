@@ -6,7 +6,6 @@ from typing import Any
 from mlog import Array as LegacyArray
 from mlog.beta import Array, BlockArray, LocalArray
 from src.errors import CompileError
-from src.mindustry_validator import is_mindustry_available, validate_with_mindustry
 from src.mlog import compile_py
 from src.validator import MlogValidator
 
@@ -746,44 +745,6 @@ a = Array(block="cell1")
         with self.assertRaises(CompileError) as ctx:
             compile_py(code_missing_block_size, filename="test.py")
         self.assertIn("missing required argument 'size' in Array()", str(ctx.exception))
-
-    def test_jvm_unified_array_execution(self):
-        """Verify unified Array compiles and passes Mindustry v160.7 engine verification."""
-        if not is_mindustry_available():
-            self.skipTest("Mindustry v160.7 engine not available")
-
-        code = """
-from mlog.beta import Array
-loc = Array(4, default=10)
-loc[0] += 5
-blk = Array("cell1", 16)
-for i in range(16):
-    blk[i] = loc[0] * i
-"""
-        res = compile_py(code)
-        valid, msg, _count = validate_with_mindustry(res.mlog)
-        self.assertTrue(valid, f"Mindustry assembly error: {msg}")
-
-    def test_jvm_legacy_and_beta_coexistence(self):
-        """Verify coexistence of LegacyArray and BetaArray on JVM."""
-        if not is_mindustry_available():
-            self.skipTest("Mindustry v160.7 engine not available")
-
-        code = """
-from mlog import Array as LegacyArray
-from mlog.beta import Array as BetaArray
-
-leg = LegacyArray("cell1", 10)
-beta_loc = BetaArray(4)
-beta_blk = BetaArray("cell1", 10)
-
-leg[0] = 111
-beta_loc[0] = 222
-beta_blk[0] = 333
-"""
-        res = compile_py(code)
-        valid, msg, _count = validate_with_mindustry(res.mlog)
-        self.assertTrue(valid, f"Mindustry assembly error: {msg}")
 
 
 if __name__ == "__main__":

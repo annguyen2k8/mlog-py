@@ -960,6 +960,87 @@ class TestMindustryDiscovery(unittest.TestCase):
             reason = mindustry_validator.get_mindustry_unavailable_reason()
         self.assertIn("Java runtime not found", reason)
 
+    def test_build_harness_missing_runtime_and_compile_failure_scenarios(self):
+        """build_harness and test_harness fail cleanly with diagnostics on missing tools/deps."""
+        err_buf = io.StringIO()
+        with (
+            patch.object(build_harness.shutil, "which", return_value=None),
+            patch.object(build_harness.sys, "stderr", err_buf),
+        ):
+            self.assertFalse(build_harness.build_harness(output_dir="build"))
+        self.assertIn("javac", err_buf.getvalue())
+
+        err_buf = io.StringIO()
+        with (
+            patch.object(build_harness.shutil, "which", return_value="javac"),
+            patch.object(
+                build_harness, "find_mindustry_core", return_value=(None, "core missing")
+            ),
+            patch.object(build_harness.sys, "stderr", err_buf),
+        ):
+            self.assertFalse(build_harness.build_harness(output_dir="build"))
+        self.assertIn("core missing", err_buf.getvalue())
+
+        err_buf = io.StringIO()
+        with (
+            patch.object(build_harness.shutil, "which", return_value="javac"),
+            patch.object(
+                build_harness, "find_mindustry_core", return_value=("/fake/core", None)
+            ),
+            patch.object(
+                build_harness, "find_arc_entries", return_value=((), "arc missing")
+            ),
+            patch.object(build_harness.sys, "stderr", err_buf),
+        ):
+            self.assertFalse(build_harness.build_harness(output_dir="build"))
+        self.assertIn("arc missing", err_buf.getvalue())
+
+        with tempfile.TemporaryDirectory(dir=str(_TOOLS_DIR)) as tmp:
+            err_buf = io.StringIO()
+            with (
+                patch.object(build_harness.shutil, "which", return_value="javac"),
+                patch.object(
+                    build_harness, "find_mindustry_core", return_value=("/fake/core", None)
+                ),
+                patch.object(
+                    build_harness,
+                    "find_arc_entries",
+                    return_value=(("/fake/arc.jar",), None),
+                ),
+                patch.object(
+                    build_harness.subprocess,
+                    "run",
+                    return_value=subprocess.CompletedProcess(args=[], returncode=2),
+                ),
+                patch.object(build_harness.sys, "stderr", err_buf),
+            ):
+                self.assertFalse(build_harness.build_harness(output_dir=tmp))
+            self.assertIn("exit code 2", err_buf.getvalue())
+
+        err_buf = io.StringIO()
+        with (
+            patch.object(
+                mindustry_validator,
+                "get_mindustry_unavailable_reason",
+                return_value="Java runtime not found",
+            ),
+            patch.object(build_harness.sys, "stderr", err_buf),
+        ):
+            self.assertFalse(build_harness.test_harness(output_dir="build"))
+        self.assertIn("Java runtime not found", err_buf.getvalue())
+
+    def test_run_and_validate_fail_cleanly_when_runtime_unavailable(self):
+        """run_with_mindustry and validate_with_mindustry return structured failures when Java is absent."""
+        with patch.object(mindustry_validator.shutil, "which", return_value=None):
+            ok, msg, count = mindustry_validator.validate_with_mindustry("set x 1\n")
+            self.assertFalse(ok)
+            self.assertIn("Java runtime not found", msg)
+            self.assertEqual(count, -1)
+
+            res = mindustry_validator.run_with_mindustry("set x 1\n")
+            self.assertFalse(res.success)
+            self.assertIn("Java runtime not found", res.message)
+
 
 if __name__ == "__main__":
     unittest.main()

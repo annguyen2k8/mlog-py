@@ -2639,6 +2639,47 @@ end()
         self.assertIn('lookup("item", 0)', decompiled)
         self.assertIn("stop", decompiled)
 
+    def test_op_rand_deterministic_across_daemon_resets(self):
+        """resetWorld() deterministically resets GlobalVars.rand across daemon runs."""
+        mlog = "op rand r1 1000 0\nop rand r2 1000 0\n"
+        res1 = run_with_mindustry(mlog, max_steps=20)
+        res2 = run_with_mindustry(mlog, max_steps=20)
+        self.assertTrue(res1.success, res1.message)
+        self.assertTrue(res2.success, res2.message)
+        self.assertEqual(res1.vars.get("r1"), res2.vars.get("r1"))
+        self.assertEqual(res1.vars.get("r2"), res2.vars.get("r2"))
+        self.assertNotEqual(res1.vars.get("r1"), res1.vars.get("r2"))
+
+    def test_harness_compiles_with_zero_javac_warnings(self):
+        """MindustryHarness.java must compile with zero javac warnings or unchecked notes."""
+        import os
+        import shutil
+        import subprocess
+        import tempfile
+
+        from mlog.mindustry_discovery import find_arc_entries, find_mindustry_core
+
+        javac_bin = shutil.which("javac")
+        if not javac_bin:
+            self.skipTest("javac not available")
+        repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+        core_path, core_err = find_mindustry_core(repo_root)
+        arc_entries, arc_err = find_arc_entries(repo_root)
+        if not core_path or not arc_entries:
+            self.skipTest(core_err or arc_err or "Mindustry runtime unavailable")
+
+        java_src = os.path.join(repo_root, "tools", "harness", "MindustryHarness.java")
+        classpath = os.pathsep.join([*arc_entries, core_path])
+        with tempfile.TemporaryDirectory(prefix="mlog_harness_lint_") as out_dir:
+            proc = subprocess.run(
+                [javac_bin, "-Xlint:unchecked", "-cp", classpath, java_src, "-d", out_dir],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stderr.strip(), "", f"Unexpected javac warnings:\n{proc.stderr}")
+
 
 if __name__ == "__main__":
     unittest.main()

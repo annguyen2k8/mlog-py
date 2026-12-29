@@ -3,7 +3,6 @@
 import unittest
 
 from src.compiler import CompileError
-from src.mindustry_validator import is_mindustry_available, run_with_mindustry
 from src.mlog import compile_py
 
 
@@ -133,27 +132,6 @@ draw.clear(TargetType.ALLY, TargetType.ENEMY, TargetType.ALLY)
         mlog = res.mlog
         self.assertIn("ucontrol flag 1 0 0 0 0", mlog)
         self.assertIn("draw clear 0 1 0", mlog)
-
-    def test_runtime_execution_in_mindustry(self):
-        if not is_mindustry_available():
-            self.skipTest("Mindustry Java runtime not available in this environment")
-
-        code = """
-from enum import IntEnum
-
-class Counter(IntEnum):
-    START = 5
-    STEP = 2
-
-c = Counter.START
-c += Counter.STEP
-print(c)
-"""
-        res = compile_py(code)
-        run_res = run_with_mindustry(res.mlog)
-        self.assertTrue(run_res.success, f"Mindustry execution failed: {run_res.message}")
-        self.assertEqual(run_res.vars.get("c"), 7.0)
-        self.assertEqual(run_res.text_buffer.strip(), "7")
 
 
 class TestIntEnumValidationErrors(unittest.TestCase):

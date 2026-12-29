@@ -66,6 +66,13 @@ public class MindustryHarness {
         data.lastCore = null;
     }
 
+    private static final long DETERMINISTIC_RAND_SEED = 0x5EED1607L;
+
+    @SuppressWarnings("unchecked")
+    private static Seq<Unit>[] newUnitSeqArray(int size) {
+        return (Seq<Unit>[]) new Seq<?>[size];
+    }
+
     public static void resetWorld() {
         Groups.clear();
         Groups.init();
@@ -110,6 +117,7 @@ public class MindustryHarness {
 
         Vars.logicVars = new GlobalVars();
         Vars.logicVars.init();
+        GlobalVars.rand.setSeed(DETERMINISTIC_RAND_SEED);
 
         if (Vars.ui instanceof SafeUI sui) {
             sui.hasAnnounce = false;
@@ -179,6 +187,7 @@ public class MindustryHarness {
         Vars.content.blocks().each(mindustry.world.Block::init);
         Vars.logicVars = new GlobalVars();
         Vars.logicVars.init();
+        GlobalVars.rand.setSeed(DETERMINISTIC_RAND_SEED);
         Groups.init();
         Vars.world = new World();
         Vars.world.resize(100, 100);
@@ -190,20 +199,23 @@ public class MindustryHarness {
         Vars.world.setGenerating(true);
         Vars.headless = false;
         try {
-            java.lang.reflect.Field uf = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+            Class<?> unsafeClass = Class.forName("sun.misc.Unsafe");
+            java.lang.reflect.Field uf = unsafeClass.getDeclaredField("theUnsafe");
             uf.setAccessible(true);
-            sun.misc.Unsafe unsafe = (sun.misc.Unsafe)uf.get(null);
-            Vars.renderer = (mindustry.core.Renderer)unsafe.allocateInstance(mindustry.core.Renderer.class);
+            Object unsafe = uf.get(null);
+            java.lang.reflect.Method allocateInstance = unsafeClass.getMethod("allocateInstance", Class.class);
+
+            Vars.renderer = (mindustry.core.Renderer) allocateInstance.invoke(unsafe, mindustry.core.Renderer.class);
             Vars.renderer.enableEffects = false;
 
-            mindustry.input.DesktopInput dInput = (mindustry.input.DesktopInput)unsafe.allocateInstance(mindustry.input.DesktopInput.class);
+            mindustry.input.DesktopInput dInput = (mindustry.input.DesktopInput) allocateInstance.invoke(unsafe, mindustry.input.DesktopInput.class);
             dInput.logicCamPan = new arc.math.geom.Vec2();
-            Vars.control = (mindustry.core.Control)unsafe.allocateInstance(mindustry.core.Control.class);
+            Vars.control = (mindustry.core.Control) allocateInstance.invoke(unsafe, mindustry.core.Control.class);
             Vars.control.input = dInput;
-            Vars.control.sound = (mindustry.audio.SoundControl)unsafe.allocateInstance(mindustry.audio.SoundControl.class);
+            Vars.control.sound = (mindustry.audio.SoundControl) allocateInstance.invoke(unsafe, mindustry.audio.SoundControl.class);
 
-            SafeUI safeUi = (SafeUI)unsafe.allocateInstance(SafeUI.class);
-            SafeHudFragment safeHud = (SafeHudFragment)unsafe.allocateInstance(SafeHudFragment.class);
+            SafeUI safeUi = (SafeUI) allocateInstance.invoke(unsafe, SafeUI.class);
+            SafeHudFragment safeHud = (SafeHudFragment) allocateInstance.invoke(unsafe, SafeHudFragment.class);
             safeUi.hudfrag = safeHud;
             Vars.ui = safeUi;
         } catch (Throwable ignored) {}
@@ -361,7 +373,7 @@ public class MindustryHarness {
         return processRequest(mlog, runMode, maxSteps, procType, out, isDaemon, false);
     }
 
-    private static void appendObservableCoreState(LExecutor exec, LVar memPos, LVar memOut, StringBuilder sb) {
+    private static void appendObservableNonVarState(LExecutor exec, LVar memPos, LVar memOut, StringBuilder sb) {
         for (LVar v : exec.vars) {
             if (v != null && v.isobj && v.objval instanceof MemoryBlock.MemoryBuild mbld && mbld.block instanceof MemoryBlock mblk) {
                 for (int idx = 0; idx < mblk.memoryCapacity; idx++) {
@@ -403,10 +415,12 @@ public class MindustryHarness {
         } else {
             sb.append("BOUND_UNIT:null\n");
         }
+    }
 
+    private static void appendObservableVars(LExecutor exec, StringBuilder sb, boolean skipInternalVars) {
         for (LVar v : exec.vars) {
             if (v != null && v.name != null && !v.name.startsWith("@") && !v.name.startsWith("___")) {
-                if (v.name.startsWith("__") || v.name.startsWith("tmp_val_")) {
+                if (skipInternalVars && (v.name.startsWith("__") || v.name.startsWith("tmp_val_"))) {
                     continue;
                 }
                 if (v.isobj) {
@@ -424,6 +438,11 @@ public class MindustryHarness {
                 }
             }
         }
+    }
+
+    private static void appendObservableCoreState(LExecutor exec, LVar memPos, LVar memOut, StringBuilder sb) {
+        appendObservableNonVarState(exec, memPos, memOut, sb);
+        appendObservableVars(exec, sb, true);
     }
 
     public static boolean processRequest(String mlog, boolean runMode, int maxSteps, String procType, java.io.PrintStream out, boolean isDaemon, boolean traceMode) throws Exception {
@@ -761,7 +780,7 @@ public class MindustryHarness {
                 }
 
                 if (Team.sharded.data().unitsByType == null || Team.sharded.data().unitsByType.length <= UnitTypes.flare.id) {
-                    Team.sharded.data().unitsByType = new Seq[Vars.content.units().size];
+                    Team.sharded.data().unitsByType = newUnitSeqArray(Vars.content.units().size);
                 }
                 if (Team.sharded.data().unitsByType[UnitTypes.flare.id] == null) {
                     Team.sharded.data().unitsByType[UnitTypes.flare.id] = new Seq<>();
@@ -1010,52 +1029,12 @@ public class MindustryHarness {
                 System.out.println("TICKS:" + ticks);
                 System.out.println("IPT:" + procBuild.ipt);
 
-                // Export non-default memory slots for linked memory cells/banks
+                // Export observable core non-var state via shared helper
                 LVar memPos = new LVar("__mem_pos");
                 LVar memOut = new LVar("__mem_out");
-                for (LVar v : exec.vars) {
-                    if (v != null && v.isobj && v.objval instanceof MemoryBlock.MemoryBuild mbld && mbld.block instanceof MemoryBlock mblk) {
-                        for (int idx = 0; idx < mblk.memoryCapacity; idx++) {
-                            memPos.setnum(idx);
-                            memOut.setnum(0);
-                            mbld.read(memPos, memOut);
-                            if (memOut.isobj) {
-                                System.out.println("MEM_SLOT:" + v.name + ":" + idx + "=" + (memOut.objval != null ? memOut.objval.toString() : "null"));
-                            } else if (memOut.numval != 0.0) {
-                                System.out.println("MEM_SLOT:" + v.name + ":" + idx + "=" + memOut.numval);
-                            }
-                        }
-                    }
-                }
-
-                // Export textBuffer as Base64 to safely handle all Unicode characters, newlines, and emojis
-                String textBuf = exec.textBuffer.toString();
-                String tbB64 = java.util.Base64.getEncoder().encodeToString(textBuf.getBytes(StandardCharsets.UTF_8));
-                System.out.println("TEXT_BUFFER_B64:" + tbB64);
-                System.out.println("TEXT_BUFFER_LEN:" + textBuf.length());
-
-                // Export flushed message contents for linked message blocks
-                for (LVar v : exec.vars) {
-                    if (v != null && v.isobj && v.objval instanceof MessageBlock.MessageBuild mbld) {
-                        String msgB64 = java.util.Base64.getEncoder().encodeToString(mbld.message.toString().getBytes(StandardCharsets.UTF_8));
-                        System.out.println("MSG_FLUSH_B64:" + v.name + "=" + msgB64);
-                    }
-                }
-
-                System.out.println("GRAPHICS_BUFFER_SIZE:" + exec.graphicsBuffer.size);
-
-                for (LVar v : exec.vars) {
-                    if (v != null && v.isobj && v.objval instanceof LogicDisplay.LogicDisplayBuild dbld) {
-                        System.out.println("DISPLAY_COMMANDS:" + v.name + "=" + dbld.commands.size);
-                        System.out.println("DISPLAY_OPS:" + v.name + "=" + dbld.operations);
-                    }
-                }
-
-                if (exec.unit != null && exec.unit.obj() instanceof Unit u) {
-                    System.out.println("BOUND_UNIT:" + (u.type != null ? u.type.name : "unit"));
-                } else {
-                    System.out.println("BOUND_UNIT:null");
-                }
+                StringBuilder finalNonVarBuf = new StringBuilder();
+                appendObservableNonVarState(exec, memPos, memOut, finalNonVarBuf);
+                System.out.print(finalNonVarBuf);
 
                 if (Vars.ui instanceof SafeUI sui) {
                     if (sui.lastAnnounceText != null) {
@@ -1112,23 +1091,9 @@ public class MindustryHarness {
                     }
                 }
 
-                for (LVar v : exec.vars) {
-                    if (v != null && v.name != null && !v.name.startsWith("@") && !v.name.startsWith("___")) {
-                        if (v.isobj) {
-                            if (v.objval instanceof Building b) {
-                                System.out.println("VAR:" + v.name + "=" + (b.block != null ? b.block.name : "building"));
-                            } else if (v.objval instanceof Unit u) {
-                                System.out.println("VAR:" + v.name + "=" + (u.type != null ? u.type.name : "unit"));
-                            } else if (v.objval instanceof mindustry.ctype.UnlockableContent uc) {
-                                System.out.println("VAR:" + v.name + "=" + uc.name);
-                            } else {
-                                System.out.println("VAR:" + v.name + "=" + (v.objval != null ? v.objval.toString() : "null"));
-                            }
-                        } else {
-                            System.out.println("VAR:" + v.name + "=" + v.numval);
-                        }
-                    }
-                }
+                StringBuilder finalVarBuf = new StringBuilder();
+                appendObservableVars(exec, finalVarBuf, false);
+                System.out.print(finalVarBuf);
             } else {
                 System.out.println("OK:" + asm.instructions.length);
             }
