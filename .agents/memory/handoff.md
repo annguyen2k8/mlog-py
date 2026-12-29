@@ -2,27 +2,29 @@
 
 - **Updated**: 2026-12-29
 - **Agent**: Antigravity / Gemini 4 Neon (High)
-- **Status**: ready-for-review
-- **Goal**: Complete pre-release audit, documentation audit, and `v0.12.0` release preparation on local `main` (Mindustry `v160.9` baseline), ready for user confirmation to push, tag `v0.12.0`, and publish GitHub Release / PyPI.
+- **Status**: done
+- **Goal**: Ship `mlog-py v0.12.0` (Mindustry `v160.9` baseline) and lock the official post-`v0.12.0` development roadmap (`v0.13.0` PR-by-PR plan through `v1.0.0`) in `docs/ROADMAP.md`.
 
 ## Done
 
-- **Phase 2A.1 (`6ef8b8a` -> merge `be28ea0`)**: Modularized `mlog/compiler.py` (`7,784` -> `2,971` LOC) into 4 internal modules (`_compiler_constfold.py`, `_compiler_arrays.py`, `_compiler_namespaces.py`, `_compiler_intrinsics.py`), mirrored in `src/` + `src/__init__.py` (`_SUBMODULES`). `144/144` byte-identical MLOG hashes across 20 benchmarks + 32 corpus files.
-- **Phase 3A+3B (`d09d6ab` -> merge `79fe72d`)**: CFG-based function return reachability (`_ir_range_always_terminates`), opt-in `CompileError.format_snippet()`, `message()` keyword argument parity & `**kwargs` rejection, and `mlog/beta/__init__.pyi` overload tightening.
-- **Phase 3C+3D (`d1bab95` -> merge `3d4904e`)**: Opt-in `UnreachableCodeEliminationPass` under `-O`, non-fatal 64-byte UTF-8 LogicBlock link-name warnings, and CLI `--stats`, `--show-source`, `--watch` / `--watch-interval`.
-- **Mindustry `v160.9` Promotion (`c6d2b11` -> merge `fd8292b`)**: Regenerated `mlog/content/data.py` & `src/content/data.py` from `Anuken/Mindustry@v160.9` (`160c0494`), promoted CI JVM job to `jvm-v160-9`, added `.github/workflows/mindustry-upstream-latest.yml`, and updated `docs/adr/0006-mindustry-baseline-policy.md`.
-- **Pre-release `v0.12.0` audit & docs cleanup**:
-  - Fixed critical unescaped backtick command substitution in `.github/workflows/mindustry-upstream-latest.yml`.
-  - Hardened `_detect_discovered_mindustry_version()` in `tests/test_milestone_al_jvm.py` (checkout validation, `OSError` guard, SHA fallback).
-  - Bumped version `0.11.0` -> `0.12.0` in `pyproject.toml`, `mlog/__init__.py`, and `src/mlog.py`.
-  - Added `CHANGELOG.md` `[0.12.0]` section and `docs/RELEASE_NOTES_0.12.0.md`; updated `README.md`, `SKILL.md`, `docs/mindustry-updates.md`, `docs/mlog-command-coverage.md`, `docs/adr/README.md`, `docs/adr/0006-mindustry-baseline-policy.md`, `.agents/memory/context.md`, and module docstrings (`mlog/extract_content.py`, `mlog/content/__init__.py`, `tests/test_content_api.py`, `run_tests.py` + `src/` mirrors) to reflect `v160.9` and `v0.12.0`.
-- Protected boundaries preserved: `AGENTS.md` (`0` diff), `../Mindustry` untouched at `v160.7`, `optimize=False` default intact, all commits local-only (not pushed).
+- **Shipped `v0.12.0` (`cf7964c`, tag `v0.12.0`)**:
+  - Completed Phase 2A.1 (`mlog/compiler.py` modularized `7,784` -> `2,970` LOC), Phase 3A–3D (CFG return reachability, `CompileError.format_snippet`, `message()` kwargs, `mlog/beta/__init__.pyi` tightening, `UnreachableCodeEliminationPass`, 64-byte link warnings, CLI `--stats`/`--show-source`/`--watch`), and Mindustry `v160.9` baseline promotion (ADR-006).
+  - Verified GitHub Actions CI `6/6` passed (run `52533645398`), published GitHub Release `v0.12.0`, and verified PyPI OIDC publish (run `52534021164`).
+- **Locked Post-`v0.12.0` Development Roadmap (`docs/ROADMAP.md`)**:
+  - Created `docs/ROADMAP.md` detailing the 8-PR `v0.13.0` plan (Beat 1: engineering foundation; Beat 2: ADR-007 hardware-honest in-game typed arrays, `mlog.beta` promotion, lightweight DSL; Beat 3: `mlog check`, `mlog run`, pure-Python `.msch` schematic exporter) and strategic framing for `v0.14.0` (Static Module Bundler, `Struct`/`@dataclass`, `BitSet`, `match/case`, `mlog.std`, next-gen `-O`, JVM differential fuzzing), `v0.15.0` (next-gen decompiler, modularization wave 2, multi-processor `.msch`, `mlog.testing`/`mlog test`, `mlog init`, LSP/Docs), and `v1.0.0` (API freeze & `src/` mirror ADR).
 
 ## Next
 
-1. On user confirmation: `git push origin main` and verify remote GitHub Actions (`CI` including `jvm-v160-9`, plus `mindustry-upstream-latest.yml`).
-2. Create annotated tag `v0.12.0`, push tag, and publish GitHub Release using `docs/RELEASE_NOTES_0.12.0.md` (triggering `.github/workflows/publish.yml` OIDC publish to PyPI).
-3. Post-`v0.12.0` engineering wave: Phase 2A.2 (`content_dataflow.py`), Phase 2A.3 (`structurer.py`), Phase 2B (`mypy` CI gate), and Phase 2C (`sync_src_mirror.py` + PEP 604).
+Execute **`v0.13.0`** sequentially per `docs/ROADMAP.md`:
+
+1. **PR 1 (Wave 2C)**: Implement `tools/sync_src_mirror.py` (`--check` + `--write`), wire `--check` into `.github/workflows/ci.yml`, remove `UP007`/`UP045` ignores in `pyproject.toml`, and modernize annotations to PEP 604 (`X | Y`, `X | None`).
+2. **PR 2 (Wave 2A.2+)**: Modularize `mlog/content_dataflow.py` (`7,873` LOC) and `mlog/decompiler/structurer.py` (`1,882` LOC) with 100% byte-identical MLOG hashes.
+3. **PR 3 (Wave 2B)**: Resolve package-wide `mypy` issues in `mlog/` and enable a mandatory `mypy mlog` CI gate in `.github/workflows/ci.yml`.
+4. **PR 4 (ADR-007)**: Promote `LocalArray`/`BlockArray` to `mlog`, upgrade `mlog.Array` to a 100% backward-compatible unified factory, and implement hardware-honest in-game typed arrays (`Item`, `Liquid`, `Block`, `UnitType`, `StatusEffect`, `Team`, `Weather`, `Building`, `Unit`, `Color`).
+5. **PR 5**: Lightweight DSL ergonomics (`IntFlag`, constant `tuple` unrolling/indexing, `abs()` + `math.*` built-ins, `-D KEY=VAL` compile-time flags & `static_assert`).
+6. **PR 6**: Unified `mlog check` command (`text|json|sarif`, `--strict`, `--cache`).
+7. **PR 7**: `mlog run` real JVM execution & debug CLI (`--ticks`, `--ipt`, `--watch-vars`, `--dump-vars`, JSON trace).
+8. **PR 8**: Pure-Python stdlib `.msch` & Base64 single-processor auto-layout schematic exporter (`SchematicBuilder`), verified against JVM `Schematics.read()`.
 
 ## Blocked
 
@@ -30,11 +32,5 @@
 
 ## Verification
 
-- `ruff check .`: `All checks passed!` (exit `0`); `isort --check-only .`: `Skipped 12 files` (exit `0`).
-- Workflow bash syntax (`bash -n`): `ci.yml` (`12` blocks), `mindustry-upstream-latest.yml` (`1` block), `publish.yml` (`4` blocks) — all OK.
-- Markdown audit (`25` `.md` files): `0` trailing whitespace, `0` unclosed code fences, `0` broken local links.
-- Isolated `0.12.0` wheel & sdist build + clean-venv smoke test: `mlog_py-0.12.0-py3-none-any.whl` (`63` entries, `0 src/`, `0` deps), `mlog_py-0.12.0.tar.gz` (`225` entries, `0 src/`), `mlog.__version__ == "0.12.0"`, `MINDUSTRY_VERSION == "v160.9"`.
-- `python3 run_tests.py --fast -v` + `tools/verify_ci_fast_hygiene.py`: **`1,605/1,605` passed** (`5/5` mirror parity, `0` skipped, `0` failures, `0` errors, `300.75s`, exit `0`).
-- `python3 tools/build_harness.py -o "$TMP" --test`: zero `javac` warnings, sanity test passed (exit `0`).
-- `python3 run_tests.py --jvm`: **`751/751` passed** (`0` skipped, `0` failures, `0` errors, `45.31s`, exit `0`).
-- **Combined full suite**: **`2,356/2,356` PASSED** (`0` skips, `0` failures, `0` errors).
+- **Baseline `v0.12.0` (`cf7964c`)**: `ruff check .` (`0`), `isort --check-only .` (`0`), `--fast -v` + `verify_ci_fast_hygiene.py` (`1,605/1,605`, `0` skips), `--jvm` (`751/751`, `0` skips) -> **`2,356/2,356` PASSED**; CI `6/6` PASSED; PyPI `2/2` PASSED.
+- **Docs-only roadmap update**: verified `tests/test_agent_memory.py` and Markdown local links (`ruff`/`isort` do not apply to Markdown-only edits).
