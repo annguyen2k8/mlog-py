@@ -4,7 +4,7 @@ Verifies:
 1. All 5 variable groups from Mindustry source:
    - Processor: Vars.this, Vars.thisx, Vars.thisy, Vars.links, Vars.ipt, Vars.counter, Vars.unit
    - General: Vars.pi, Vars.e, Vars.degToRad, Vars.radToDeg, Vars.ctrlProcessor, Vars.ctrlPlayer, Vars.ctrlCommand
-   - Map: Vars.time, Vars.tick, Vars.second, Vars.minute, Vars.waveNumber, Vars.waveTime, Vars.mapw, Vars.maph, Vars.wait
+   - Map: Vars.time, Vars.tick, Vars.second, Vars.minute, Vars.waveNumber, Vars.waveTime, Vars.mapw, Vars.maph, Vars.wait, Vars.queries
    - Network/Clientside: Vars.server, Vars.client, Vars.clientLocale, Vars.clientUnit, Vars.clientName, Vars.clientTeam, Vars.clientMobile, Vars.clientMusicPlaying, Vars.clientCurrentMusic
    - Lookup: Vars.blockCount, Vars.unitCount, Vars.itemCount, Vars.liquidCount
 2. Expressions involving Vars (arithmetic, comparisons, loops, intrinsic calls).
@@ -23,8 +23,12 @@ from src.mindustry_validator import (
     run_with_mindustry,
     validate_with_mindustry,
 )
-from src.mlog import compile_py
+from src.mlog import compile_py, validate_content
 from src.mlog_registry import (
+    BUILTIN_CONSTANTS,
+    BUILTIN_TOKEN_TO_VAR,
+    BUILTIN_VARIABLES_DATA,
+    REG_BUILTIN_CONSTANTS,
     Vars,
 )
 from src.validator import MlogValidator
@@ -40,7 +44,7 @@ class TestVarsAPI(unittest.TestCase):
         return res.mlog.strip()
 
     # -----------------------------------------------------------------------
-    # 1. Verification of All 5 Variable Groups (36 Tokens)
+    # 1. Verification of All 5 Variable Groups (37 Tokens)
     # -----------------------------------------------------------------------
 
     def test_processor_group(self):
@@ -100,6 +104,7 @@ wt = Vars.waveTime
 mw = Vars.mapw
 mh = Vars.maph
 wt_marker = Vars.wait
+q_buf = Vars.queries
 """
         mlog = self.check_compile(source)
         lines = [line.strip() for line in mlog.splitlines()]
@@ -112,6 +117,56 @@ wt_marker = Vars.wait
         self.assertIn("set mw @mapw", lines)
         self.assertIn("set mh @maph", lines)
         self.assertIn("set wt_marker @wait", lines)
+        self.assertIn("set q_buf @queries", lines)
+
+    def test_queries_sensor_read_registry_and_content_validation(self):
+        """Vars.queries works in sensor/read/conditions, registry metadata, and static validation."""
+        source = """
+from mlog import Vars, SensorProperty, QueryType, Teams, query, sensor, read, null
+query.circle(QueryType.UNIT, Teams.SHARDED, 50, 50, 20)
+n1 = sensor(Vars.queries, SensorProperty.SIZE)
+sensor(n2, Vars.queries, SensorProperty.SIZE)
+u1 = read(Vars.queries, 0)
+read(u2, Vars.queries, 1)
+s_lit = "@queries"
+if Vars.queries == null:
+    empty = 1
+"""
+        mlog = self.check_compile(source)
+        lines = [line.strip() for line in mlog.splitlines()]
+        self.assertIn("sensor n1 @queries @size", lines)
+        self.assertIn("sensor n2 @queries @size", lines)
+        self.assertIn("read u1 @queries 0", lines)
+        self.assertIn("read u2 @queries 1", lines)
+        self.assertIn('set s_lit "@queries"', lines)
+        self.assertTrue(any("notEqual @queries null" in line for line in lines))
+
+        # Registry & runtime metadata invariants
+        self.assertEqual(Vars.queries.name, "queries")
+        self.assertEqual(Vars.queries.token, "@queries")
+        self.assertEqual(str(Vars.queries), "@queries")
+        self.assertEqual(Vars.queries, "@queries")
+        self.assertTrue(Vars.queries.readonly)
+        self.assertEqual(Vars.queries.category, "Map")
+        self.assertIn("queries", Vars)
+        self.assertIn(Vars.queries, Vars)
+        self.assertIn("@queries", BUILTIN_CONSTANTS)
+        self.assertIs(BUILTIN_VARIABLES_DATA["queries"], Vars.queries)
+        self.assertIs(BUILTIN_TOKEN_TO_VAR["@queries"], Vars.queries)
+        self.assertEqual(REG_BUILTIN_CONSTANTS.get_token("@queries"), "@queries")
+        self.assertEqual(REG_BUILTIN_CONSTANTS.get_token("QUERIES"), "@queries")
+
+        # Static content validator must recognize @queries as a built-in (no MLOG-C010 warning)
+        mlog_report = validate_content(mlog, mode="mlog")
+        self.assertEqual(
+            [d for d in mlog_report.diagnostics if "@queries" in d.message],
+            [],
+        )
+        py_report = validate_content(source, mode="python")
+        self.assertEqual(
+            [d for d in py_report.diagnostics if "@queries" in d.message],
+            [],
+        )
 
     def test_network_clientside_group(self):
         """Network and Clientside variables compile to exact Mindustry tokens."""
@@ -290,6 +345,7 @@ Vars.counter *= 3
             "Vars.clientName = 'player'\n",
             "Vars.server = 1\n",
             "Vars.pi = 3.14\n",
+            "Vars.queries = 0\n",
         ]
         for case in readonly_cases:
             with self.subTest(case=case.strip()):
@@ -307,6 +363,7 @@ Vars.counter *= 3
             "Vars.waveNumber += 1\n",
             "Vars.blockCount += 1\n",
             "Vars.links *= 2\n",
+            "Vars.queries += 1\n",
         ]
         for case in readonly_cases:
             with self.subTest(case=case.strip()):
@@ -323,6 +380,10 @@ Vars.counter *= 3
 
         with self.assertRaises(AttributeError) as ctx:
             Vars.unit = None
+        self.assertIn("Cannot assign to read-only", str(ctx.exception))
+
+        with self.assertRaises(AttributeError) as ctx:
+            Vars.queries = None
         self.assertIn("Cannot assign to read-only", str(ctx.exception))
 
     # -----------------------------------------------------------------------

@@ -1762,7 +1762,7 @@ class _JsonDiskBackend:
                         ):
                             entries[dig] = {"file_key": meta["file_key"]}
                     needs_rebuild = False
-            except Exception:  # noqa: BLE001 - corrupt index triggers full directory rebuild
+            except (OSError, ValueError, RecursionError):
                 needs_rebuild = True
 
         if needs_rebuild and entries_dir.is_dir():
@@ -1788,8 +1788,11 @@ class _JsonDiskBackend:
                         mtime_ns = child.stat().st_mtime_ns
                         discovered.append((mtime_ns, child.stem, header["file_key"]))
                     else:
-                        child.unlink()
-                except Exception:  # noqa: BLE001 - remove unreadable or corrupt entry during rebuild
+                        try:
+                            child.unlink()
+                        except OSError:
+                            pass
+                except (OSError, ValueError, RecursionError):
                     try:
                         child.unlink()
                     except OSError:
@@ -2143,9 +2146,7 @@ class _SqliteDiskBackend:
             if not isinstance(parsed, dict):
                 return None, True
             return ("data", file_key, parsed), False
-        except sqlite3.DatabaseError:
-            return None, True
-        except Exception:  # noqa: BLE001 - treat corrupt sqlite cache row as cache miss
+        except (sqlite3.DatabaseError, ValueError, RecursionError):
             return None, True
         finally:
             if own_conn:
@@ -2271,9 +2272,7 @@ class _SqliteDiskBackend:
             if _snapshot_checksum(scope_key, registry_fingerprint, canonical_files) != stored_sha:
                 return None, True
             return dict(files_obj), False
-        except sqlite3.DatabaseError:
-            return None, True
-        except Exception:  # noqa: BLE001 - treat corrupt sqlite snapshot as cache miss
+        except (sqlite3.DatabaseError, ValueError, RecursionError):
             return None, True
         finally:
             try:
@@ -2653,7 +2652,7 @@ class AnalysisCache:
                 else:
                     _, file_key, data = loaded
                     rep = deserialize_dependency_report(data)
-            except Exception:  # noqa: BLE001 - ignore corrupt cache payload and increment corrupt_ignored
+            except (ValueError, RecursionError):
                 self._corrupt_ignored += 1
                 return None
             self._put_mem_analysis(digest, file_key, rep)
@@ -2768,7 +2767,7 @@ class AnalysisCache:
                     rep = _deserialize_validation_compact(data, dep_rep)
                 else:
                     rep = deserialize_validation_report(data)
-            except Exception:  # noqa: BLE001 - ignore corrupt cache payload and increment corrupt_ignored
+            except (ValueError, RecursionError):
                 self._corrupt_ignored += 1
                 return None
             self._put_mem_validation(digest, file_key, rep)

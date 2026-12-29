@@ -184,6 +184,35 @@ effect(Fx.EXPLOSION, 50, 50, 4, 0, 0)
         self.assertEqual(exec_res.vars.get("is_raining"), 1.0)
         self.assertGreaterEqual(exec_res.vars.get("total_crux_flares", 0.0), 1.0)
 
+    def test_weather_runtime_variable_dsl_and_jvm_execution(self):
+        """Verify weatherset() and weathersense() accept runtime weather variables on JVM."""
+        dsl_code = """from mlog import weathersense, weatherset, Weathers
+
+w_rain = Weathers.RAIN
+w_snow = Weathers.SNOWING
+rain_before = weathersense(w_rain)
+snow_before = weathersense(w_snow)
+weatherset(w_rain, True)
+rain_after = weathersense(w_rain)
+snow_still_off = weathersense(w_snow)
+weatherset(w_snow, True)
+snow_after = weathersense(w_snow)
+"""
+        compile_res = compile_py(dsl_code)
+        self.assertIn("weathersense rain_before w_rain", compile_res.mlog)
+        self.assertIn("weatherset w_rain 1", compile_res.mlog)
+        self.assertIn("weathersense rain_after w_rain", compile_res.mlog)
+        self.assertIn("weatherset w_snow 1", compile_res.mlog)
+        self.assertIn("weathersense snow_after w_snow", compile_res.mlog)
+
+        exec_res = run_with_mindustry("#processor: world\n" + compile_res.mlog)
+        self.assertTrue(exec_res.success, f"JVM weather variable execution failed: {exec_res.message}")
+        self.assertEqual(exec_res.vars.get("rain_before"), 0.0)
+        self.assertEqual(exec_res.vars.get("snow_before"), 0.0)
+        self.assertEqual(exec_res.vars.get("rain_after"), 1.0)
+        self.assertEqual(exec_res.vars.get("snow_still_off"), 0.0)
+        self.assertEqual(exec_res.vars.get("snow_after"), 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()
