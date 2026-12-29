@@ -2138,6 +2138,9 @@ class _CompilerIntrinsicsMixin:
             self.instructions.append(
                 IRRaw(opcode="message", args=[type_, duration, out_success], loc=loc)
             )
+            if target_dest is not None and dest != target_dest:
+                self.instructions.append(IRSet(to=target_dest, from_=dest, loc=loc))
+                return target_dest
             return dest if (target_dest is not None or not is_statement) else "0"
 
         elif func_name == "cutscene":

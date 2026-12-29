@@ -323,7 +323,7 @@ _NAMESPACE_METHOD_SETS: dict[str, tuple[frozenset[str], str, bool]] = {
     "query": (_QUERY_METHODS, "query", True),
     "message": (_MESSAGE_METHODS, "message", True),
 }
-_INTRINSICS_WITH_KEYWORDS: frozenset[str] = frozenset({"read", "sensor", "uradar"})
+_INTRINSICS_WITH_KEYWORDS: frozenset[str] = frozenset({"message", "read", "sensor", "uradar"})
 _SUPPORTED_ATTR_NAMESPACES: frozenset[str] = frozenset({
     "Vars", "draw", "control", "ucontrol", "ulocate",
     "cutscene", "sound", "music", "marker", "op", "status", "fetch", "lookup", "query", "message",
@@ -1206,6 +1206,9 @@ class ASTValidator(ast.NodeVisitor):
                     f"Allowed intrinsics: {', '.join(sorted(ALLOWED_INTRINSICS))}",
                     node,
                 )
+        for kw in node.keywords:
+            if kw.arg is None:
+                self.error("keyword unpacking (**kwargs) is not supported in intrinsics", kw)
         if node.keywords and func_name not in _INTRINSICS_WITH_KEYWORDS:
             self.error("keyword arguments are not supported in intrinsics", node)
         if func_name != "print":
