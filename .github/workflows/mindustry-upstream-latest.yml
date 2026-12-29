@@ -46,12 +46,12 @@ jobs:
           {
             echo "### Upstream Mindustry Release Check"
             echo ""
-            echo "- **mlog-py baseline (`MINDUSTRY_VERSION`)**: \`$CURRENT\`"
-            echo "- **Latest `Anuken/Mindustry` release**: \`$LATEST_TAG\` (\`$PUBLISHED\`)"
+            printf -- '- **mlog-py baseline (`MINDUSTRY_VERSION`)**: `%s`\n' "$CURRENT"
+            printf -- '- **Latest `Anuken/Mindustry` release**: `%s` (`%s`)\n' "$LATEST_TAG" "$PUBLISHED"
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$CURRENT" != "$LATEST_TAG" ]; then
             echo "::warning::Newer Mindustry release detected ($LATEST_TAG > $CURRENT). Follow docs/mindustry-updates.md and ADR-006 to audit and promote."
-            echo "- **Status**: Update available (\`$CURRENT\` -> \`$LATEST_TAG\`)" >> "$GITHUB_STEP_SUMMARY"
+            printf -- '- **Status**: Update available (`%s` -> `%s`)\n' "$CURRENT" "$LATEST_TAG" >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "- **Status**: Up to date (\`$CURRENT\`)" >> "$GITHUB_STEP_SUMMARY"
+            printf -- '- **Status**: Up to date (`%s`)\n' "$CURRENT" >> "$GITHUB_STEP_SUMMARY"
           fi

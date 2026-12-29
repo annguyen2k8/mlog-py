@@ -70,7 +70,10 @@ mlog input.py -o output.mlog
 
 **Common Compiler Flags**:
 - `-o, --output <file>`: Save compiled bytecode to a file instead of stdout.
-- `-O, --optimize`: Enable opt-in IR peephole and CFG optimization passes (disabled by default; `optimize=False` preserves unoptimized IR lowering).
+- `-O, --optimize`: Enable opt-in IR peephole, unreachable-code elimination, and CFG optimization passes (disabled by default; `optimize=False` preserves unoptimized IR lowering).
+- `--stats`: Print Mindustry resource usage statistics (`instructions / 1000`, `jumps / 500`, variables/temps, and `-O` savings) to `stderr`.
+- `--show-source`: Render source context lines with a caret (`^`) pointer on `CompileError` (default error format stays compact).
+- `--watch` / `--watch-interval <sec>`: Watch an input `.py` file and automatically recompile on changes (stdlib-only, zero external dependencies).
 - `--no-fold-constants`: Disable compile-time constant folding.
 - `--no-validate`: Skip mlog syntax validation.
 - `--mindustry`: Validate generated mlog using Mindustry's actual engine (requires Java).
@@ -271,7 +274,7 @@ mlog-py/
 │   ├── compiler.py      # AST -> IR lowering
 │   ├── emitter.py       # Two-pass address resolution
 │   ├── metadata.py      # Single Source of Truth (SSOT)
-│   ├── content/         # Mindustry v160.7 static Content API
+│   ├── content/         # Mindustry v160.9 static Content API
 │   └── decompiler/      # Decompiler pipeline (CFG, structurer, dataflow)
 ├── src/                 # Backward-compatibility import shim
 ├── pyproject.toml       # Package metadata and build configuration
@@ -284,7 +287,7 @@ mlog-py/
 
 ## Mindustry Content API (`mlog.content`)
 
-`mlog.content` provides a typed, static Content API extracted from Mindustry v160.7's source and assets (`logicids.dat`, `bundle.properties`, and `mindustry.content.*`), separate from mlog instructions and runtime game objects:
+`mlog.content` provides a typed, static Content API extracted from Mindustry v160.9's source and assets (`logicids.dat`, `bundle.properties`, and `mindustry.content.*`), separate from mlog instructions and runtime game objects:
 
 ```python
 from mlog import content
@@ -378,7 +381,7 @@ The project maintains a comprehensive automated test suite verifying both compil
 
 - **Tier 1 (AST & Semantics)**: Python AST parsing, type constraints, and semantic argument validation.
 - **Tier 2 (Bytecode & Round-Trip)**: Assembler/disassembler equivalence and invariance under the `MLog → Python → MLog` round-trip.
-- **Tier 3 (Runtime JVM Mindustry v160.7)**: Direct execution on official Mindustry bytecode engine (`LExecutor` + `LAssembler`), verifying variable registers, print buffer states, hardware interactions, and edge cases.
+- **Tier 3 (Runtime JVM Mindustry v160.9)**: Direct execution on official Mindustry bytecode engine (`LExecutor` + `LAssembler`), verifying variable registers, print buffer states, hardware interactions, and edge cases.
 
 ```bash
 # Run entire test suite (using persistent Mindustry JVM daemon ~50-80s)
@@ -398,11 +401,11 @@ The JVM harness is auto-discovered from `Mindustry`/`Mindustry-source` and `Arc`
 
 Agents working in this repository should read [`AGENTS.md`](AGENTS.md) and [`.agents/memory/handoff.md`](.agents/memory/handoff.md) before starting. See [Shared Agent Memory and Handoff](docs/agent-memory.md) for the workflow.
 
-- **2,200+ Automated Tests**: 100% passing baseline across compiler, decompiler, optimizer, registry, CFG, structuring, dataflow, function recovery, native chained comparisons (`a < b < c` with volatile operand snapshotting), bitwise operators, min/max, for loops, memory arrays (int, float, bool), Memory Bank Header Protocol (inter-processor communication layout), Callable Namespace Objects (`draw.<method>`, `ucontrol.<method>`, `ulocate.<method>`, `op.<method>`), augmented assignment, constant folding, system clipboard, built-in variables (Vars API), Mindustry v8 modulo semantics, color packing/unpacking, printchar, format & f-strings, setrate, select & ternary expressions, comprehensive `is`/`is not` semantics, all 25 World Processor privileged statements, CLI stdin/paste decompile, user-defined `enum.IntEnum` named constants, source mapping, and real JVM runtime verification.
+- **2,350+ Automated Tests**: 100% passing baseline across compiler, decompiler, optimizer, registry, CFG, structuring, dataflow, function recovery, native chained comparisons (`a < b < c` with volatile operand snapshotting), bitwise operators, min/max, for loops, memory arrays (int, float, bool), Memory Bank Header Protocol (inter-processor communication layout), Callable Namespace Objects (`draw.<method>`, `ucontrol.<method>`, `ulocate.<method>`, `op.<method>`), augmented assignment, constant folding, system clipboard, built-in variables (`Vars` API incl. `Vars.queries`), Mindustry v8 modulo semantics, color packing/unpacking, printchar, format & f-strings, setrate, select & ternary expressions, comprehensive `is`/`is not` semantics, all 25 World Processor privileged statements with compile-time static/variable validation, CLI stdin/paste/stats/watch ergonomics, user-defined `enum.IntEnum` named constants, source mapping, and real JVM runtime verification.
 - **Real-World Test Corpus**: 32 representative programs across handwritten scripts, compiler-generated programs, control flow patterns, and pathological edge cases.
 - **Round-Trip Verification**: Guarantees that `MLog → Decompiler → Compiler` produces valid, functionally equivalent instructions.
 
-### Mindustry v160.7 Tier 3 Runtime Scorecard (28/28 Opcodes — 100%)
+### Mindustry v160.9 Tier 3 Runtime Scorecard (28/28 Opcodes — 100%)
 
 | Group | Opcode List | Tier 3 Status | Runtime Semantics Verified in Real Engine |
 | :--- | :--- | :---: | :--- |
@@ -426,7 +429,7 @@ Agents working in this repository should read [`AGENTS.md`](AGENTS.md) and [`.ag
 
 - **Irreducible Control Flow**: Non-natural loops, computed jumps, and indirect counter manipulation (`set @counter ...`) cannot be restructured into natural Python `while` loops. The decompiler preserves these via explicit `jump(...)` fallback nodes to guarantee execution equivalence.
 - **Multi-Use Temporaries**: Compiler temporaries that are read multiple times or cross side-effecting operations (such as memory `read` feeding `write`) are not inlined into compound expressions. They are retained as explicit assignments (`tmp_val_N = ...`) to prevent reordering or duplicate side effects.
-- **Typing Stub Edge Cases**: In `mlog/beta/__init__.pyi`, `Array` is modeled as a factory (`_ArrayFactory`) rather than a generic type annotation; annotate variables with `LocalArray[T]` or `BlockArray[T]` instead (pre-existing minor overload edge cases also accept `Array[float](size=2, block="cell1", default=1.0)` statically and widen contextual `BlockArray[str] = Array("cell1", 10, int)` to `BlockArray[Any]`).
+- **Typing Stub Edge Cases**: In `mlog/beta/__init__.pyi`, `Array` is modeled as a factory (`_ArrayFactory`) rather than a generic type annotation; annotate variables with `LocalArray[T]` or `BlockArray[T]` instead.
 
 ---
 
@@ -439,11 +442,13 @@ Detailed architecture specifications are available in [`docs/`](docs/):
 - [Decompiler Specification](docs/decompiler.md): CFG reconstruction, structuring, and function recovery.
 - [Semantic Argument Recovery](docs/semantic-arguments.md): Hardware link detection and quoting rules.
 - [Source Mapping](docs/source-mapping.md): Provenance tracking, debug comments, and JSON export.
-- [Mindustry Logic Command Coverage](docs/mlog-command-coverage.md): Comprehensive mapping of 53 in-game UI commands and 28 standard opcodes in Mindustry v160.7.
+- [Mindustry Logic Command Coverage](docs/mlog-command-coverage.md): Comprehensive mapping of 53 in-game UI commands and 28 standard opcodes in Mindustry v160.9.
 - [ADR-001: Modulo Operator Semantics](docs/adr/0001-modulo-semantics.md): Architectural decision on lowering `%` to `emod`.
 - [ADR-002: Shared Agent Memory](docs/adr/0002-shared-agent-memory.md): Filesystem Markdown memory and handoff for Antigravity and OpenCode.
+- [ADR-006: Mindustry Compatibility Baseline & CI Policy](docs/adr/0006-mindustry-baseline-policy.md): Baseline policy, `v160.9` promotion, and upstream release tracking.
 - [Shared Agent Memory and Handoff](docs/agent-memory.md): Setup, workflow, and verified limits for the shared memory files.
 - [Upstream Mindustry Sync Guide](docs/mindustry-updates.md): Guide for updating and syncing mlog-py when new Mindustry versions release.
+- [0.12.0 Release Notes](docs/RELEASE_NOTES_0.12.0.md): Release notes covering all changes since `v0.11.0` (Mindustry `v160.9` baseline promotion, `Vars.queries`, World Processor compile-time validation, bitset optimizer + unreachable-code elimination, decompiler round-trip fixes, modularized compiler core, CLI `--stats`/`--show-source`/`--watch` & 64-byte link warnings).
 - [0.11.0 Release Notes](docs/RELEASE_NOTES_0.11.0.md): Release notes covering all changes since `v0.10.0` (Python `>=3.11` policy, native chained comparisons with volatile operand snapshotting, AO5–B9 Ruff/`isort`/typing cleanup, isolated stub tests, and Mindustry `v160.7` / `v160.9` CI workflows).
 - [0.10.0 Release Notes](docs/RELEASE_NOTES_0.10.0.md): Release notes covering all changes since `v0.9.0` (`mlog.content`, analysis/validation/caching, interprocedural analysis, optimizer equivalence, performance engineering, and intentional behavior changes).
 

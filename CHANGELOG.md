@@ -5,6 +5,46 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.0] - 2026-12-29
+
+### Added
+- **Mindustry `v160.9` Baseline Promotion & Upstream Tracking (`c6d2b11`, ADR-006)**:
+  - Promoted the default Mindustry baseline from `v160.7` to **`v160.9`** (`160c049424cf6f5e78b7876b3be70c1ae336b544`) via official content re-extraction (`python -m mlog.extract_content`), updating `mlog.content.MINDUSTRY_VERSION` to `'v160.9'` with zero content/logic-ID drift.
+  - Promoted `.github/workflows/ci.yml` JVM CI job to `jvm-v160-9` (`archash=2f367c89060e89f743982012fba27c932736b050`, `lz4-java:1.12.0`) and added `.github/workflows/mindustry-upstream-latest.yml` for weekly/manual detection of newer `Anuken/Mindustry` releases.
+  - Hardened `tests/test_milestone_al_jvm.py` to default to `v160.9` while auto-detecting local Mindustry checkout tags/SHAs cleanly.
+- **`Vars.queries` (`@queries`) Built-In Variable (`264c8ee`)**:
+  - Exported `Vars.queries` in `mlog_registry` and regenerated all 7 protected `.pyi` stubs via `python -m mlog.metadata` (`53/53` full typed opcodes, `37` built-in tokens).
+- **Compile-Time Validation for `message()`, `cutscene()`, and World Processor Intrinsics (`264c8ee`)**:
+  - Added strict compile-time validation with deterministic suggestions for Group A static-only tokens (`message`, `cutscene`, `effect`, `makemarker`, `marker.make`, `setmarker`) and Group B variable-capable tokens (`status`, `weathersense`, `weatherset`).
+- **Opt-In Optimizer Improvements (`d920397`, `d1bab95`)**:
+  - Upgraded `mlog/optimizer.py` with bitset liveness analysis, bitmask register palette coloring, and shared def-use caching (preserving `optimize=False` as the safe default).
+  - Added `UnreachableCodeEliminationPass` (opt-in under `-O` / `optimize=True`) pruning unreachable instructions between unconditional terminators (`jump always`, `stop`, `end`, `set @counter`) and the next `IRLabel`.
+- **Compiler Diagnostics, Ergonomics & CLI Developer Experience (`d09d6ab`, `d1bab95`)**:
+  - Omitted dead trailing `set @counter __ret_<fn>` in `compile_function_def` when CFG reachability (`_ir_range_always_terminates`) proves every path terminates.
+  - Added opt-in `CompileError.format_snippet(source, context_lines=1)` (preserving `str(CompileError)` unchanged).
+  - Enabled keyword arguments for `message()` in `mlog/parser.py`, explicitly rejected `**kwargs` unpacking in intrinsics, and aligned `message()` `target_dest` assignment with `message.<method>()`.
+  - Added CLI `compile` flags: `--stats` (instructions/1000, jumps/500, variables/temps, and `-O` savings), `--show-source` (rich caret error snippets), and stdlib-only `--watch` / `--watch-interval`.
+  - Added non-fatal `check_link_name_warnings()` in `mlog/validator.py` warning when hardware link names exceed Mindustry `v160.9+`'s 64-byte UTF-8 LogicBlock binary limit.
+- **CI Hygiene, Mirror Parity Gate & Packaging Hardening (`000b4f9`)**:
+  - Added automated `tests/test_mirror_parity.py` (`mlog/` ↔ `src/` byte-parity + 7-stub verification) and `tools/verify_ci_fast_hygiene.py` enforcing zero Mindustry skips in `--fast`.
+  - Excluded `src/` from source distributions (`MANIFEST.in`) and enabled `twine check --strict` + `check-wheel-contents` verification on pull requests in `.github/workflows/publish.yml`.
+
+### Changed
+- **Modularized Compiler Core (`6ef8b8a`)**:
+  - Decomposed `mlog/compiler.py` (`7,784` → `2,971` LOC) into 4 cohesive internal modules (`_compiler_constfold.py`, `_compiler_arrays.py`, `_compiler_namespaces.py`, `_compiler_intrinsics.py`, mirrored in `src/` and forwarded via `src/__init__.py`) with 100% byte-identical MLOG output across all 20 benchmark workloads and 32 corpus programs.
+- **Documentation Hygiene (`1618af4`)**:
+  - Removed 62 historical point-in-time milestone/audit reports and duplicate `docs/HANDOFF.md` from `docs/` (preserved in Git history at tag `v0.11.0`), keeping `docs/` focused on live specifications, ADRs, and release notes.
+
+### Fixed
+- **Decompiler Round-Trip Edge Cases (`d920397`)**:
+  - Deduplicated `is_python_keyword()`, prevented `__ret_<fn>_<N>` return-label collisions and recovered function-name shadowing (`raw`, `sensor`), enforced static keyword slot precedence, and preserved `UnstructuredNode` fallback on invalid `cutscene` forms.
+- **Exception Narrowing (`264c8ee`)**:
+  - Narrowed overly broad exception catches in `mlog/content_cache.py` and `mlog/content_analyzer.py` so unexpected programming errors propagate rather than being silently swallowed.
+- **`mlog.beta.Array` Typing Stub Overloads (`d09d6ab`)**:
+  - Tightened `mlog/beta/__init__.pyi` overloads so `Array[float](size=2, block="cell1", default=1.0)` and `BlockArray[str] = Array("cell1", 10, int)` are rejected statically by `mypy`.
+- **JVM Harness Cleanliness (`000b4f9`)**:
+  - Deduplicated final-state dump via `appendObservableCoreState()`, added deterministic `GlobalVars.rand` reset in `resetWorld()`, and eliminated `javac` `sun.misc.Unsafe` warnings in `tools/harness/MindustryHarness.java`.
+
 ## [0.11.0] - 2026-12-25
 
 ### Added

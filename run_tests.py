@@ -3,7 +3,7 @@
 
 Provides fast feedback loops for development and full validation suites:
 - Fast tier: Pure Python tests (compiler, decompiler, AST, dataflow, optimizer, CLI) in ~6s.
-- JVM tier: Real Mindustry v160.7 engine integration tests in ~45s.
+- JVM tier: Real Mindustry v160.9 engine integration tests in ~45s.
 - Full suite: All discovered tests via unittest in ~60s.
 """
 

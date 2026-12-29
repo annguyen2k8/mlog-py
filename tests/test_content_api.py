@@ -1,4 +1,4 @@
-"""Tests for the Mindustry v160.7 static Content API (mlog.content)."""
+"""Tests for the Mindustry v160.9 static Content API (mlog.content)."""
 
 import os
 import subprocess

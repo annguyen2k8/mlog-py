@@ -1,9 +1,9 @@
 # ADR-006: Mindustry Compatibility Baseline and CI Verification Policy
 
-- **Status**: Accepted
-- **Date**: 2026-12-24
-- **Target Baseline**: Mindustry `v160.7` (`17012d61d9e4c3cbd9820d87e81c24495486ac53`)
-- **Experimental Target**: Mindustry `v160.9` (`160c049424cf6f5e78b7876b3be70c1ae336b544`)
+- **Status**: Accepted *(Amended 2026-12-29 — Promoted to Mindustry `v160.9`)*
+- **Date**: 2026-12-24 *(Amended 2026-12-29)*
+- **Active Baseline**: Mindustry `v160.9` (`160c049424cf6f5e78b7876b3be70c1ae336b544`)
+- **Prior Baseline**: Mindustry `v160.7` (`17012d61d9e4c3cbd9820d87e81c24495486ac53`)
 - **Related Milestones**: AK (`PARTIAL COMPATIBILITY`), AL (`VERIFIED WITH LIMITATIONS`), AM (`DISCOVERY FIX VERIFIED — CI POLICY PENDING`), AN (CI Option B implementation)
 
 ## Context

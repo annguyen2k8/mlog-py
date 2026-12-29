@@ -28,7 +28,7 @@ and must round-trip cleanly.
 
 ## Invariants
 
-- Target Mindustry v8 / v160.7 only. Do not add legacy v7 compatibility.
+- Target Mindustry v8 (`v160.9` baseline) only. Do not add legacy v7 compatibility.
 - `src/metadata.py` and `src/mlog_registry.py` are the SSOT. Registry data is
   generated; update the extractor before changing
   `src/mlog_registry_data.py`.
@@ -47,7 +47,7 @@ and must round-trip cleanly.
 | Command | Scope |
 | --- | --- |
 | `python run_tests.py --fast` | Pure-Python tiers; use while iterating |
-| `python run_tests.py --jvm` | Real Mindustry v160.7 engine |
+| `python run_tests.py --jvm` | Real Mindustry v160.9 / discovered engine |
 | `python run_tests.py --all` | Full suite; required before completion |
 
 The JVM harness auto-discovers `Mindustry`/`Mindustry-source` and `Arc`

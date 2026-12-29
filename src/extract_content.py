@@ -882,7 +882,7 @@ def extract_tech_tree(
 
 
 def extract_all_content(mindustry_root: str) -> dict[str, Any]:
-    """Extract all Mindustry v160.7 content datasets from the source tree."""
+    """Extract all Mindustry v160.9 content datasets from the source tree."""
     java_dir = os.path.join(mindustry_root, "core", "src", "mindustry")
     bundle = _load_bundle(os.path.join(mindustry_root, "core", "assets", "bundles", "bundle.properties"))
     logic_ids = _load_logic_ids(os.path.join(mindustry_root, "core", "assets", "logicids.dat"))

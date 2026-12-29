@@ -38,7 +38,7 @@ A strict distinction must be drawn between statements visible in the UI and opco
     - Displays all 27 standard statements **plus 24 privileged statements** in the `world` category.
     - Total visible statements: **51 statements** (27 Standard + 24 World).
 
-- **Standard Opcode Universe (Mindustry v160.7)**:
+- **Standard Opcode Universe (Mindustry v160.9)**:
   - 27 Standard UI statements map directly to distinct bytecode opcodes.
   - Adding the internal `noop` instruction produces the exact universe of **28 Standard Opcodes**.
 
@@ -53,7 +53,7 @@ A strict distinction must be drawn between statements visible in the UI and opco
 - **World Processor Statements (25 Privileged / World Statements)**:
   - Supported in `mlog-py`: **25 / 25 statements** (**100.0%**)
   - Tier 4 JVM Runtime Verified: **25 / 25 statements** (**100.0%**)
-- **Total VM Opcodes (Mindustry v160.7)**:
+- **Total VM Opcodes (Mindustry v160.9)**:
   - Supported in `mlog-py`: **53 / 53 opcodes** (**100.0%**)
   - JVM Runtime & Roundtrip Verified: **53 / 53 opcodes** (**100.0%**)
 - **Dedicated Comprehensive API Coverage Suite**:
@@ -61,10 +61,10 @@ A strict distinction must be drawn between statements visible in the UI and opco
 
 > [!NOTE]
 > **Support Level Classification**:
-> - **Full Support (Đã hỗ trợ đầy đủ)**: 53 / 53 opcodes have full high-level DSL methods/expressions and direct intrinsics with 100% round-trip fidelity (including `query` with typed `Vars.queries` buffer access).
-> - **Partial Support / API Gap (Được hỗ trợ một phần)**: 0 opcodes (0 / 53).
-> - **Safe Fallback (Chỉ có fallback khi cần thiết)**: Non-canonical zero dummy spellings in `control` (e.g. `0.0`, `0e0`) safely fall back to generic `control(...)` calls to preserve exact token spelling without semantic drift.
-> - **Unsupported (Chưa hỗ trợ)**: 0 opcodes (0 / 53). All Mindustry v160.7 instructions are fully supported.
+> - **Full Support**: 53 / 53 opcodes have full high-level DSL methods/expressions and direct intrinsics with 100% round-trip fidelity (including `query` with typed `Vars.queries` buffer access).
+> - **Partial Support / API Gap**: 0 opcodes (0 / 53).
+> - **Safe Fallback**: Non-canonical zero dummy spellings in `control` (e.g. `0.0`, `0e0`) safely fall back to generic `control(...)` calls to preserve exact token spelling without semantic drift.
+> - **Unsupported**: 0 opcodes (0 / 53). All Mindustry v160.9 instructions are fully supported.
 
 ```mermaid
 flowchart TD
@@ -179,7 +179,7 @@ flowchart TD
 > [!IMPORTANT]
 > All 25 statements below have `privileged() = true` in Mindustry Core (`LStatements.java`) and require World Processor permissions (`#processor: world`). In standard survival processors (Micro, Logic, Hyper), the Mindustry VM rejects them as `InvalidStatement`.
 >
-> In `mlog-py`, all 25 statements are implemented as compiler intrinsics and dedicated namespaces, verified against the Mindustry v160.7 engine in Tier 4 tests (including typed `Vars.queries` access for spatial query results).
+> In `mlog-py`, all 25 statements are implemented as compiler intrinsics and dedicated namespaces, verified against the Mindustry v160.9 engine in Tier 4 tests (including typed `Vars.queries` access for spatial query results).
 
 | UI Name | Opcode | Actual MLog Syntax | Status | Support Level in `mlog-py` | Source Reference | Regression Tests |
 | :--- | :--- | :--- | :---: | :--- | :--- | :--- |

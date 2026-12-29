@@ -3,9 +3,9 @@
 Verifies:
 1. UnitAssembler block setup, linking, and @size/@type/@team sensing.
 2. `sensor(..., @config)` runtime behavior across tier 0 and tier 1 plans:
-   - v160.7 (default baseline): returns `null`.
-   - v160.9 (`MLOG_MINDUSTRY_VERSION=v160.9`): returns target UnitType name
+   - v160.9 (default baseline): returns target UnitType name
      (`vanquish`/`quell`/`tecta` for tier 0; `conquer`/`disrupt`/`collaris` for tier 1).
+   - v160.7 (`MLOG_MINDUSTRY_VERSION=v160.7` or auto-detected `v160.7` checkout): returns `null`.
 3. mlog-py compiles `SensorProperty.CONFIG` and `"@config"` identically and
    LAssembler accepts the emitted program cleanly on both versions.
 """
@@ -37,22 +37,43 @@ _EXPECTED_CONFIG_BY_VERSION = {
 }
 
 
+_KNOWN_MINDUSTRY_SHAS = {
+    "17012d61d9e4c3cbd9820d87e81c24495486ac53": "v160.7",
+    "160c049424cf6f5e78b7876b3be70c1ae336b544": "v160.9",
+}
+
+
 def _detect_discovered_mindustry_version() -> str:
-    """Detect the git tag of the discovered Mindustry checkout when env is unset."""
+    """Detect the version of the discovered Mindustry checkout when env is unset."""
     info = discover()
     if info.core_path:
         cur = Path(info.core_path).resolve()
         for parent in (cur, *cur.parents):
-            if (parent / ".git").exists():
-                proc = subprocess.run(
-                    ["git", "-C", str(parent), "describe", "--tags", "--exact-match", "HEAD"],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
-                tag = proc.stdout.strip()
-                if proc.returncode == 0 and tag in _EXPECTED_CONFIG_BY_VERSION:
-                    return tag
+            has_markers = (parent / "core" / "assets" / "logicids.dat").is_file() and (
+                parent / "gradle.properties"
+            ).is_file()
+            if has_markers and (parent / ".git").exists():
+                try:
+                    proc = subprocess.run(
+                        ["git", "-C", str(parent), "describe", "--tags", "--exact-match", "HEAD"],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    tag = proc.stdout.strip()
+                    if proc.returncode == 0 and tag in _EXPECTED_CONFIG_BY_VERSION:
+                        return tag
+                    sha_proc = subprocess.run(
+                        ["git", "-C", str(parent), "rev-parse", "HEAD"],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    sha = sha_proc.stdout.strip()
+                    if sha_proc.returncode == 0 and sha in _KNOWN_MINDUSTRY_SHAS:
+                        return _KNOWN_MINDUSTRY_SHAS[sha]
+                except OSError:
+                    break
                 break
     return MINDUSTRY_VERSION
 

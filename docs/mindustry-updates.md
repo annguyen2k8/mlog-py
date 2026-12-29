@@ -1,6 +1,6 @@
 # Upstream Mindustry Update & Synchronization Guide
 
-This guide describes the standard procedure for auditing, updating, and synchronizing `mlog-py` whenever **Mindustry** releases a new upstream version (e.g., updating from `v146` to `v147`, or from `v160.x` to `v161+`).
+This guide describes the standard procedure for auditing, updating, and synchronizing `mlog-py` whenever **Mindustry** releases a new upstream version (for example, promoting from `v160.7` to `v160.9` or `v161+`). See [ADR-006](adr/0006-mindustry-baseline-policy.md) for the active baseline promotion policy and [`.github/workflows/mindustry-upstream-latest.yml`](../.github/workflows/mindustry-upstream-latest.yml) for automated upstream release tracking.
 
 ---
 
@@ -84,17 +84,23 @@ git diff <old_tag> <new_tag> -- core/src/mindustry/logic/
 Depending on the nature of the upstream changes, update the relevant modules:
 
 1. **New Content & Enums (Units, Items, Liquids, Sensor/Control Properties, Teams)**:
-   - Update the corresponding enums in `src/mlog_registry.py`.
+   - Regenerate static content tables directly from the upstream Mindustry checkout:
+
+     ```bash
+     python3 -m mlog.extract_content ../Mindustry
+     ```
+
+   - Update corresponding enums in `mlog/mlog_registry.py` and keep the `src/` mirror byte-identical (verified by `tests/test_mirror_parity.py`).
 2. **New Opcodes or Instruction Syntax**:
-   - Add the definition to the Single Source of Truth: `src/metadata.py`.
-   - Regenerate IDE typing stubs (`mlog.pyi`):
+   - Add the definition to the Single Source of Truth: `mlog/metadata.py` (mirrored to `src/metadata.py`).
+   - Regenerate IDE typing stubs (`mlog.pyi`, `mlog/__init__.pyi`, `src/mlog.pyi`, and registry/content stubs):
 
      ```bash
      python3 -m mlog.metadata
      ```
 
-   - Update the Compiler (AST $\to$ IR lowering): `src/compiler.py`.
-   - Update the Decompiler (IR $\to$ Python structured recovery): `src/decompiler/`.
+   - Update the Compiler (AST $\to$ IR lowering): `mlog/compiler.py` (and `_compiler_*.py` helper modules, mirrored to `src/`).
+   - Update the Decompiler (IR $\to$ Python structured recovery): `mlog/decompiler/` (mirrored to `src/decompiler/`).
 3. **Add Validation & Regression Tests**:
    - Add unit tests, round-trip tests, and engine execution assertions in `tests/`.
 
@@ -103,7 +109,7 @@ Depending on the nature of the upstream changes, update the relevant modules:
 Execute the entire test suite to guarantee 100% compatibility:
 
 ```bash
-python3 -m unittest discover -s tests -p "test_*.py"
+python3 run_tests.py --all
 ```
 
 ---
@@ -117,7 +123,7 @@ For routine Mindustry releases that **do not alter logic syntax or opcodes** (e.
 cd ../Mindustry && git pull origin master && ./gradlew :core:classes
 
 # 2. Rebuild harness & verify full mlog-py test suite
-cd ../mlog-py && python3 tools/build_harness.py --test && python3 -m unittest discover -s tests -p "test_*.py"
+cd ../mlog-py && python3 tools/build_harness.py --test && python3 run_tests.py --all
 ```
 
 If all tests pass (`OK`), `mlog-py` is verified to be fully compatible with the new upstream version without requiring code changes.

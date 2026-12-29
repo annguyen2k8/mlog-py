@@ -58,7 +58,8 @@ mlog-py/
 ├── SKILL.md                 # Single authoritative agent skill manual
 ├── README.md                # User-facing overview, quick-start, workflows
 ├── compiler.py              # CLI entry point for compiler
-├── mlog.py / mlog.pyi       # Runtime module and IDE typing stubs
+├── mlog/                    # Primary Python package (compiler, optimizer, decompiler, content)
+├── mlog.pyi                 # Top-level IDE typing stub
 ├── docs/                    # Detailed technical specifications
 │   ├── architecture.md      # Unified system architecture
 │   ├── compiler.md          # Python-to-MLog compiler pipeline
@@ -68,13 +69,14 @@ mlog-py/
 ├── examples/                # Real, compilable and decompilable examples
 │   ├── compiler/            # Python DSL -> MLog examples
 │   └── decompiler/          # MLog -> Python DSL examples
-├── src/                     # Core compiler and decompiler source code
+├── src/                     # Byte-identical mirror of mlog/ (verified by test_mirror_parity.py)
 │   ├── metadata.py          # Single Source of Truth (SSOT)
-│   ├── compiler.py          # AST -> IR lowering
+│   ├── compiler.py          # AST -> IR lowering (+ _compiler_*.py helper modules)
+│   ├── optimizer.py         # Opt-in IR optimizer (-O / optimize=True)
 │   ├── emitter.py           # Two-pass address resolution
 │   ├── validator.py         # Static grammar & processor limits
 │   └── decompiler/          # Decompiler subsystem (Phases 1–5)
-└── tests/                   # Comprehensive test suite (1,300+ tests)
+└── tests/                   # Comprehensive test suite (2,350+ tests)
     └── corpus/              # 32-case real-world corpus
 ```
 
@@ -293,7 +295,7 @@ The framework provides guaranteed round-trip verification across three flows:
 
 ## 7. Testing Requirements & Corpus Structure
 
-- **Test Suite**: 1,300+ automated tests in `tests/test_*.py`.
+- **Test Suite**: 2,350+ automated tests in `tests/test_*.py` (`--fast` pure-Python + `--jvm` Mindustry engine tiers).
 - **Hardening Corpus (`tests/corpus/`)**: 32 real-world programs across 6
   categories:
   - `handwritten/`: Real game controller scripts (turrets, mining drones,
@@ -309,7 +311,8 @@ The framework provides guaranteed round-trip verification across three flows:
 - **Verification Command**:
 
   ```bash
-  python3 -m unittest discover -s tests -p "test_*.py"
+  python3 run_tests.py --fast   # pure-Python tiers
+  python3 run_tests.py --all    # full suite including Mindustry JVM engine
   ```
 
 ---

@@ -1,4 +1,4 @@
-"""Mindustry v160.7 static content discovery and inspection API.
+"""Mindustry v160.9 static content discovery and inspection API.
 
 Provides typed, immutable definitions for Mindustry Core Database content
 (Items, Blocks, Units, Liquids, Status Effects, Sectors, Planets, Weathers,
