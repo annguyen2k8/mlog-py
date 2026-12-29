@@ -10,7 +10,8 @@ belong in the linked memory files.
 2. `.agents/memory/handoff.md` - current task state and next actions.
 3. `docs/adr/README.md` - durable technical decisions. Read any ADR that
    touches the area you will change.
-4. `SKILL.md` - deep compiler/decompiler manual. Read the relevant section
+4. `docs/ROADMAP.md` - planned milestones and non-goals from `v0.13.0` to `v1.0.0`.
+5. `SKILL.md` - deep compiler/decompiler manual. Read the relevant section
    before changing compiler or decompiler behavior.
 
 Do not rely on a previous agent's chat history. If the handoff is stale or
@@ -29,7 +30,12 @@ contradicts the code, verify against the code and update the handoff.
 - Add a focused regression test for every bug fix.
 - Run `python run_tests.py --fast` while iterating. Before finishing, run
   `python run_tests.py --all` (or record why the JVM tier was unavailable).
-- Do not commit unless the user asks. Never push unless explicitly requested.
+- Work directly via verified milestones and commits on `main`; do not open
+  GitHub Pull Requests unless explicitly requested. Committing and pushing to
+  `origin/main` is permitted after all required checks (`ruff`, `isort`,
+  `--fast`, `--jvm`, or applicable doc checks) pass cleanly.
+- Keep `README.md` concise and beginner-friendly; do not clutter it with
+  internal roadmap or planning links.
 - Do not hand-edit generated files. Regenerate `mlog.pyi` and `src/mlog.pyi`
   with `python -m mlog.metadata` when metadata changes.
 - Preserve user work and existing configuration. Do not delete unfamiliar
@@ -73,7 +79,7 @@ Use the structure in `.agents/memory/handoff.md`. Required fields:
 
 ```bash
 python run_tests.py --fast   # pure-Python tiers
-python run_tests.py --jvm    # real Mindustry v160.7 engine
+python run_tests.py --jvm    # real Mindustry v160.9 engine
 python run_tests.py --all    # full suite
 python -m mlog.metadata      # regenerate mlog.pyi and src/mlog.pyi
 ```

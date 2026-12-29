@@ -2,7 +2,7 @@
 
 - **Baseline Release**: `v0.12.0` (Mindustry v8 `v160.9`, `53/53` opcodes, `2,356/2,356` verified tests)
 - **Last Updated**: 2026-12-29
-- **Planning Structure**: Two-tier roadmap — PR/milestone-level execution plan for **`v0.13.0`**, and strategic milestone framing for **`v0.14.0` → `v1.0.0`**.
+- **Planning Structure**: Two-tier roadmap — milestone-level execution plan for **`v0.13.0`**, and strategic milestone framing for **`v0.14.0` → `v1.0.0`**.
 
 ---
 
@@ -19,7 +19,7 @@ Every milestone in this roadmap adheres strictly to these project invariants:
 3. **Hardware-Honest Mindustry Semantics**: Abstractions map cleanly to Mindustry's flat register and `double[]` memory-block architecture without hidden instruction explosions or silent data loss.
 4. **Zero-Guessing Decompiler & SSOT Metadata**: `mlog/metadata.py` and `mlog/mlog_registry.py` remain the single source of truth; unproven decompiler reconstructions fall back to `UnstructuredNode`.
 5. **Automated `mlog/` ↔ `src/` Mirror Parity**: Keep `src/` byte-identical via `tools/sync_src_mirror.py` + CI verification until `v1.0.0` evaluates retiring or thinning `src/` via a dedicated ADR.
-6. **Evidence-Based Verification**: Every PR passes `ruff check .`, `isort --check-only .`, `mypy mlog` (once gated in PR 3), `python run_tests.py --fast` (`0` skips), and `python run_tests.py --jvm` (`0` skips on real Mindustry `v160.9` JVM). Architectural or semantic changes require an ADR in `docs/adr/`.
+6. **Evidence-Based Verification**: Every milestone passes `ruff check .`, `isort --check-only .`, `mypy mlog` (once gated in M3), `python run_tests.py --fast` (`0` skips), and `python run_tests.py --jvm` (`0` skips on real Mindustry `v160.9` JVM). Architectural or semantic changes require an ADR in `docs/adr/`.
 
 ---
 
@@ -29,8 +29,8 @@ Every milestone in this roadmap adheres strictly to these project invariants:
 
 ### Beat 1 — Core Engineering Foundation
 
-#### PR 1: Mirror Sync Automation & PEP 604 Typing Modernization (Wave 2C)
-*Scheduled first so every subsequent PR benefits from automated `mlog/` → `src/` mirroring.*
+#### M1: Mirror Sync Automation & PEP 604 Typing Modernization (Wave 2C)
+*Scheduled first so every subsequent milestone benefits from automated `mlog/` → `src/` mirroring.*
 
 - **Deliverables**:
   - Add `tools/sync_src_mirror.py` with `--check` mode for CI and `--write` mode for local synchronization.
@@ -41,7 +41,7 @@ Every milestone in this roadmap adheres strictly to these project invariants:
   - `ruff check .` and `isort --check-only .` pass with zero errors and no `UP007`/`UP045` suppression.
   - `100%` byte-identical MLOG output across all benchmarks and corpus files; `--fast` and `--jvm` pass with `0` skips.
 
-#### PR 2: Modularize Remaining High-LOC Modules (Wave 2A.2+)
+#### M2: Modularize Remaining High-LOC Modules (Wave 2A.2+)
 - **Deliverables**:
   - Split `mlog/content_dataflow.py` (`7,873` LOC) into cohesive internal modules by responsibility (abstract value lattice, intra-module flow engine, call graph & Tarjan SCC fixpoint, cross-module import/symbol resolution).
   - Split `mlog/decompiler/structurer.py` (`1,882` LOC) into focused internal helpers (dominance & loop discovery, structured region builders for `if`/`elif`/`else`/`while`, unstructured fallback emitter).
@@ -50,7 +50,7 @@ Every milestone in this roadmap adheres strictly to these project invariants:
   - Zero behavior change; `100%` byte-identical MLOG hashes on all 20 benchmarks + 32 corpus files.
   - Full `--fast` and `--jvm` test suites pass with `0` skips.
 
-#### PR 3: Package-Wide `mypy` Cleanup & CI Typing Gate (Wave 2B)
+#### M3: Package-Wide `mypy` Cleanup & CI Typing Gate (Wave 2B)
 - **Deliverables**:
   - Resolve all static typing errors across `mlog/` (and hand-maintained `.pyi` stubs).
   - Add a mandatory `mypy mlog` gate to the `lint` job in `.github/workflows/ci.yml` (verified on CI Linux Python 3.13).
@@ -62,7 +62,7 @@ Every milestone in this roadmap adheres strictly to these project invariants:
 
 ### Beat 2 — In-Game Typed Arrays, `mlog.beta` Promotion & Lightweight DSL
 
-#### PR 4: Hardware-Honest In-Game Typed Arrays & `mlog.beta` Stabilization (ADR-007)
+#### M4: Hardware-Honest In-Game Typed Arrays & `mlog.beta` Stabilization (ADR-007)
 - **Deliverables**:
   - Author **ADR-007** (amending [ADR-005](adr/0005-p9-p12-hybrid-array-architecture.md)) documenting stable hybrid array promotion and hardware-honest in-game element typing.
   - Promote `LocalArray` and `BlockArray` directly into the top-level `mlog` namespace.
@@ -80,7 +80,7 @@ Every milestone in this roadmap adheres strictly to these project invariants:
   - Real JVM `v160.9` runtime tests verifying every supported in-game type on `LocalArray` and round-trip ID/color persistence on `BlockArray`.
   - Regression tests covering legacy `from mlog import Array` compatibility, `mlog.beta` alias parity, compile-time type mismatch diagnostics, and `mypy` stub verification.
 
-#### PR 5: Lightweight Zero-Overhead DSL Ergonomics
+#### M5: Lightweight Zero-Overhead DSL Ergonomics
 - **Deliverables**:
   - **`IntFlag` (`from enum import IntFlag`)**: compile-time bitmask flags supporting bitwise composition (`|`, `&`, `~`, `^`) and `auto()` powers of two, constant-folded with zero runtime overhead.
   - **Compile-Time Constant `tuple` (`ConstTable`)**: read-only module/local constant tuples (e.g., `ORES = (items.copper, items.lead, items.titanium)`) supporting unrolled `for ore in ORES:` loops and constant-folded indexing `ORES[k]` with zero register initialization cost.
@@ -93,14 +93,14 @@ Every milestone in this roadmap adheres strictly to these project invariants:
 
 ### Beat 3 — Mindustry Ecosystem & Developer Experience
 
-#### PR 6: Unified `mlog check` Command
+#### M6: Unified `mlog check` Command
 - **Deliverables**:
   - Add `mlog check <path>` combining compilation validation, `validate_content` / `validate_project`, and Mindustry processor resource budgets (`1,000` instructions, `500` jumps, `64-byte` UTF-8 link names).
   - Support `--strict`, `--cache`, and `--format text|json|sarif` (SARIF 2.1.0 for GitHub Code Scanning & CI annotations) with documented exit codes.
 - **Acceptance Criteria**:
   - Unit tests verifying text, JSON, and SARIF 2.1.0 outputs, cache reuse, threshold exit codes, and multi-file directory checks.
 
-#### PR 7: `mlog run` — Real JVM Execution & Debug CLI
+#### M7: `mlog run` — Real JVM Execution & Debug CLI
 - **Deliverables**:
   - Add `mlog run <file.py|file.mlog>` powered by the existing real Mindustry JVM harness (`tools/harness` + `mindustry_discovery.py`) for 100% authentic game semantics.
   - Support `--ticks`, `--ipt`, `--watch-vars`, `--dump-vars`, `textBuffer` / `draw` command output, and machine-readable `--format json` execution traces.
@@ -108,7 +108,7 @@ Every milestone in this roadmap adheres strictly to these project invariants:
 - **Acceptance Criteria**:
   - End-to-end JVM tests covering both `.py` and `.mlog` inputs, tick limits, variable inspection, and graceful error reporting when JVM discovery fails.
 
-#### PR 8: Pure-Python `.msch` & Base64 Schematic Exporter
+#### M8: Pure-Python `.msch` & Base64 Schematic Exporter
 - **Deliverables**:
   - Add `mlog/schematic.py` implemented purely with Python stdlib (`zlib`, `struct`, `base64` — zero external dependencies) to encode/decode Mindustry `.msch` binary files and clipboard-ready Base64 schematic strings.
   - Support single-processor schematics (`micro-processor`, `logic-processor`, `hyper-processor`, `world-processor`) with automatic tile layout of linked blocks inferred from the compiled program (`cell1`, `bank1`, `message1`, `display1`, `switch1`, etc.).
