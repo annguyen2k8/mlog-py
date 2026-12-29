@@ -40,7 +40,7 @@ import ast
 import dataclasses
 import re
 from collections.abc import Collection
-from typing import Any, Optional
+from typing import Any
 
 from mlog import compile_py, decompile
 from mlog.mindustry_validator import (
@@ -86,8 +86,8 @@ class ObservableSnapshot:
     messages: tuple[tuple[str, str], ...]
     displays: tuple[tuple[str, tuple[tuple[str, int], ...]], ...]
     graphics_buffer_size: int
-    bound_unit: Optional[str]
-    halted: Optional[bool]
+    bound_unit: str | None
+    halted: bool | None
 
     @classmethod
     def from_run_result(
@@ -149,7 +149,7 @@ class TracePoint:
     ticks: int
     ipt: int
     snapshot: ObservableSnapshot
-    pc: Optional[int] = None
+    pc: int | None = None
 
 
 @dataclasses.dataclass
@@ -169,7 +169,7 @@ class ExecutionTrace:
     def observable_checkpoints(self) -> list[TracePoint]:
         """Return stuttering-reduced trace points where observable state changed."""
         checkpoints: list[TracePoint] = []
-        last_sig: Optional[tuple] = None
+        last_sig: tuple | None = None
         for pt in self.points:
             sig = pt.snapshot.state_signature()
             if sig != last_sig:
@@ -180,7 +180,7 @@ class ExecutionTrace:
     def io_checkpoints(self) -> list[TracePoint]:
         """Return trace points where memory, text buffer, messages, displays, or unit changed."""
         checkpoints: list[TracePoint] = []
-        last_sig: Optional[tuple] = None
+        last_sig: tuple | None = None
         for pt in self.points:
             sig = pt.snapshot.io_signature()
             if sig != last_sig:

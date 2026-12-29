@@ -13,7 +13,6 @@ Inspects the official Mindustry source tree to extract exact definitions for:
 
 import os
 import re
-from typing import Optional
 
 
 def strip_java_comments(text: str) -> str:
@@ -26,7 +25,7 @@ def strip_java_comments(text: str) -> str:
     return re.sub(pattern, replace, text, flags=re.DOTALL)
 
 
-def parse_enum_constants(text: str, enum_name: str) -> list[tuple[str, Optional[str]]]:
+def parse_enum_constants(text: str, enum_name: str) -> list[tuple[str, str | None]]:
     """Parse enum constants before the first ';' honoring nested parentheses."""
     text = strip_java_comments(text)
     pattern = rf'enum\s+{enum_name}\s*\{{'

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Optional, Union
+from typing import TYPE_CHECKING, Any
 
 from .content_dataflow import (
     ContentInferenceRecord,
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     )
 
 
-def _flatten_steps(root: Optional[ExplanationStep]) -> tuple[ExplanationStep, ...]:
+def _flatten_steps(root: ExplanationStep | None) -> tuple[ExplanationStep, ...]:
     """Flatten a causal provenance DAG in deterministic origin-to-sink order."""
     if root is None:
         return ()
@@ -181,7 +181,7 @@ class AnalysisTrace:
             "diagnostic_explanations": [diag.to_dict() for diag in self.diagnostic_explanations],
         }
 
-    def to_json(self, indent: Optional[int] = 2) -> str:
+    def to_json(self, indent: int | None = 2) -> str:
         """Serialize the analysis trace to JSON."""
         return json.dumps(self.to_dict(), indent=indent)
 
@@ -343,14 +343,7 @@ def _match_inferences_for_diagnostic(
 
 def explain_diagnostic(
     diagnostic: ContentDiagnostic,
-    report: Optional[
-        Union[
-            ContentValidationReport,
-            ProjectValidationReport,
-            ContentDependencyReport,
-            ProjectContentReport,
-        ]
-    ] = None,
+    report: ContentValidationReport | ProjectValidationReport | ContentDependencyReport | ProjectContentReport | None = None,
 ) -> DiagnosticExplanation:
     """Explain why *diagnostic* was emitted and link it to inference provenance."""
     records: Sequence[ContentInferenceRecord] = diagnostic.inference_records
@@ -390,12 +383,7 @@ def explain_diagnostic(
 
 
 def build_analysis_trace(
-    report: Union[
-        ContentDependencyReport,
-        ProjectContentReport,
-        ContentValidationReport,
-        ProjectValidationReport,
-    ],
+    report: ContentDependencyReport | ProjectContentReport | ContentValidationReport | ProjectValidationReport,
 ) -> AnalysisTrace:
     """Build an :class:`AnalysisTrace` from an existing analyzer or validator report."""
     # Import locally to avoid circular imports at module load time while

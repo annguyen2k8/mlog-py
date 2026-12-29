@@ -2,7 +2,7 @@
 
 import re
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any
 
 from .errors import CompileError, SourceLocation
 
@@ -27,7 +27,7 @@ class LocalArraySymbol:
     name: str
     size: int
     dtype: str = "int"
-    default: Optional[Any] = None
+    default: Any | None = None
 
 
 class MemoryBlockAllocator:
@@ -50,7 +50,7 @@ class MemoryBlockAllocator:
         self.local_arrays: dict[str, LocalArraySymbol] = {}
 
     @classmethod
-    def get_block_capacity(cls, block: str) -> Optional[int]:
+    def get_block_capacity(cls, block: str) -> int | None:
         """Return the maximum slot capacity for a given memory block name, or None if invalid."""
         b = block.lower()
         if re.match(r"^cell\d*$", b):
@@ -65,7 +65,7 @@ class MemoryBlockAllocator:
         block: str,
         size: int,
         dtype: str = "int",
-        loc: Optional[SourceLocation] = None,
+        loc: SourceLocation | None = None,
     ) -> ArraySymbol:
         """Statically allocate a contiguous array region on the given memory block."""
         if name in self.arrays:
@@ -120,7 +120,7 @@ class MemoryBlockAllocator:
         block: str,
         size: int,
         dtype: str = "int",
-        loc: Optional[SourceLocation] = None,
+        loc: SourceLocation | None = None,
     ) -> ArraySymbol:
         """Statically allocate a contiguous array region for a beta.BlockArray on the given memory block."""
         if name in self.arrays or name in self.local_arrays:
@@ -170,7 +170,7 @@ class MemoryBlockAllocator:
         self.arrays[name] = symbol
         return symbol
 
-    def get_array(self, name: str) -> Optional[ArraySymbol]:
+    def get_array(self, name: str) -> ArraySymbol | None:
         """Retrieve ArraySymbol by name, or None if not found."""
         return self.arrays.get(name)
 
@@ -183,8 +183,8 @@ class MemoryBlockAllocator:
         name: str,
         size: int,
         dtype: str = "int",
-        default: Optional[Any] = None,
-        loc: Optional[SourceLocation] = None,
+        default: Any | None = None,
+        loc: SourceLocation | None = None,
     ) -> LocalArraySymbol:
         """Statically allocate an in-register LocalArray."""
         if name in self.arrays or name in self.local_arrays:
@@ -217,7 +217,7 @@ class MemoryBlockAllocator:
         self.local_arrays[name] = symbol
         return symbol
 
-    def get_local_array(self, name: str) -> Optional[LocalArraySymbol]:
+    def get_local_array(self, name: str) -> LocalArraySymbol | None:
         """Retrieve LocalArraySymbol by name, or None if not found."""
         return self.local_arrays.get(name)
 

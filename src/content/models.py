@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Optional
 
 
 class ContentType(str, Enum):
@@ -63,9 +62,9 @@ class ContentDef:
     name: str
     content_type: ContentType
     localized_name: str
-    description: Optional[str] = None
-    mlog_token: Optional[str] = None
-    logic_id: Optional[int] = None
+    description: str | None = None
+    mlog_token: str | None = None
+    logic_id: int | None = None
     hidden: bool = False
     planets: tuple[str, ...] = ()
 
@@ -105,7 +104,7 @@ class LiquidDef(ContentDef):
     boil_point: float = 2.0
     is_gas: bool = False
     coolant: bool = True
-    effect: Optional[str] = None
+    effect: str | None = None
     always_unlocked: bool = False
 
 
@@ -226,11 +225,11 @@ class SectorDef(ContentDef):
 class PlanetDef(ContentDef):
     """Static definition of a Mindustry planet (``mindustry.type.Planet``)."""
 
-    parent: Optional[str] = None
+    parent: str | None = None
     radius: float = 1.0
     accessible: bool = True
     visible: bool = True
-    default_core: Optional[str] = None
+    default_core: str | None = None
     start_sector: int = 0
     always_unlocked: bool = False
 
@@ -241,7 +240,7 @@ class WeatherDef(ContentDef):
 
     weather_class: str = "Weather"
     duration: float = 0.0
-    status: Optional[str] = None
+    status: str | None = None
 
 
 @dataclass(frozen=True)

@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Optional
 
 from ..content import ContentDef, ContentType, content, normalize_content_attr
 
@@ -21,7 +20,7 @@ _CONTENT_COLLECTION_NAMES: tuple[str, ...] = (
     "teams",
 )
 
-_TOKEN_INDEX: Optional[dict[str, tuple[ContentDef, ...]]] = None
+_TOKEN_INDEX: dict[str, tuple[ContentDef, ...]] | None = None
 
 
 def is_content_aware_render() -> bool:
@@ -234,7 +233,7 @@ def _get_token_index() -> dict[str, tuple[ContentDef, ...]]:
     return _TOKEN_INDEX
 
 
-def _canonical_content_path(cdef: ContentDef) -> Optional[str]:
+def _canonical_content_path(cdef: ContentDef) -> str | None:
     """Compute and verify the canonical ``content.*`` attribute path for *cdef*."""
     attr = normalize_content_attr(cdef.name)
     ct = cdef.content_type
@@ -279,8 +278,8 @@ def _canonical_content_path(cdef: ContentDef) -> Optional[str]:
 def resolve_content_token_expr(
     token: str,
     *,
-    allowed_types: Optional[tuple[ContentType, ...]] = None,
-) -> Optional[str]:
+    allowed_types: tuple[ContentType, ...] | None = None,
+) -> str | None:
     """Resolve a bare ``@`` mlog token to a ``content.*`` expression if unambiguous.
 
     Returns ``None`` for unknown tokens, ambiguous tokens (multiple matches),
@@ -301,7 +300,7 @@ def resolve_content_token_expr(
     return _canonical_content_path(matches[0])
 
 
-def resolve_registry_var_to_content_expr(name: str) -> Optional[str]:
+def resolve_registry_var_to_content_expr(name: str) -> str | None:
     """Convert a legacy registry expression like ``Items.copper`` to ``content.items.copper``."""
     if "." not in name:
         return None
@@ -345,8 +344,8 @@ _CONFIG_TYPES: tuple[ContentType, ...] = (
 def allowed_content_types_for_arg(
     opcode: str,
     arg_idx: int,
-    args: Optional[tuple[str, ...]] = None,
-) -> Optional[tuple[ContentType, ...]]:
+    args: tuple[str, ...] | None = None,
+) -> tuple[ContentType, ...] | None:
     """Return allowed ContentTypes for an mlog instruction argument, or () if none."""
     if opcode == "sensor":
         return _SENSOR_TYPES if arg_idx == 2 else ()
@@ -433,7 +432,7 @@ def allowed_content_types_for_call_arg(
     func_name: str,
     arg_idx: int,
     total_args: int,
-) -> Optional[tuple[ContentType, ...]]:
+) -> tuple[ContentType, ...] | None:
     """Return allowed ContentTypes for a Python CallExpr argument, or () if none."""
     if func_name == "raw":
         return ()

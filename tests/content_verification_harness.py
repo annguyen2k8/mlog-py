@@ -16,7 +16,7 @@ from __future__ import annotations
 import random
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from mlog import (
     AnalysisCache,
@@ -35,7 +35,7 @@ from mlog import (
 )
 
 
-def normalize_call_graph(cg: Optional[CallGraph]) -> Optional[dict[str, Any]]:
+def normalize_call_graph(cg: CallGraph | None) -> dict[str, Any] | None:
     """Normalize a CallGraph into a deterministic JSON-comparable dict."""
     if cg is None:
         return None
@@ -73,7 +73,7 @@ def normalize_call_graph(cg: Optional[CallGraph]) -> Optional[dict[str, Any]]:
     }
 
 
-def _normalize_step_dag(step: Optional[ExplanationStep]) -> Optional[dict[str, Any]]:
+def _normalize_step_dag(step: ExplanationStep | None) -> dict[str, Any] | None:
     """Normalize an ExplanationStep DAG preserving exact parent-child topology."""
     if step is None:
         return None
@@ -177,8 +177,8 @@ def verify_differential_step(
     mem_cache: AnalysisCache,
     json_cache_dir: Path,
     sqlite_cache_dir: Path,
-    json_cache: Optional[AnalysisCache] = None,
-    sqlite_cache: Optional[AnalysisCache] = None,
+    json_cache: AnalysisCache | None = None,
+    sqlite_cache: AnalysisCache | None = None,
 ) -> tuple[ProjectContentReport, ProjectValidationReport]:
     """Compare uncached full analysis/validation against memory, JSON, and SQLite caches."""
     full_a = analyze_project(root, options=options)

@@ -4,7 +4,6 @@ import ast
 import difflib
 import math
 from collections.abc import Callable
-from typing import Optional, Union
 
 from ._compiler_arrays import (
     _is_block_array_constructor,
@@ -121,7 +120,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
         self._label_counter = 0
         self._loop_stack: list[tuple[str, str]] = []  # (start_label, end_label)
         self.functions: dict = {}  # name -> ast.FunctionDef
-        self._current_function: Optional[str] = None
+        self._current_function: str | None = None
         self._current_param_names: set[str] = set()
         self.allocator = MemoryBlockAllocator()
         self._pre_allocated_arrays: set[str] = set()
@@ -134,7 +133,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
         self.content_module_aliases: set[str] = set()
         self.content_collection_aliases: dict = {}
 
-    def _array_constructor_kind(self, func_node: ast.AST) -> Optional[str]:
+    def _array_constructor_kind(self, func_node: ast.AST) -> str | None:
         """Return 'beta', 'legacy', 'local', 'block', or None if func_node is not an Array constructor."""
         if type(func_node) is ast.Subscript:
             func_node = func_node.value
@@ -279,7 +278,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
             stack.extend(ast.iter_child_nodes(node))
         return False
 
-    def new_temp(self, loc: Optional[SourceLocation] = None) -> str:
+    def new_temp(self, loc: SourceLocation | None = None) -> str:
         """Allocate a new deterministic temporary variable name."""
         idx = self._temp_counter
         self._temp_counter = idx + 1
@@ -343,9 +342,9 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
     def format_constant(
         self,
         val: object,
-        loc: Optional[SourceLocation],
+        loc: SourceLocation | None,
         is_negated: bool = False,
-        error_node: Optional[ast.AST] = None,
+        error_node: ast.AST | None = None,
     ) -> str:
         """Format a constant literal for mlog."""
         t = type(val)
@@ -410,7 +409,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
             raise CompileError(f"unsupported constant value: {val!r}", err_loc)
 
     def compile_expr(
-        self, expr: ast.expr, target_dest: Optional[str] = None, is_statement: bool = False
+        self, expr: ast.expr, target_dest: str | None = None, is_statement: bool = False
     ) -> str:
         """Compile an expression, optionally writing result directly to target_dest.
         Returns the variable name or literal string holding the result.
@@ -755,7 +754,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
 
         self.error(f"unsupported expression type: {t.__name__}", expr)
 
-    def compile_if_exp(self, node: ast.IfExp, target_dest: Optional[str] = None) -> str:
+    def compile_if_exp(self, node: ast.IfExp, target_dest: str | None = None) -> str:
         """Compile a Python ternary expression (a if cond else b).
 
         If condition and both branches are pure expressions without side effects,
@@ -829,7 +828,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
 
         return dest
 
-    def _resolve_content_def(self, node: ast.AST) -> Optional[ContentDef]:
+    def _resolve_content_def(self, node: ast.AST) -> ContentDef | None:
         """Resolve an AST node to a static ContentDef if it is a content reference."""
         if not isinstance(node, ast.Attribute):
             return None
@@ -880,7 +879,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
         allowed_types: tuple[ContentType, ...],
         context: str,
         is_ident: bool = True,
-    ) -> Union[str, RawValue]:
+    ) -> str | RawValue:
         """Resolve a ContentDef argument with type checking or fall back to format_intrinsic_arg."""
         cdef = self._resolve_content_def(node)
         if cdef is not None:
@@ -1021,7 +1020,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
 
         return "0"
 
-    def compile_unpacking_assignment(self, node: ast.Assign, target: Union[ast.Tuple, ast.List]) -> None:
+    def compile_unpacking_assignment(self, node: ast.Assign, target: ast.Tuple | ast.List) -> None:
         loc = self.loc(node)
         call = node.value
         assert isinstance(call, ast.Call)
@@ -1733,8 +1732,8 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
         cmp_cls: type[ast.cmpop],
         left_val: str,
         right_val: str,
-        true_label: Optional[str],
-        false_label: Optional[str],
+        true_label: str | None,
+        false_label: str | None,
         loc: SourceLocation,
         *,
         error_node: ast.AST,
@@ -1908,8 +1907,8 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
     def _compile_chained_compare_condition(
         self,
         node: ast.Compare,
-        true_label: Optional[str] = None,
-        false_label: Optional[str] = None,
+        true_label: str | None = None,
+        false_label: str | None = None,
     ) -> None:
         """Lower a chained comparison (e0 op0 e1 op1 ... en) with exact Python semantics.
 
@@ -1988,8 +1987,8 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
     def compile_condition(
         self,
         test: ast.expr,
-        true_label: Optional[str] = None,
-        false_label: Optional[str] = None,
+        true_label: str | None = None,
+        false_label: str | None = None,
     ):
         """Compile a boolean condition for control flow with strict short-circuiting."""
         tt = type(test)
@@ -2192,7 +2191,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
         else:
             self.instructions.append(IRLabel(name=else_label, loc=loc))
 
-    def _pure_expr_cost(self, node: ast.expr) -> Optional[int]:
+    def _pure_expr_cost(self, node: ast.expr) -> int | None:
         """Estimate instruction count of a pure, side-effect-free expression.
 
         Returns ``None`` if the expression may have side effects, performs I/O,
@@ -2255,7 +2254,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
 
     def _condition_rotation_cost(
         self, test: ast.expr, negated: bool = False
-    ) -> Optional[int]:
+    ) -> int | None:
         """Return extra static instruction cost of rotating ``while <test>:``, or ``None``.
 
         Returns ``None`` when rotation would duplicate side-effecting / call
@@ -2310,9 +2309,9 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
         prefix: str,
         body: list[ast.stmt],
         orelse: list[ast.stmt],
-        emit_guard: Optional[Callable[[str, str], None]] = None,
-        emit_latch_update: Optional[Callable[[], None]] = None,
-        emit_latch_branch: Optional[Callable[[str, str], None]] = None,
+        emit_guard: Callable[[str, str], None] | None = None,
+        emit_latch_update: Callable[[], None] | None = None,
+        emit_latch_branch: Callable[[str, str], None] | None = None,
         rotate: bool = False,
         guaranteed_entry: bool = False,
     ) -> None:

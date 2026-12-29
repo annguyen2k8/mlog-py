@@ -2,7 +2,6 @@
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Optional
 
 from ..errors import SourceLocation
 
@@ -28,7 +27,7 @@ class MlogInstruction:
         return self.opcode == "jump"
 
     @property
-    def jump_target(self) -> Optional[int]:
+    def jump_target(self) -> int | None:
         """Destination address if this is a jump instruction, else None."""
         if not self.is_jump or not self.args:
             return None
@@ -38,14 +37,14 @@ class MlogInstruction:
             return None
 
     @property
-    def jump_condition(self) -> Optional[str]:
+    def jump_condition(self) -> str | None:
         """Condition operation if this is a jump, else None."""
         if not self.is_jump or len(self.args) < 2:
             return None
         return self.args[1]
 
     @property
-    def jump_operands(self) -> Optional[tuple[str, str]]:
+    def jump_operands(self) -> tuple[str, str] | None:
         """Operands (a, b) for comparison if this is a jump, else None."""
         if not self.is_jump or len(self.args) < 4:
             return None
@@ -72,7 +71,7 @@ class MlogInstruction:
         return self.is_jump and not self.is_unconditional_jump
 
     @property
-    def jump_type(self) -> Optional[JumpType]:
+    def jump_type(self) -> JumpType | None:
         """JumpType enum if this is a jump, else None."""
         if not self.is_jump:
             return None

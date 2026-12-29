@@ -34,7 +34,7 @@ import sys
 import time
 import tracemalloc
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -777,7 +777,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
     assert _default_optimize_is_false(), "compile_py default optimize must remain False"
 
     # Measure JVM cold-start once separately if --jvm is enabled.
-    jvm_cold_ms: Optional[float] = None
+    jvm_cold_ms: float | None = None
     if args.jvm:
         from mlog.mindustry_validator import run_with_mindustry
         t0 = time.perf_counter()

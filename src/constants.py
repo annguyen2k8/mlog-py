@@ -5,7 +5,6 @@ resolving user-defined IntEnums into literal values with zero runtime overhead.
 """
 
 import ast
-from typing import Optional
 
 from .errors import CompileError, SourceLocation
 from .parser import get_loc
@@ -28,7 +27,7 @@ class NamedConstantRegistry:
         self._locations: dict[str, SourceLocation] = {}
 
     def register_namespace(
-        self, name: str, members: dict[str, int], loc: Optional[SourceLocation] = None
+        self, name: str, members: dict[str, int], loc: SourceLocation | None = None
     ) -> None:
         """Register a new named constant namespace with its members."""
         self._namespaces[name] = dict(members)
@@ -44,7 +43,7 @@ class NamedConstantRegistry:
         ns = self._namespaces.get(namespace)
         return ns is not None and member in ns
 
-    def get_value(self, namespace: str, member: str) -> Optional[int]:
+    def get_value(self, namespace: str, member: str) -> int | None:
         """Get the integer value for a namespace member, or None if not found."""
         ns = self._namespaces.get(namespace)
         if ns is None:
@@ -60,7 +59,7 @@ class NamedConstantRegistry:
         """Get the set of all registered namespace names."""
         return set(self._namespaces.keys())
 
-    def get_location(self, namespace: str) -> Optional[SourceLocation]:
+    def get_location(self, namespace: str) -> SourceLocation | None:
         """Get the source location where the namespace was defined."""
         return self._locations.get(namespace)
 
@@ -198,7 +197,7 @@ def eval_const_int_expr(
 def extract_int_enums(
     tree: ast.Module,
     filename: str,
-    registry: Optional[NamedConstantRegistry] = None,
+    registry: NamedConstantRegistry | None = None,
 ) -> NamedConstantRegistry:
     """Scan top-level ClassDefs in an AST Module and register valid IntEnum definitions."""
     if registry is None:

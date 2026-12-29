@@ -1,5 +1,5 @@
 from collections.abc import Iterator
-from typing import Any, Generic, Optional, TypeVar, Union, overload
+from typing import Any, Generic, TypeVar, overload
 
 _T = TypeVar("_T")
 
@@ -9,15 +9,15 @@ class LocalArray(Generic[_T]):
     def __init__(
         self,
         size: int,
-        default: Optional[_T] = None,
-        dtype: Optional[Union[type, str]] = None,
+        default: _T | None = None,
+        dtype: type | str | None = None,
     ) -> None: ...
     @property
     def size(self) -> int: ...
     @property
     def capacity(self) -> int: ...
     @property
-    def dtype(self) -> Optional[Union[type, str]]: ...
+    def dtype(self) -> type | str | None: ...
     def __len__(self) -> int: ...
     def __getitem__(self, index: int) -> _T: ...
     def __setitem__(self, index: int, value: _T) -> None: ...
@@ -34,7 +34,7 @@ class BlockArray(Generic[_T]):
         self,
         block: str,
         size: int,
-        dtype: Optional[Union[type, str]] = None,
+        dtype: type | str | None = None,
     ) -> None: ...
     @property
     def block(self) -> str: ...
@@ -43,7 +43,7 @@ class BlockArray(Generic[_T]):
     @property
     def capacity(self) -> int: ...
     @property
-    def dtype(self) -> Optional[Union[type, str]]: ...
+    def dtype(self) -> type | str | None: ...
     def __len__(self) -> int: ...
     def __getitem__(self, index: int) -> _T: ...
     def __setitem__(self, index: int, value: _T) -> None: ...
@@ -57,15 +57,15 @@ class _SpecializedArray(Generic[_T]):
     def __call__(
         self,
         size: int,
-        default: Optional[_T] = None,
-        dtype: Optional[Union[type, str]] = None,
+        default: _T | None = None,
+        dtype: type | str | None = None,
     ) -> LocalArray[_T]: ...
     @overload
     def __call__(
         self,
         block: str,
         size: int,
-        dtype: Optional[Union[type, str]] = None,
+        dtype: type | str | None = None,
     ) -> BlockArray[_T]: ...
     @overload
     def __call__(
@@ -73,8 +73,8 @@ class _SpecializedArray(Generic[_T]):
         *,
         size: int,
         block: None = None,
-        default: Optional[_T] = None,
-        dtype: Optional[Union[type, str]] = None,
+        default: _T | None = None,
+        dtype: type | str | None = None,
     ) -> LocalArray[_T]: ...
     @overload
     def __call__(
@@ -82,17 +82,17 @@ class _SpecializedArray(Generic[_T]):
         *,
         size: int,
         block: str,
-        dtype: Optional[Union[type, str]] = None,
+        dtype: type | str | None = None,
     ) -> BlockArray[_T]: ...
     @overload
     def __call__(
         self,
         *,
         size: int,
-        block: Optional[str] = None,
+        block: str | None = None,
         default: None = None,
-        dtype: Optional[Union[type, str]] = None,
-    ) -> Union[LocalArray[_T], BlockArray[_T]]: ...
+        dtype: type | str | None = None,
+    ) -> LocalArray[_T] | BlockArray[_T]: ...
 
 class _ArrayFactory:
     """Unified Array factory for mlog.beta."""
@@ -104,7 +104,7 @@ class _ArrayFactory:
         self,
         size: int,
         default: _T,
-        dtype: Optional[Union[type, str]] = None,
+        dtype: type | str | None = None,
     ) -> LocalArray[_T]: ...
     @overload
     def __call__(
@@ -119,7 +119,7 @@ class _ArrayFactory:
         self,
         size: int,
         default: None = None,
-        dtype: Optional[Union[type, str]] = None,
+        dtype: type | str | None = None,
     ) -> LocalArray[Any]: ...
     # Positional BlockArray
     @overload
@@ -134,7 +134,7 @@ class _ArrayFactory:
         self,
         block: str,
         size: int,
-        dtype: Optional[str] = None,
+        dtype: str | None = None,
     ) -> BlockArray[Any]: ...
     # Keyword LocalArray (block omitted or None)
     @overload
@@ -144,7 +144,7 @@ class _ArrayFactory:
         size: int,
         block: None = None,
         default: _T,
-        dtype: Optional[Union[type, str]] = None,
+        dtype: type | str | None = None,
     ) -> LocalArray[_T]: ...
     @overload
     def __call__(
@@ -162,7 +162,7 @@ class _ArrayFactory:
         size: int,
         block: None = None,
         default: None = None,
-        dtype: Optional[Union[type, str]] = None,
+        dtype: type | str | None = None,
     ) -> LocalArray[Any]: ...
     # Keyword BlockArray
     @overload
@@ -179,7 +179,7 @@ class _ArrayFactory:
         *,
         size: int,
         block: str,
-        dtype: Optional[str] = None,
+        dtype: str | None = None,
     ) -> BlockArray[Any]: ...
     # Keyword dynamic optional block
     @overload
@@ -187,28 +187,28 @@ class _ArrayFactory:
         self,
         *,
         size: int,
-        block: Optional[str] = None,
+        block: str | None = None,
         default: _T,
-        dtype: Optional[Union[type, str]] = None,
-    ) -> Union[LocalArray[_T], BlockArray[_T]]: ...
+        dtype: type | str | None = None,
+    ) -> LocalArray[_T] | BlockArray[_T]: ...
     @overload
     def __call__(
         self,
         *,
         size: int,
-        block: Optional[str] = None,
+        block: str | None = None,
         default: None = None,
         dtype: type[_T],
-    ) -> Union[LocalArray[_T], BlockArray[_T]]: ...
+    ) -> LocalArray[_T] | BlockArray[_T]: ...
     @overload
     def __call__(
         self,
         *,
         size: int,
-        block: Optional[str] = None,
+        block: str | None = None,
         default: None = None,
-        dtype: Optional[str] = None,
-    ) -> Union[LocalArray[Any], BlockArray[Any]]: ...
+        dtype: str | None = None,
+    ) -> LocalArray[Any] | BlockArray[Any]: ...
 
 Array: _ArrayFactory
 

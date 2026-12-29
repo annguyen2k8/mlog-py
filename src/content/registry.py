@@ -7,9 +7,7 @@ from collections.abc import Callable, Iterator, Sequence
 from typing import (
     Any,
     Generic,
-    Optional,
     TypeVar,
-    Union,
 )
 
 from .data import (
@@ -68,7 +66,7 @@ class ContentCollection(Generic[T]):
     def __init__(
         self,
         items: Sequence[T],
-        content_type: Optional[ContentType] = None,
+        content_type: ContentType | None = None,
         default_exclude_hidden: bool = False,
     ) -> None:
         self._items: tuple[T, ...] = tuple(items)
@@ -114,7 +112,7 @@ class ContentCollection(Generic[T]):
         label = self._content_type.value if self._content_type else "content"
         return f"<ContentCollection[{label}] count={len(self)}>"
 
-    def get(self, key: str, default: Optional[T] = None) -> Optional[T]:
+    def get(self, key: str, default: T | None = None) -> T | None:
         """Look up content by internal name, snake_case attribute name, or mlog token."""
         if not isinstance(key, str):
             return default
@@ -154,11 +152,11 @@ class ContentCollection(Generic[T]):
             raise AttributeError(f"No {label} named {name!r}")
         return found
 
-    def by_token(self, token: str) -> Optional[T]:
+    def by_token(self, token: str) -> T | None:
         """Look up content by exact mlog token (e.g. '@copper', '@status-burning')."""
         return self._by_token.get(token)
 
-    def by_logic_id(self, logic_id: int) -> Optional[T]:
+    def by_logic_id(self, logic_id: int) -> T | None:
         """Look up content by its Mindustry logic lookup ID."""
         return self._by_logic_id.get(logic_id)
 
@@ -232,7 +230,7 @@ class BlockCollection(ContentCollection[BlockDef]):
             env_items, content_type=ContentType.BLOCK, default_exclude_hidden=False
         )
 
-    def by_category(self, category: Union[BlockCategory, str]) -> ContentCollection[BlockDef]:
+    def by_category(self, category: BlockCategory | str) -> ContentCollection[BlockDef]:
         """Return blocks belonging to ``category``."""
         cat = category if isinstance(category, BlockCategory) else BlockCategory(category.lower())
         return self._by_cat[cat]
@@ -332,7 +330,7 @@ class UnitCollection(ContentCollection[UnitDef]):
             return self._items
         return self._playable
 
-    def by_category(self, category: Union[UnitCategory, str]) -> ContentCollection[UnitDef]:
+    def by_category(self, category: UnitCategory | str) -> ContentCollection[UnitDef]:
         """Return units belonging to ``category`` (ground, air, naval)."""
         cat = category if isinstance(category, UnitCategory) else UnitCategory(category.lower())
         return self._by_cat[cat]
@@ -682,7 +680,7 @@ class ContentDatabase:
             self.unit_stances,
         )
 
-    def collection(self, content_type: Union[ContentType, str]) -> ContentCollection[Any]:
+    def collection(self, content_type: ContentType | str) -> ContentCollection[Any]:
         """Return the collection for a given ``ContentType``."""
         ct = content_type if isinstance(content_type, ContentType) else ContentType(content_type)
         return self._collections[ct]
@@ -690,8 +688,8 @@ class ContentDatabase:
     def get(
         self,
         name: str,
-        content_type: Optional[Union[ContentType, str]] = None,
-    ) -> Optional[ContentDef]:
+        content_type: ContentType | str | None = None,
+    ) -> ContentDef | None:
         """Look up any content item by name, attribute name, or mlog token."""
         if content_type is not None:
             return self.collection(content_type).get(name)
@@ -704,7 +702,7 @@ class ContentDatabase:
     def require(
         self,
         name: str,
-        content_type: Optional[Union[ContentType, str]] = None,
+        content_type: ContentType | str | None = None,
     ) -> ContentDef:
         """Look up any content item or raise ``UnknownContentError``."""
         found = self.get(name, content_type=content_type)
@@ -712,7 +710,7 @@ class ContentDatabase:
             raise UnknownContentError(f"Unknown Mindustry content: {name!r}")
         return found
 
-    def by_token(self, token: str) -> Optional[ContentDef]:
+    def by_token(self, token: str) -> ContentDef | None:
         """Resolve an mlog token (e.g. '@copper', '@duo', '@status-burning') to its ContentDef."""
         for col in self._lookup_order:
             found = col.by_token(token)
@@ -722,16 +720,16 @@ class ContentDatabase:
 
     def by_logic_id(
         self,
-        content_type: Union[ContentType, str],
+        content_type: ContentType | str,
         logic_id: int,
-    ) -> Optional[ContentDef]:
+    ) -> ContentDef | None:
         """Look up content by its Mindustry ``lookup`` instruction ID."""
         return self.collection(content_type).by_logic_id(logic_id)
 
     def search(
         self,
         query: str,
-        content_type: Optional[Union[ContentType, str]] = None,
+        content_type: ContentType | str | None = None,
         *,
         include_hidden: bool = False,
     ) -> tuple[ContentDef, ...]:
@@ -756,7 +754,7 @@ class ContentDatabase:
     # Relationship discovery
     # ------------------------------------------------------------------
 
-    def blocks_using_item(self, item: Union[str, ItemDef]) -> tuple[BlockDef, ...]:
+    def blocks_using_item(self, item: str | ItemDef) -> tuple[BlockDef, ...]:
         """Return all buildable blocks whose construction requirements include ``item``."""
         item_name = item.name if isinstance(item, ItemDef) else self.items.require(item).name
         return tuple(
@@ -765,31 +763,31 @@ class ContentDatabase:
             if any(req.item == item_name for req in b.requirements)
         )
 
-    def requirements_for(self, block: Union[str, BlockDef]) -> tuple[tuple[ItemDef, int], ...]:
+    def requirements_for(self, block: str | BlockDef) -> tuple[tuple[ItemDef, int], ...]:
         """Resolve a block's construction requirements into ``(ItemDef, amount)`` pairs."""
         blk = block if isinstance(block, BlockDef) else self.blocks.require(block)
         return tuple((self.items.require(req.item), req.amount) for req in blk.requirements)
 
-    def status_for_liquid(self, liquid: Union[str, LiquidDef]) -> Optional[StatusEffectDef]:
+    def status_for_liquid(self, liquid: str | LiquidDef) -> StatusEffectDef | None:
         """Return the ``StatusEffectDef`` applied by a liquid, if any."""
         liq = liquid if isinstance(liquid, LiquidDef) else self.liquids.require(liquid)
         if liq.effect is None:
             return None
         return self.status_effects.get(liq.effect)
 
-    def liquids_causing_status(self, status: Union[str, StatusEffectDef]) -> tuple[LiquidDef, ...]:
+    def liquids_causing_status(self, status: str | StatusEffectDef) -> tuple[LiquidDef, ...]:
         """Return all liquids that apply the given status effect."""
         st_name = status.name if isinstance(status, StatusEffectDef) else self.status_effects.require(status).name
         return tuple(liq for liq in self.liquids if liq.effect == st_name)
 
-    def status_for_weather(self, weather: Union[str, WeatherDef]) -> Optional[StatusEffectDef]:
+    def status_for_weather(self, weather: str | WeatherDef) -> StatusEffectDef | None:
         """Return the ``StatusEffectDef`` applied by a weather type, if any."""
         w = weather if isinstance(weather, WeatherDef) else self.weathers.require(weather)
         if w.status is None:
             return None
         return self.status_effects.get(w.status)
 
-    def status_opposites(self, status: Union[str, StatusEffectDef]) -> tuple[StatusEffectDef, ...]:
+    def status_opposites(self, status: str | StatusEffectDef) -> tuple[StatusEffectDef, ...]:
         """Return status effects that are opposites of ``status``."""
         st = status if isinstance(status, StatusEffectDef) else self.status_effects.require(status)
         return tuple(
@@ -798,7 +796,7 @@ class ContentDatabase:
             if (resolved := self.status_effects.get(name)) is not None
         )
 
-    def status_affinities(self, status: Union[str, StatusEffectDef]) -> tuple[StatusEffectDef, ...]:
+    def status_affinities(self, status: str | StatusEffectDef) -> tuple[StatusEffectDef, ...]:
         """Return status effects that have an affinity with ``status``."""
         st = status if isinstance(status, StatusEffectDef) else self.status_effects.require(status)
         return tuple(
@@ -807,17 +805,17 @@ class ContentDatabase:
             if (resolved := self.status_effects.get(name)) is not None
         )
 
-    def sectors_on_planet(self, planet: Union[str, PlanetDef]) -> tuple[SectorDef, ...]:
+    def sectors_on_planet(self, planet: str | PlanetDef) -> tuple[SectorDef, ...]:
         """Return all campaign sector presets belonging to ``planet``."""
         p_name = planet.name if isinstance(planet, PlanetDef) else self.planets.require(planet).name
         return tuple(s for s in self.sectors if s.planet == p_name)
 
-    def planet_of_sector(self, sector: Union[str, SectorDef]) -> Optional[PlanetDef]:
+    def planet_of_sector(self, sector: str | SectorDef) -> PlanetDef | None:
         """Return the ``PlanetDef`` that ``sector`` belongs to."""
         sec = sector if isinstance(sector, SectorDef) else self.sectors.require(sector)
         return self.planets.get(sec.planet)
 
-    def tech_parent(self, item: Union[str, ContentDef]) -> Optional[ContentDef]:
+    def tech_parent(self, item: str | ContentDef) -> ContentDef | None:
         """Return the tech-tree parent content item, or None if root/not in tech tree."""
         name = item.name if isinstance(item, ContentDef) else item
         parent_name = TECH_PARENT.get(name)
@@ -825,7 +823,7 @@ class ContentDatabase:
             return None
         return self.get(parent_name)
 
-    def tech_children(self, item: Union[str, ContentDef]) -> tuple[ContentDef, ...]:
+    def tech_children(self, item: str | ContentDef) -> tuple[ContentDef, ...]:
         """Return content items directly unlocked after ``item`` in the tech tree."""
         name = item.name if isinstance(item, ContentDef) else item
         child_names = TECH_CHILDREN.get(name, ())

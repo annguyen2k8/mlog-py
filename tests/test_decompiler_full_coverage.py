@@ -4,7 +4,6 @@ Covers all opcode categories, edge cases, round-trips, and error scenarios.
 """
 
 import unittest
-from typing import Optional
 
 from src.decompiler import decompile
 from src.decompiler.errors import DecompileError, MlogParseError
@@ -14,7 +13,7 @@ from src.mlog import compile_py
 class TestDecompilerFullCoverage(unittest.TestCase):
     """Full coverage test for Mindustry Logic decompiler."""
 
-    def _verify_roundtrip(self, mlog_in: str, expected_snippet: Optional[str] = None):
+    def _verify_roundtrip(self, mlog_in: str, expected_snippet: str | None = None):
         """Helper to decompile mlog -> Python DSL -> recompile to mlog, ensuring valid logic."""
         py_code = decompile(mlog_in)
         if expected_snippet:

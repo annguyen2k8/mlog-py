@@ -18,7 +18,7 @@ Covers:
 import math
 import time
 import unittest
-from typing import Any, Optional
+from typing import Any
 
 from mlog import compile_py, decompile
 from mlog.metadata import _eval_condition_op
@@ -45,10 +45,10 @@ def _parse_operand(tok: str, env: dict[str, Any]) -> Any:
 
 def run_mlog_vm(
     mlog_text: str,
-    init_vars: Optional[dict[str, Any]] = None,
+    init_vars: dict[str, Any] | None = None,
     *,
     max_steps: int = 50_000,
-    sensor_seq: Optional[list[float]] = None,
+    sensor_seq: list[float] | None = None,
 ) -> tuple[dict[str, Any], int, list[str]]:
     """Minimal Mindustry v160.7 semantics VM for loop verification & benchmarking.
 
@@ -102,7 +102,7 @@ def run_mlog_vm(
             dest = tokens[2]
             a = float(_parse_operand(tokens[3], env) or 0.0)
             b = float(_parse_operand(tokens[4], env) or 0.0) if len(tokens) > 4 else 0.0
-            res: Optional[float]
+            res: float | None
             if sub == "add":
                 res = a + b
             elif sub == "sub":
@@ -185,10 +185,10 @@ class TestLoopCodegenSemantics(unittest.TestCase):
     def _run(
         self,
         code: str,
-        init_vars: Optional[dict[str, Any]] = None,
+        init_vars: dict[str, Any] | None = None,
         *,
         allow_functions: bool = False,
-        sensor_seq: Optional[list[float]] = None,
+        sensor_seq: list[float] | None = None,
     ) -> tuple[str, dict[str, Any], int, list[str]]:
         res = compile_py(code, allow_functions=allow_functions, validate=True)
         env, steps, printed = run_mlog_vm(

@@ -5,7 +5,6 @@ Labels are symbolic; jump destinations in IR refer to label names.
 """
 
 from dataclasses import dataclass, field
-from typing import Optional
 
 from .errors import SourceLocation
 
@@ -13,7 +12,7 @@ from .errors import SourceLocation
 @dataclass(slots=True)
 class IRNode:
     """Base class for all IR instructions."""
-    loc: Optional[SourceLocation] = None
+    loc: SourceLocation | None = None
 
     def emit_vanilla(self) -> str:
         """Emit vanilla mlog instruction text (labels are not emitted)."""

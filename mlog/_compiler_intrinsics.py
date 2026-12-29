@@ -2,7 +2,7 @@
 
 import ast
 import difflib
-from typing import TYPE_CHECKING, Any, Optional, Union
+from typing import TYPE_CHECKING, Any
 
 from ._compiler_constfold import (
     _INVALID_CONST_UNARY,
@@ -125,7 +125,7 @@ class _CompilerIntrinsicsMixin:
 
     def validate_arg(
         self,
-        val: Union[str, RawValue],
+        val: str | RawValue,
         registry: BaseRegistry,
         loc: SourceLocation,
     ) -> str:
@@ -362,7 +362,7 @@ class _CompilerIntrinsicsMixin:
         arg: ast.expr,
         is_ident: bool = False,
         is_string_literal: bool = False,
-    ) -> Union[str, RawValue]:
+    ) -> str | RawValue:
         """Format an argument to a compiler intrinsic."""
         t = type(arg)
         if t is ast.Constant:
@@ -503,7 +503,7 @@ class _CompilerIntrinsicsMixin:
             return str(self.format_intrinsic_arg(arg, is_ident=False))
         return str(self.format_intrinsic_arg(arg, is_ident=True))
 
-    def compile_raw_value(self, call: ast.Call, target_dest: Optional[str] = None) -> str:
+    def compile_raw_value(self, call: ast.Call, target_dest: str | None = None) -> str:
         """Compile raw("<token>") used as a standalone value expression.
 
         ``raw()`` is the explicit escape hatch for emitting a bare mlog operand token
@@ -527,7 +527,7 @@ class _CompilerIntrinsicsMixin:
     def compile_call(
         self,
         call: ast.Call,
-        target_dest: Optional[str] = None,
+        target_dest: str | None = None,
         is_statement: bool = False,
         _check_array_ctor: bool = True,
     ) -> str:
@@ -698,7 +698,7 @@ class _CompilerIntrinsicsMixin:
         func_name: str,
         args: list[ast.expr],
         loc: SourceLocation,
-        target_dest: Optional[str] = None,
+        target_dest: str | None = None,
         is_statement: bool = False,
     ) -> str:
         """Lower core arithmetic, memory, drawing, printing, sensor, and control intrinsics."""
@@ -1064,7 +1064,7 @@ class _CompilerIntrinsicsMixin:
         func_name: str,
         args: list[ast.expr],
         loc: SourceLocation,
-        target_dest: Optional[str] = None,
+        target_dest: str | None = None,
         is_statement: bool = False,
     ) -> str:
         """Lower unit binding, control, radar, lookup, and color intrinsics."""
@@ -1361,7 +1361,7 @@ class _CompilerIntrinsicsMixin:
         func_name: str,
         args: list[ast.expr],
         loc: SourceLocation,
-        target_dest: Optional[str] = None,
+        target_dest: str | None = None,
         is_statement: bool = False,
     ) -> str:
         """Lower link, select, ulocate, timing, control-flow, and query intrinsics."""
@@ -1538,7 +1538,7 @@ class _CompilerIntrinsicsMixin:
         func_name: str,
         args: list[ast.expr],
         loc: SourceLocation,
-        target_dest: Optional[str] = None,
+        target_dest: str | None = None,
         is_statement: bool = False,
     ) -> str:
         """Lower World Processor block, spawn, bullet, status, and explosion intrinsics."""
@@ -1786,7 +1786,7 @@ class _CompilerIntrinsicsMixin:
         func_name: str,
         args: list[ast.expr],
         loc: SourceLocation,
-        target_dest: Optional[str] = None,
+        target_dest: str | None = None,
         is_statement: bool = False,
     ) -> str:
         """Lower World Processor flag, property, fetch, sync, and rule intrinsics."""
@@ -1965,7 +1965,7 @@ class _CompilerIntrinsicsMixin:
         func_name: str,
         args: list[ast.expr],
         loc: SourceLocation,
-        target_dest: Optional[str] = None,
+        target_dest: str | None = None,
         is_statement: bool = False,
     ) -> str:
         """Lower World Processor weather, effect, message, cutscene, audio, and marker intrinsics."""

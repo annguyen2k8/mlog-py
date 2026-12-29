@@ -2,7 +2,7 @@
 
 import ast
 import difflib
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any
 
 from ._compiler_constfold import OP_METHOD_NAME_MAP
 from .content import ContentType
@@ -25,7 +25,7 @@ class _CompilerNamespacesMixin:
     def compile_draw_method(
         self,
         call: ast.Call,
-        target_dest: Optional[str] = None,
+        target_dest: str | None = None,
         is_statement: bool = False,
     ) -> str:
         """Compile draw.<method>(...) call into Mindustry 'draw' or 'drawflush' instruction."""
@@ -339,7 +339,7 @@ class _CompilerNamespacesMixin:
     def compile_control_method(
         self,
         call: ast.Call,
-        target_dest: Optional[str] = None,
+        target_dest: str | None = None,
         is_statement: bool = False,
     ) -> str:
         """Compile control.<method>(...) into a Mindustry v160.7 'control' instruction."""
@@ -425,7 +425,7 @@ class _CompilerNamespacesMixin:
     def compile_ucontrol_method(
         self,
         call: ast.Call,
-        target_dest: Optional[str] = None,
+        target_dest: str | None = None,
         is_statement: bool = False,
     ) -> str:
         """Compile ucontrol.<method>(...) call into Mindustry 'ucontrol' instruction."""
@@ -677,7 +677,7 @@ class _CompilerNamespacesMixin:
     def compile_ulocate_method(
         self,
         call: ast.Call,
-        target_dest: Optional[str] = None,
+        target_dest: str | None = None,
         is_statement: bool = False,
     ) -> str:
         """Compile ulocate.<method>(...) call into Mindustry 'ulocate' instruction."""
@@ -799,7 +799,7 @@ class _CompilerNamespacesMixin:
     def compile_op_method(
         self,
         call: ast.Call,
-        target_dest: Optional[str] = None,
+        target_dest: str | None = None,
         is_statement: bool = False,
     ) -> str:
         """Compile op.<method>(...) call into Mindustry 'op' instruction."""
@@ -884,7 +884,7 @@ class _CompilerNamespacesMixin:
     def compile_cutscene_method(
         self,
         call: ast.Call,
-        target_dest: Optional[str] = None,
+        target_dest: str | None = None,
         is_statement: bool = False,
     ) -> str:
         """Compile cutscene.<method>(...) call into Mindustry 'cutscene' instruction."""
@@ -980,7 +980,7 @@ class _CompilerNamespacesMixin:
     def compile_sound_method(
         self,
         call: ast.Call,
-        target_dest: Optional[str] = None,
+        target_dest: str | None = None,
         is_statement: bool = False,
     ) -> str:
         loc = self.loc(call)
@@ -1028,7 +1028,7 @@ class _CompilerNamespacesMixin:
     def compile_music_method(
         self,
         call: ast.Call,
-        target_dest: Optional[str] = None,
+        target_dest: str | None = None,
         is_statement: bool = False,
     ) -> str:
         loc = self.loc(call)
@@ -1066,7 +1066,7 @@ class _CompilerNamespacesMixin:
     def compile_marker_method(
         self,
         call: ast.Call,
-        target_dest: Optional[str] = None,
+        target_dest: str | None = None,
         is_statement: bool = False,
     ) -> str:
         loc = self.loc(call)
@@ -1189,7 +1189,7 @@ class _CompilerNamespacesMixin:
     def compile_status_method(
         self,
         call: ast.Call,
-        target_dest: Optional[str] = None,
+        target_dest: str | None = None,
         is_statement: bool = False,
     ) -> str:
         """Compile status.<method>(...) call into Mindustry 'status' instruction."""
@@ -1320,7 +1320,7 @@ class _CompilerNamespacesMixin:
     def compile_fetch_method(
         self,
         call: ast.Call,
-        target_dest: Optional[str] = None,
+        target_dest: str | None = None,
         is_statement: bool = False,
     ) -> str:
         """Compile fetch.<method>(...) call into Mindustry 'fetch' instruction."""
@@ -1510,7 +1510,7 @@ class _CompilerNamespacesMixin:
     def compile_lookup_method(
         self,
         call: ast.Call,
-        target_dest: Optional[str] = None,
+        target_dest: str | None = None,
         is_statement: bool = False,
     ) -> str:
         """Compile lookup.<method>(...) call into Mindustry 'lookup' instruction."""
@@ -1548,7 +1548,7 @@ class _CompilerNamespacesMixin:
     def compile_query_method(
         self,
         call: ast.Call,
-        target_dest: Optional[str] = None,
+        target_dest: str | None = None,
         is_statement: bool = False,
     ) -> str:
         """Compile query.<method>(...) call into Mindustry 'query' instruction."""
@@ -1615,7 +1615,7 @@ class _CompilerNamespacesMixin:
     def compile_message_method(
         self,
         call: ast.Call,
-        target_dest: Optional[str] = None,
+        target_dest: str | None = None,
         is_statement: bool = False,
     ) -> str:
         """Compile message.<method>(...) call into Mindustry 'message' instruction."""

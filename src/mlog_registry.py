@@ -11,7 +11,7 @@ Supports explicit raw() bypass for forward-compatibility.
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import ClassVar, Optional
+from typing import ClassVar
 
 from .errors import CompileError, SourceLocation
 from .mlog_registry_data import (
@@ -91,7 +91,7 @@ class BaseRegistry:
         """Check if a token or source name exists in this registry."""
         return key in self.by_token or key in self.by_source_name
 
-    def get_token(self, key: str) -> Optional[str]:
+    def get_token(self, key: str) -> str | None:
         """Get canonical mlog token for a token or source name."""
         if key in self.by_token:
             return self.by_token[key].mlog_token
@@ -99,7 +99,7 @@ class BaseRegistry:
             return self.by_source_name[key].mlog_token
         return None
 
-    def validate(self, token: str, loc: Optional[SourceLocation] = None) -> str:
+    def validate(self, token: str, loc: SourceLocation | None = None) -> str:
         """Validate token and return canonical mlog token, or raise CompileError."""
         canon = self.get_token(token)
         if canon is None:
@@ -235,7 +235,7 @@ class LogicOpRegistry(BaseRegistry):
         ]
         super().__init__("logic operation", entries)
 
-    def get_arity(self, key: str) -> Optional[int]:
+    def get_arity(self, key: str) -> int | None:
         """Return the arity of the logic operation (1 for unary, 2 for binary)."""
         token = self.get_token(key)
         if token and token in self.by_token:

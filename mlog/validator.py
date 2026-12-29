@@ -6,7 +6,6 @@ opcode signatures, valid numeric addresses in jumps, and line length limits.
 
 import re
 from collections.abc import Sequence
-from typing import Optional
 
 from .ir import IRJump, IRLabel, IRNode, IROp, IRRaw, IRSet
 
@@ -248,7 +247,7 @@ class MlogValidator:
     def validate_ir(
         cls,
         ir: Sequence[IRNode],
-        label_table: Optional[dict[str, int]] = None,
+        label_table: dict[str, int] | None = None,
     ) -> None:
         """Validate compiler IR directly without re-tokenizing simple instruction lines.
 

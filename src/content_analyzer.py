@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional, Union
+from typing import Any
 
 from .content import MINDUSTRY_VERSION, ContentDef, ContentType
 from .content_cache import (
@@ -74,7 +74,7 @@ _CONTENT_ENUM_CLASSES: set[str] = {
     "Weathers",
 }
 
-_NON_CONTENT_BUILTIN_TOKENS: Optional[set[str]] = None
+_NON_CONTENT_BUILTIN_TOKENS: set[str] | None = None
 
 
 def _get_non_content_builtin_tokens() -> set[str]:
@@ -103,8 +103,8 @@ class ContentDependency:
     content: ContentDef
     category: ContentType
     name: str
-    logic_id: Optional[int]
-    token: Optional[str]
+    logic_id: int | None
+    token: str | None
     locations: tuple[ContentReferenceLocation, ...]
     count: int
 
@@ -157,9 +157,9 @@ class ContentDependencyReport:
     unknown_references: tuple[UnknownContentReference, ...]
     inference_records: tuple[ContentInferenceRecord, ...] = ()
     dataflow_enabled: bool = False
-    interprocedural_stats: Optional[InterproceduralStats] = None
+    interprocedural_stats: InterproceduralStats | None = None
 
-    def by_category(self, category: Union[ContentType, str]) -> tuple[ContentDependency, ...]:
+    def by_category(self, category: ContentType | str) -> tuple[ContentDependency, ...]:
         """Return dependencies belonging to *category*."""
         cat = category if isinstance(category, ContentType) else ContentType(category)
         return tuple(dep for dep in self.dependencies if dep.category == cat)
@@ -281,7 +281,7 @@ class ContentDependencyReport:
             payload["explanations"] = self.trace().to_dict()["inference_explanations"]
         return payload
 
-    def to_json(self, indent: Optional[int] = 2, *, include_explanations: bool = False) -> str:
+    def to_json(self, indent: int | None = 2, *, include_explanations: bool = False) -> str:
         """Serialize the report to a JSON string."""
         return json.dumps(self.to_dict(include_explanations=include_explanations), indent=indent)
 
@@ -376,7 +376,7 @@ class _ReportAccumulator:
             tuple[str, str, tuple[ContentDef, ...], list[ContentReferenceLocation]],
         ] = {}
         self._inferences: list[ContentInferenceRecord] = []
-        self.interprocedural_stats: Optional[InterproceduralStats] = None
+        self.interprocedural_stats: InterproceduralStats | None = None
 
     def add_content(self, cdef: ContentDef, loc: ContentReferenceLocation) -> None:
         key = (cdef.content_type, cdef.name)
@@ -471,7 +471,7 @@ class _ReportAccumulator:
 def _classify_at_token(
     acc: _ReportAccumulator,
     token: str,
-    allowed: Optional[tuple[ContentType, ...]],
+    allowed: tuple[ContentType, ...] | None,
     loc: ContentReferenceLocation,
 ) -> None:
     """Resolve an ``@...`` token and record it in *acc* (or skip if built-in)."""
@@ -578,7 +578,7 @@ class _PythonContentVisitor(ast.NodeVisitor):
                         elif alias.name == "content":
                             self.content_aliases.add(alias.asname or "content")
 
-    def _call_name(self, func: ast.AST) -> Optional[str]:
+    def _call_name(self, func: ast.AST) -> str | None:
         if isinstance(func, ast.Name):
             return func.id
         if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
@@ -588,8 +588,8 @@ class _PythonContentVisitor(ast.NodeVisitor):
     def _record_content_attr(
         self,
         node: ast.Attribute,
-        allowed: Optional[tuple[ContentType, ...]] = None,
-        opcode: Optional[str] = None,
+        allowed: tuple[ContentType, ...] | None = None,
+        opcode: str | None = None,
     ) -> bool:
         """Try resolving *node* as ``mlog.content`` chain; return True if handled."""
         loc = ContentReferenceLocation(
@@ -638,8 +638,8 @@ class _PythonContentVisitor(ast.NodeVisitor):
     def _record_registry_enum(
         self,
         node: ast.Attribute,
-        allowed: Optional[tuple[ContentType, ...]] = None,
-        opcode: Optional[str] = None,
+        allowed: tuple[ContentType, ...] | None = None,
+        opcode: str | None = None,
     ) -> bool:
         if not isinstance(node.value, ast.Name):
             return False
@@ -744,7 +744,7 @@ def analyze_content(
     mode: str = "auto",
     filename: str = "<stdin>",
     dataflow: bool = False,
-    options: Optional[AnalysisOptions] = None,
+    options: AnalysisOptions | None = None,
     interprocedural: bool = False,
 ) -> ContentDependencyReport:
     """Analyze a Python DSL or compiled ``.mlog`` program for Mindustry content dependencies.
@@ -851,8 +851,8 @@ class ProjectContentDependency:
     content: ContentDef
     category: ContentType
     name: str
-    logic_id: Optional[int]
-    token: Optional[str]
+    logic_id: int | None
+    token: str | None
     files: tuple[str, ...]
     file_count: int
     total_count: int
@@ -890,14 +890,14 @@ class ProjectDependencyGraph:
 
     def files_for(
         self,
-        item: Union[ContentDef, str],
-        category: Optional[Union[ContentType, str]] = None,
+        item: ContentDef | str,
+        category: ContentType | str | None = None,
     ) -> tuple[str, ...]:
         """Return sorted file paths that reference *item* (ContentDef, name, or '@token')."""
         if isinstance(item, ContentDef):
             return self.content_to_files.get((item.content_type, item.name), ())
 
-        cat_filter: Optional[ContentType] = None
+        cat_filter: ContentType | None = None
         if category is not None:
             cat_filter = category if isinstance(category, ContentType) else ContentType(category)
 
@@ -921,15 +921,15 @@ class ProjectDependencyGraph:
                         matched.append(f)
         return tuple(sorted(matched))
 
-    def contents_for_file(self, path: Union[str, Path]) -> tuple[ContentDef, ...]:
+    def contents_for_file(self, path: str | Path) -> tuple[ContentDef, ...]:
         """Return content definitions referenced by *path*."""
         return self.file_to_content.get(str(path), ())
 
-    def unknowns_for_file(self, path: Union[str, Path]) -> tuple[UnknownContentReference, ...]:
+    def unknowns_for_file(self, path: str | Path) -> tuple[UnknownContentReference, ...]:
         """Return unknown/incompatible references in *path*."""
         return self.file_to_unknown.get(str(path), ())
 
-    def contents_in_category(self, category: Union[ContentType, str]) -> tuple[ContentDef, ...]:
+    def contents_in_category(self, category: ContentType | str) -> tuple[ContentDef, ...]:
         """Return all content definitions referenced in *category*."""
         cat = category if isinstance(category, ContentType) else ContentType(category)
         return self.category_to_content.get(cat, ())
@@ -974,11 +974,11 @@ class ProjectContentReport:
     unknown_by_file: dict[str, tuple[UnknownContentReference, ...]]
     skipped_files: tuple[SkippedFile, ...]
     graph: ProjectDependencyGraph
-    cache_stats: Optional[CacheStats] = None
-    call_graph: Optional[CallGraph] = None
-    interprocedural_stats: Optional[InterproceduralStats] = None
+    cache_stats: CacheStats | None = None
+    call_graph: CallGraph | None = None
+    interprocedural_stats: InterproceduralStats | None = None
 
-    def by_category(self, category: Union[ContentType, str]) -> tuple[ProjectContentDependency, ...]:
+    def by_category(self, category: ContentType | str) -> tuple[ProjectContentDependency, ...]:
         """Return project dependencies belonging to *category*."""
         cat = category if isinstance(category, ContentType) else ContentType(category)
         return tuple(dep for dep in self.dependencies if dep.category == cat)
@@ -1025,8 +1025,8 @@ class ProjectContentReport:
 
     def files_using(
         self,
-        item: Union[ContentDef, str],
-        category: Optional[Union[ContentType, str]] = None,
+        item: ContentDef | str,
+        category: ContentType | str | None = None,
     ) -> tuple[str, ...]:
         """Return sorted file paths that reference *item*."""
         return self.graph.files_for(item, category=category)
@@ -1111,7 +1111,7 @@ class ProjectContentReport:
 
     def to_json(
         self,
-        indent: Optional[int] = 2,
+        indent: int | None = 2,
         *,
         include_explanations: bool = False,
         include_cache_stats: bool = False,
@@ -1197,7 +1197,7 @@ def _is_excluded_dir(name: str, exclude_set: set[str]) -> bool:
 
 
 def _discover_project_files(
-    target: Union[str, Path, Iterable[Union[str, Path]]],
+    target: str | Path | Iterable[str | Path],
     *,
     recursive: bool,
     exclude_dirs: set[str],
@@ -1275,16 +1275,16 @@ def _discover_project_files(
 
 
 def _analyze_project_internal(
-    target: Union[str, Path, Iterable[Union[str, Path]]],
+    target: str | Path | Iterable[str | Path],
     *,
     recursive: bool = True,
-    exclude_dirs: Optional[Iterable[str]] = None,
+    exclude_dirs: Iterable[str] | None = None,
     extensions: tuple[str, ...] = (".py", ".mlog"),
     dataflow: bool = False,
-    options: Optional[AnalysisOptions] = None,
-    cache: Optional[Union[bool, AnalysisCache, CacheOptions]] = None,
+    options: AnalysisOptions | None = None,
+    cache: bool | AnalysisCache | CacheOptions | None = None,
     interprocedural: bool = False,
-) -> tuple[ProjectContentReport, dict[str, tuple[str, str, str, str]], Optional[Path], Optional[AnalysisCache]]:
+) -> tuple[ProjectContentReport, dict[str, tuple[str, str, str, str]], Path | None, AnalysisCache | None]:
     effective_interproc = options.interprocedural if options is not None else interprocedural
     effective_dataflow = (
         (options.dataflow or options.explain or options.interprocedural)
@@ -1302,7 +1302,7 @@ def _analyze_project_internal(
     )
 
     root_path = Path(root_label) if root_label != "<collection>" and Path(root_label).is_dir() else None
-    default_cache_root: Optional[Path] = root_path
+    default_cache_root: Path | None = root_path
     if default_cache_root is None and isinstance(target, (str, Path)) and Path(target).is_file():
         default_cache_root = Path(target).parent
     if default_cache_root is None:
@@ -1328,8 +1328,8 @@ def _analyze_project_internal(
 
     cache_hits = 0
     cache_misses = 0
-    project_call_graph: Optional[CallGraph] = None
-    project_ip_stats: Optional[InterproceduralStats] = None
+    project_call_graph: CallGraph | None = None
+    project_ip_stats: InterproceduralStats | None = None
 
     if cache_obj is not None and cache_obj._batch_depth == 0:
         cache_obj.reset_run_counters()
@@ -1382,7 +1382,7 @@ def _analyze_project_internal(
                     py_rel_to_path[display_path] = fpath
                 raw_loaded.append((fpath, display_path, text, mode, content_hash))
 
-            mod_path_aliases: Optional[dict[str, str]] = None
+            mod_path_aliases: dict[str, str] | None = None
             if root_path is None and py_abs_paths:
                 try:
                     if len(py_abs_paths) == 1:
@@ -1800,7 +1800,7 @@ def _analyze_project_internal(
         },
     )
 
-    stats: Optional[CacheStats] = None
+    stats: CacheStats | None = None
     if cache_obj is not None:
         added, modified, removed, unchanged = classify_snapshot_changes(prev_snapshot, curr_hashes)
         stats = CacheStats(
@@ -1836,14 +1836,14 @@ def _analyze_project_internal(
 
 
 def analyze_project(
-    target: Union[str, Path, Iterable[Union[str, Path]]],
+    target: str | Path | Iterable[str | Path],
     *,
     recursive: bool = True,
-    exclude_dirs: Optional[Iterable[str]] = None,
+    exclude_dirs: Iterable[str] | None = None,
     extensions: tuple[str, ...] = (".py", ".mlog"),
     dataflow: bool = False,
-    options: Optional[AnalysisOptions] = None,
-    cache: Optional[Union[bool, AnalysisCache, CacheOptions]] = None,
+    options: AnalysisOptions | None = None,
+    cache: bool | AnalysisCache | CacheOptions | None = None,
     interprocedural: bool = False,
 ) -> ProjectContentReport:
     """Analyze a project directory or collection of Python DSL / ``.mlog`` files."""

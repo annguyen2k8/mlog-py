@@ -3,7 +3,6 @@
 import ast
 import math
 import re
-from typing import Optional
 
 from .constants import NamedConstantRegistry
 from .errors import CompileError
@@ -109,7 +108,7 @@ def _extract_validation_const(node: ast.AST) -> tuple[bool, object]:
     return False, None
 
 
-def _constant_truthiness(node: ast.AST) -> Optional[bool]:
+def _constant_truthiness(node: ast.AST) -> bool | None:
     """Return compile-time Mindustry truthiness (True/False) if provably pure, else None.
 
     Mindustry treats all string values (including "") as truthy ("" != 0),
@@ -179,7 +178,7 @@ def _is_literal_float(node: ast.AST) -> bool:
     return False
 
 
-def _get_literal_int(node: ast.AST) -> Optional[int]:
+def _get_literal_int(node: ast.AST) -> int | None:
     """Extract integer value if node is a literal integer or negated literal integer."""
     t = type(node)
     if t is ast.Constant:
@@ -199,9 +198,9 @@ def _get_literal_int(node: ast.AST) -> Optional[int]:
 
 
 def _for_range_guaranteed_nonempty(
-    static_start: Optional[int],
-    static_stop: Optional[int],
-    static_step: Optional[int],
+    static_start: int | None,
+    static_stop: int | None,
+    static_step: int | None,
 ) -> bool:
     """Return True iff ``range(start, stop, step)`` is proven to run at least once.
 
@@ -386,7 +385,7 @@ class ConstantFolder(ast.NodeTransformer):
     - Never modifies control flow or performs dead code elimination.
     """
 
-    def __init__(self, filename: str = "<stdin>", constant_registry: Optional[NamedConstantRegistry] = None):
+    def __init__(self, filename: str = "<stdin>", constant_registry: NamedConstantRegistry | None = None):
         super().__init__()
         self.filename = filename
         self.constant_registry = constant_registry
@@ -809,7 +808,7 @@ class ConstantFolder(ast.NodeTransformer):
 def fold_constants(
     tree: ast.AST,
     filename: str = "<stdin>",
-    constant_registry: Optional[NamedConstantRegistry] = None,
+    constant_registry: NamedConstantRegistry | None = None,
 ) -> ast.AST:
     """Fold pure compile-time constant expressions in an AST."""
     return ConstantFolder(filename, constant_registry=constant_registry).visit(tree)

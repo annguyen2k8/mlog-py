@@ -18,7 +18,7 @@ as a correctness criterion:
 import dataclasses
 import math
 import unittest
-from typing import Any, Optional
+from typing import Any
 
 from mlog import compile_py, decompile
 from mlog.metadata import _eval_condition_op
@@ -81,7 +81,7 @@ def _vm_num(val: Any) -> float:
     return 1.0
 
 
-def _vm_sanitize_num(val: Optional[float]) -> Any:
+def _vm_sanitize_num(val: float | None) -> Any:
     """Match Mindustry LVar.setnum: NaN and +/-Infinity become null (None)."""
     if val is None:
         return None
@@ -427,9 +427,9 @@ class TestLoopJvmDifferential(unittest.TestCase):
         allow_functions: bool = False,
         max_steps: int = 10_000,
         expect_halted: bool = True,
-        check_vars: Optional[dict[str, Any]] = None,
-        check_memory: Optional[dict[str, dict[int, Any]]] = None,
-        check_messages: Optional[dict[str, str]] = None,
+        check_vars: dict[str, Any] | None = None,
+        check_memory: dict[str, dict[int, Any]] | None = None,
+        check_messages: dict[str, str] | None = None,
     ):
         res = compile_py(code, allow_functions=allow_functions, validate=True)
         vm, jvm = self._assert_vm_jvm_equal(

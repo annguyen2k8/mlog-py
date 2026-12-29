@@ -10,7 +10,7 @@ import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, NamedTuple, Optional, Union
+from typing import Any, NamedTuple
 
 from .mlog_registry import (
     Align,
@@ -48,7 +48,7 @@ class IntrinsicParam:
     """Parameter definition for an intrinsic signature."""
     name: str
     type_annotation: str
-    default: Optional[str] = None
+    default: str | None = None
 
 
 @dataclass(frozen=True)
@@ -3136,7 +3136,7 @@ ALL_REGISTRY_ENUMS: dict[str, type] = {
 class Array:
     """Runtime representation and emulation of fixed-size Memory Cell / Bank arrays."""
 
-    def __init__(self, block: str, size: int, dtype: Union[type, str] = int):
+    def __init__(self, block: str, size: int, dtype: type | str = int):
         if not isinstance(block, str):
             raise TypeError("Array block must be a string (e.g. 'cell1', 'bank1')")
         if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
@@ -3144,7 +3144,7 @@ class Array:
 
         if dtype in (int, "int"):
             self.dtype = int
-            self._data: list[Union[int, float, bool]] = [0] * size
+            self._data: list[int | float | bool] = [0] * size
         elif dtype in (float, "float"):
             self.dtype = float
             self._data = [0.0] * size
@@ -3160,7 +3160,7 @@ class Array:
     def __len__(self) -> int:
         return self.size
 
-    def __getitem__(self, index: int) -> Union[int, float, bool]:
+    def __getitem__(self, index: int) -> int | float | bool:
         if not isinstance(index, int) or isinstance(index, bool):
             raise TypeError("Array index must be an integer, got boolean" if isinstance(index, bool) else "Array index must be an integer")
         if index < 0 or index >= self.size:

@@ -7,7 +7,7 @@ or unstructured jump patterns to guarantee semantic correctness.
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, ClassVar, Optional
+from typing import Any, ClassVar
 
 from ..mlog_registry import REG_CUTSCENE_ACTIONS
 from .cfg import BasicBlock, CFGEdge, ControlFlowGraph, build_cfg
@@ -59,7 +59,7 @@ class LoopInfo:
     latches: list[BasicBlock]
     blocks: set[BasicBlock]
     exit_blocks: list[BasicBlock]
-    primary_exit: Optional[BasicBlock]
+    primary_exit: BasicBlock | None
     header_address: int
     exit_address: int
     max_body_address: int
@@ -69,10 +69,10 @@ class LoopInfo:
 class _LoopLatchPlan:
     """Verified continue/latch semantics for a single-latch loop."""
     latch_address: int
-    epilogue_start: Optional[int] = None
+    epilogue_start: int | None = None
     epilogue_instrs: tuple[MlogInstruction, ...] = ()
     needs_latch_exit_check: bool = False
-    latch_instr: Optional[MlogInstruction] = None
+    latch_instr: MlogInstruction | None = None
 
 
 class CFGStructurer:
@@ -83,12 +83,12 @@ class CFGStructurer:
         cfg: ControlFlowGraph,
         *,
         entry_address: int = 0,
-        stop_address: Optional[int] = None,
+        stop_address: int | None = None,
         excluded_ranges: Sequence[tuple[int, int]] = (),
-        call_map: Optional[dict[int, tuple[Any, Any]]] = None,
-        absorbed_addresses: Optional[set[int]] = None,
-        return_addresses: Optional[set[int]] = None,
-        retval_var: Optional[str] = None,
+        call_map: dict[int, tuple[Any, Any]] | None = None,
+        absorbed_addresses: set[int] | None = None,
+        return_addresses: set[int] | None = None,
+        retval_var: str | None = None,
         is_function_body: bool = False,
     ):
         self.cfg = cfg
@@ -105,7 +105,7 @@ class CFGStructurer:
         self._call_map: dict[int, tuple[Any, Any]] = call_map or {}
         self._absorbed_addresses: set[int] = absorbed_addresses or set()
         self._return_addresses: set[int] = return_addresses or set()
-        self._retval_var: Optional[str] = retval_var
+        self._retval_var: str | None = retval_var
         self._is_function_body: bool = is_function_body
 
         # Analysis caches
@@ -241,7 +241,7 @@ class CFGStructurer:
                         exit_blocks.append(succ)
 
             # Determine primary exit and exit address
-            primary_exit: Optional[BasicBlock] = None
+            primary_exit: BasicBlock | None = None
             last_h = header_block.last_instruction
             if last_h and last_h.is_conditional_jump and last_h.jump_target is not None:
                 target_b = self.block_by_address.get(last_h.jump_target)
@@ -547,7 +547,7 @@ class CFGStructurer:
         guard_instr: MlogInstruction,
         stop_address: int,
         loop_stack: list[LoopInfo],
-    ) -> Optional[tuple]:
+    ) -> tuple | None:
         """Prove whether ``guard_instr`` is the entry guard of a rotated ``while`` loop.
 
         Matches the exact compiler-emitted guarded post-test pattern:
@@ -663,10 +663,10 @@ class CFGStructurer:
     def _build_loop_latch_plan(
         self,
         loop: LoopInfo,
-        latch_instr: Optional[MlogInstruction],
+        latch_instr: MlogInstruction | None,
         *,
         needs_latch_exit_check: bool,
-    ) -> Optional[_LoopLatchPlan]:
+    ) -> _LoopLatchPlan | None:
         """Build a verified latch/epilogue plan for single-latch loops.
 
         When a single-latch loop ends with a straight-line epilogue ``[U, L)``
@@ -688,7 +688,7 @@ class CFGStructurer:
         ):
             return None
 
-        epilogue_start: Optional[int] = None
+        epilogue_start: int | None = None
         epilogue_instrs: tuple[MlogInstruction, ...] = ()
         if (
             latch_block.start_address > loop.header_address
@@ -756,7 +756,7 @@ class CFGStructurer:
         emitted.append(ContinueNode(loop_id=loop.id, source_addresses=[jump_addr]))
         return emitted
 
-    def _combine_and_expr(self, exprs: list[Optional[Expr]]) -> Optional[Expr]:
+    def _combine_and_expr(self, exprs: list[Expr | None]) -> Expr | None:
         """Combine condition expressions with logical ``and`` when all are known."""
         if not exprs or any(e is None for e in exprs):
             return None
@@ -787,7 +787,7 @@ class CFGStructurer:
         self,
         node: IfNode,
         target: int,
-    ) -> Optional[tuple]:
+    ) -> tuple | None:
         """Flatten an exact chain of deferred conditionals into one condition.
 
         Returns ``(condition_texts, condition_exprs, final_then_body, addresses)``
@@ -797,7 +797,7 @@ class CFGStructurer:
         execute.
         """
         condition_texts: list[str] = []
-        condition_exprs: list[Optional[Expr]] = []
+        condition_exprs: list[Expr | None] = []
         addresses: list[int] = []
         current = node
 
@@ -868,7 +868,7 @@ class CFGStructurer:
         start_address: int,
         stop_address: int,
         loop_stack: list[LoopInfo],
-        deferred_else_target: Optional[int] = None,
+        deferred_else_target: int | None = None,
     ) -> list[StructuredNode]:
         """Structure instructions in [start_address, stop_address).
 
@@ -1316,7 +1316,7 @@ class CFGStructurer:
                     )
                 )
                 if is_ret:
-                    ret_val_expr: Optional[Expr] = None
+                    ret_val_expr: Expr | None = None
                     ret_addrs = [curr_addr]
                     if nodes and isinstance(nodes[-1], AssignNode):
                         last_assign = nodes[-1]

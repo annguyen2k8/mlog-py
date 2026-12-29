@@ -6,7 +6,7 @@ Instruction, Unstructured) independent of high-level expression synthesis or var
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any
 
 from ..mlog_registry import REG_CUTSCENE_ACTIONS
 from .instruction import MlogInstruction
@@ -68,7 +68,7 @@ def is_canonical_zero_operand(token: str) -> bool:
 def format_control_operand(
     arg_idx: int,
     arg: str,
-    defined_variables: Optional[set[str]],
+    defined_variables: set[str] | None,
     args: tuple[str, ...],
 ) -> str:
     """Format a generic control operand while preserving noncanonical zero spellings."""
@@ -153,7 +153,7 @@ ALIGN_TOKEN_TO_ENUM: dict[str, str] = {
 
 def format_jump_arguments(
     instr: MlogInstruction,
-    defined_variables: Optional[set[str]] = None,
+    defined_variables: set[str] | None = None,
 ) -> str:
     """Render mlog jump operands as Python DSL arguments.
 
@@ -171,7 +171,7 @@ def format_jump_arguments(
 
 def instruction_to_python(
     instr: MlogInstruction,
-    defined_variables: Optional[set[str]] = None,
+    defined_variables: set[str] | None = None,
 ) -> str:
     """Convert an MlogInstruction into a Python DSL statement string without expression synthesis."""
     op = instr.opcode
@@ -640,7 +640,7 @@ class InstructionNode(StructuredNode):
     """Wraps an mlog instruction executed linearly."""
     instruction: MlogInstruction
     source_addresses: list[int] = field(default_factory=list)
-    defined_variables: Optional[set[str]] = None
+    defined_variables: set[str] | None = None
 
     def __post_init__(self):
         if not self.source_addresses and self.instruction is not None:
@@ -664,7 +664,7 @@ class PassNode(StructuredNode):
 @dataclass
 class BreakNode(StructuredNode):
     """Represents a 'break' statement targeting the innermost loop."""
-    loop_id: Optional[int] = None
+    loop_id: int | None = None
     source_addresses: list[int] = field(default_factory=list)
 
     def to_python(self, indent: int = 0) -> str:
@@ -675,7 +675,7 @@ class BreakNode(StructuredNode):
 @dataclass
 class ContinueNode(StructuredNode):
     """Represents a 'continue' statement targeting the innermost loop header."""
-    loop_id: Optional[int] = None
+    loop_id: int | None = None
     source_addresses: list[int] = field(default_factory=list)
 
     def to_python(self, indent: int = 0) -> str:
@@ -717,12 +717,12 @@ class IfNode(StructuredNode):
     then_body: list[StructuredNode] = field(default_factory=list)
     else_body: list[StructuredNode] = field(default_factory=list)
     is_elif: bool = False
-    condition_expr: Optional[Any] = None
+    condition_expr: Any | None = None
     source_addresses: list[int] = field(default_factory=list)
     # When this IfNode was created from a conditional jump inside an enclosing
     # then-body that targets the enclosing if's else entry, records that entry
     # address so the caller can merge the condition instead of dropping the edge.
-    deferred_else_target: Optional[int] = None
+    deferred_else_target: int | None = None
 
     @property
     def condition_text(self) -> str:
@@ -763,8 +763,8 @@ class WhileNode(StructuredNode):
     """Represents a while loop."""
     condition_str: str
     body: list[StructuredNode] = field(default_factory=list)
-    loop_id: Optional[int] = None
-    condition_expr: Optional[Any] = None
+    loop_id: int | None = None
+    condition_expr: Any | None = None
     source_addresses: list[int] = field(default_factory=list)
 
     @property
@@ -795,7 +795,7 @@ class UnstructuredNode(StructuredNode):
     reason: str
     instructions: list[MlogInstruction] = field(default_factory=list)
     source_addresses: list[int] = field(default_factory=list)
-    defined_variables: Optional[set[str]] = None
+    defined_variables: set[str] | None = None
 
     def __post_init__(self):
         if not self.source_addresses and self.instructions:
@@ -820,7 +820,7 @@ class StructuredProgram:
     is_fully_structured: bool = True
     unstructured_reasons: list[str] = field(default_factory=list)
     instruction_by_address: dict[int, MlogInstruction] = field(default_factory=dict)
-    defined_variables: Optional[set[str]] = None
+    defined_variables: set[str] | None = None
 
     def to_python(self, debug: bool = False, *, content_aware: bool = False) -> str:
         """Render the structured program into valid Python DSL code."""

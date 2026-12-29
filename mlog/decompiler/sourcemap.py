@@ -7,7 +7,7 @@ Provides bidirectional lookup (Python <-> MLog), debug mode formatting, and dete
 
 import json
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any
 
 from .instruction import MlogInstruction
 
@@ -64,12 +64,12 @@ class SourceMapping:
     mlog_addresses: list[int] = field(default_factory=list)
     instructions: list[str] = field(default_factory=list)
     source_lines: list[int] = field(default_factory=list)
-    description: Optional[str] = None
-    ir_node: Optional[Any] = None
+    description: str | None = None
+    ir_node: Any | None = None
     is_coarse: bool = False
 
     @property
-    def address_range(self) -> Optional[tuple[int, int]]:
+    def address_range(self) -> tuple[int, int] | None:
         """Return (min_addr, max_addr) if addresses exist, else None."""
         if not self.mlog_addresses:
             return None
@@ -114,7 +114,7 @@ class SourceMap:
                 addrs.update(m.mlog_addresses)
         return sorted(addrs)
 
-    def mlog_to_python(self, mlog_address: int) -> Optional[int]:
+    def mlog_to_python(self, mlog_address: int) -> int | None:
         """Return primary Python line number (most specific statement) corresponding to an mlog address."""
         matching = [m for m in self.mappings if mlog_address in m.mlog_addresses]
         if not matching:
@@ -176,7 +176,7 @@ class SourceMap:
             "statement_coverage": ratio(statement_mapped),
         }
 
-    def get_mapping_by_python_line(self, python_line: int) -> Optional[SourceMapping]:
+    def get_mapping_by_python_line(self, python_line: int) -> SourceMapping | None:
         """Get the mapping containing the specified Python line."""
         for m in self.mappings:
             if m.python_line <= python_line <= m.python_end_line:
@@ -222,7 +222,7 @@ class SourceMap:
             "mlog_to_python": m_to_p,
         }
 
-    def to_json(self, indent: Optional[int] = 2) -> str:
+    def to_json(self, indent: int | None = 2) -> str:
         """Export source map as a deterministic JSON string."""
         return json.dumps(self.to_dict(), indent=indent)
 
@@ -230,7 +230,7 @@ class SourceMap:
     def from_dict(
         cls,
         data: dict[str, Any],
-        instruction_by_address: Optional[dict[int, MlogInstruction]] = None,
+        instruction_by_address: dict[int, MlogInstruction] | None = None,
     ) -> "SourceMap":
         """Reconstruct a SourceMap from a dictionary."""
         sm = cls(
@@ -255,7 +255,7 @@ class SourceMap:
     def from_json(
         cls,
         json_str: str,
-        instruction_by_address: Optional[dict[int, MlogInstruction]] = None,
+        instruction_by_address: dict[int, MlogInstruction] | None = None,
     ) -> "SourceMap":
         """Reconstruct a SourceMap from a JSON string."""
         data = json.loads(json_str)
@@ -267,7 +267,7 @@ class SourceMapEmitter:
 
     def __init__(
         self,
-        instruction_by_address: Optional[dict[int, MlogInstruction]] = None,
+        instruction_by_address: dict[int, MlogInstruction] | None = None,
         debug: bool = False,
         content_aware: bool = False,
     ):
@@ -305,7 +305,7 @@ class SourceMapEmitter:
         end_line: int,
         node_type: str,
         node: Any,
-        explicit_addrs: Optional[list[int]] = None,
+        explicit_addrs: list[int] | None = None,
         is_coarse: bool = False,
     ):
         addrs = explicit_addrs if explicit_addrs is not None else getattr(node, "source_addresses", [])

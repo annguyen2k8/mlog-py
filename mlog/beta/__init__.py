@@ -2,7 +2,7 @@
 
 import re
 from collections.abc import Iterator
-from typing import Any, Generic, Optional, TypeVar, Union
+from typing import Any, Generic, TypeVar
 
 T = TypeVar("T")
 
@@ -18,8 +18,8 @@ class LocalArray(Generic[T]):
     def __init__(
         self,
         size: int,
-        default: Optional[T] = None,
-        dtype: Optional[Union[type, str]] = None,
+        default: T | None = None,
+        dtype: type | str | None = None,
     ) -> None:
         if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
             raise ValueError(f"LocalArray size must be a positive integer, got {size!r}")
@@ -56,7 +56,7 @@ class LocalArray(Generic[T]):
         return self._size
 
     @property
-    def dtype(self) -> Optional[Union[type, str]]:
+    def dtype(self) -> type | str | None:
         """Return the element dtype of the LocalArray."""
         return self._dtype
 
@@ -103,7 +103,7 @@ class BlockArray(Generic[T]):
         self,
         block: str,
         size: int,
-        dtype: Optional[Union[type, str]] = None,
+        dtype: type | str | None = None,
     ) -> None:
         if not isinstance(block, str) or not block:
             raise ValueError(f"BlockArray block must be a non-empty string, got {block!r}")
@@ -165,7 +165,7 @@ class BlockArray(Generic[T]):
         return self._capacity
 
     @property
-    def dtype(self) -> Optional[Union[type, str]]:
+    def dtype(self) -> type | str | None:
         """Return the element dtype of the BlockArray."""
         return self._dtype
 
@@ -221,7 +221,7 @@ class Array(Generic[T]):
         cls,
         *args: Any,
         **kwargs: Any,
-    ) -> Union[LocalArray[Any], BlockArray[Any]]:
+    ) -> LocalArray[Any] | BlockArray[Any]:
         valid_kwargs = {"block", "size", "dtype", "default"}
         for k in kwargs:
             if k not in valid_kwargs:

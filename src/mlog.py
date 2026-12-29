@@ -278,7 +278,7 @@ def compile_py(
 
 def _compute_compile_stats(
     result: CompileResult,
-    unoptimized_instructions: Optional[int] = None,
+    unoptimized_instructions: int | None = None,
 ) -> str:
     """Format a concise Mindustry resource usage summary for CLI ``--stats``."""
     from .ir import IROp, IRRaw, IRSet
@@ -429,7 +429,7 @@ def _cli_compile_once(
             pass
 
     if show_stats:
-        unopt_count: Optional[int] = None
+        unopt_count: int | None = None
         if optimize_flag:
             try:
                 unopt_res = compile_py(
@@ -473,7 +473,7 @@ def _cli_compile_watch(
     args: argparse.Namespace,
     input_path: str,
     *,
-    _max_polls: Optional[int] = None,
+    _max_polls: int | None = None,
 ) -> int:
     """Watch a Python source file and recompile on mtime/size/inode changes (stdlib-only)."""
     interval = float(getattr(args, "watch_interval", 0.5))
@@ -481,7 +481,7 @@ def _cli_compile_watch(
         _cli_print("Error: --watch-interval must be a positive finite number", file=sys.stderr)
         return 1
 
-    def _file_sig() -> Optional[tuple[int, int, int]]:
+    def _file_sig() -> tuple[int, int, int] | None:
         try:
             st = os.stat(input_path)
             return (st.st_mtime_ns, st.st_size, st.st_ino)
@@ -596,7 +596,7 @@ def _cli_compile(args: argparse.Namespace) -> int:
     )
 
 
-_interactive_prompt_hook: Optional[Callable[[str], str]] = None
+_interactive_prompt_hook: Callable[[str], str] | None = None
 
 
 def _read_interactive_line(prompt: str) -> str:
@@ -737,7 +737,7 @@ def _cli_decompile(args: argparse.Namespace) -> int:
 
 
 
-def _prepare_cli_cache(args: argparse.Namespace) -> Optional[AnalysisCache]:
+def _prepare_cli_cache(args: argparse.Namespace) -> AnalysisCache | None:
     from pathlib import Path as _Path
 
     target_p = _Path(args.target)
@@ -767,7 +767,7 @@ def _prepare_cli_cache(args: argparse.Namespace) -> Optional[AnalysisCache]:
     return None
 
 
-def _print_cli_cache_stats(stats: Optional[CacheStats]) -> None:
+def _print_cli_cache_stats(stats: CacheStats | None) -> None:
     if stats is None:
         return
     _cli_print(
@@ -1213,7 +1213,7 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     """CLI entry point for Python-to-mlog compiler and mlog-to-Python decompiler."""
     parser = _build_cli_parser()
 

@@ -20,9 +20,7 @@ from typing import (
     TYPE_CHECKING,
     Any,
     Literal,
-    Optional,
     Self,
-    Union,
 )
 
 from . import mlog_registry as _mlog_reg
@@ -133,7 +131,7 @@ class CacheOptions:
 
     enabled: bool = True
     persist: bool = False
-    cache_dir: Optional[Union[str, Path]] = None
+    cache_dir: str | Path | None = None
     max_entries: int = 2048
     max_disk_entries: int = 4096
     backend: str = "json"
@@ -199,7 +197,7 @@ def _req_str(raw: dict[str, Any], key: str) -> str:
     return val
 
 
-def _opt_str(raw: dict[str, Any], key: str, default: Optional[str] = None) -> Optional[str]:
+def _opt_str(raw: dict[str, Any], key: str, default: str | None = None) -> str | None:
     if key not in raw or raw[key] is None:
         return default
     val = raw[key]
@@ -217,7 +215,7 @@ def _req_int(raw: dict[str, Any], key: str, *, non_negative: bool = False) -> in
     return val
 
 
-def _opt_int(raw: dict[str, Any], key: str, default: Optional[int] = None) -> Optional[int]:
+def _opt_int(raw: dict[str, Any], key: str, default: int | None = None) -> int | None:
     if key not in raw or raw[key] is None:
         return default
     val = raw[key]
@@ -253,7 +251,7 @@ def _serialize_loc(loc: ContentReferenceLocation) -> dict[str, Any]:
 
 def _deserialize_loc(
     raw: Any,
-    loc_memo: Optional[dict[tuple[Any, ...], ContentReferenceLocation]] = None,
+    loc_memo: dict[tuple[Any, ...], ContentReferenceLocation] | None = None,
 ) -> ContentReferenceLocation:
     if not isinstance(raw, dict):
         raise ValueError("Expected dict for location")  # noqa: TRY004 - cache corruption contract uses ValueError
@@ -352,7 +350,7 @@ def _serialize_cdef_ref(cdef: ContentDef) -> dict[str, str]:
 
 def _deserialize_cdef_ref(
     raw: Any,
-    memo: Optional[dict[tuple[str, str], ContentDef]] = None,
+    memo: dict[tuple[str, str], ContentDef] | None = None,
 ) -> ContentDef:
     d = _req_dict(raw, "content_ref")
     cat_s = _req_str(d, "category")
@@ -373,7 +371,7 @@ def _deserialize_cdef_ref(
 
 def _serialize_step_table(
     steps: Any,
-) -> tuple[list[dict[str, Any]], list[Optional[int]]]:
+) -> tuple[list[dict[str, Any]], list[int | None]]:
     """Deduplicate an ExplanationStep DAG into an indexed JSON node table."""
     table: list[dict[str, Any]] = []
     id_to_idx: dict[int, int] = {}
@@ -419,7 +417,7 @@ def _serialize_step_table(
                 )
         return id_to_idx[sid]
 
-    roots: list[Optional[int]] = [
+    roots: list[int | None] = [
         _intern(step) if step is not None else None for step in steps
     ]
     return table, roots
@@ -464,15 +462,15 @@ class _LazyStepTable:
     def __init__(
         self,
         *,
-        prov_bytes: Optional[bytes] = None,
-        dict_rows: Optional[list[dict[str, Any]]] = None,
-        loc_memo: Optional[dict[tuple[Any, ...], ContentReferenceLocation]] = None,
+        prov_bytes: bytes | None = None,
+        dict_rows: list[dict[str, Any]] | None = None,
+        loc_memo: dict[tuple[Any, ...], ContentReferenceLocation] | None = None,
     ) -> None:
         self._prov_bytes = prov_bytes
-        self._compact_rows: Optional[list[list[Any]]] = None
+        self._compact_rows: list[list[Any]] | None = None
         self._dict_rows = dict_rows
-        self._filenames: Optional[list[str]] = None
-        self._built: Optional[list[Optional[ExplanationStep]]] = (
+        self._filenames: list[str] | None = None
+        self._built: list[ExplanationStep | None] | None = (
             [None] * len(dict_rows) if dict_rows is not None else None
         )
         self._loc_memo: dict[tuple[Any, ...], ContentReferenceLocation] = (
@@ -752,7 +750,7 @@ def deserialize_dependency_report(raw: dict[str, Any]) -> ContentDependencyRepor
             raise ValueError(f"Invalid provenance_idx: {prov_idx!r}")
 
         allowed_raw = r_raw.get("allowed_types")
-        allowed_types: Optional[tuple[ContentType, ...]] = None
+        allowed_types: tuple[ContentType, ...] | None = None
         if allowed_raw is not None:
             allowed_list = _req_list(allowed_raw, "allowed_types")
             parsed_allowed: list[ContentType] = []
@@ -870,7 +868,7 @@ def _encode_split_analysis_payload(rep: ContentDependencyReport) -> tuple[bytes,
                 )
         return id_to_idx[sid]
 
-    root_ids: list[Optional[int]] = [
+    root_ids: list[int | None] = [
         _intern_step(rec.provenance) if rec.provenance is not None else None
         for rec in rep.inference_records
     ]
@@ -1049,7 +1047,7 @@ def _decode_split_analysis_payload(
         if status is None:
             raise ValueError(f"Unknown InferenceStatus: {r[1]!r}")
         allowed_raw = r[5]
-        allowed_types: Optional[tuple[ContentType, ...]] = None
+        allowed_types: tuple[ContentType, ...] | None = None
         if allowed_raw is not None:
             if not isinstance(allowed_raw, list):
                 raise ValueError("Invalid compact allowed_types")
@@ -1323,17 +1321,17 @@ def _encode_split_json_entry(
     return header + core_bytes + b',"prov":' + prov_bytes + b"}"
 
 
-_DecodedEnvelope = Union[
-    tuple[Literal["data"], str, dict[str, Any]],
-    tuple[Literal["split-v1"], str, bytes, bytes],
-]
+_DecodedEnvelope = (
+    tuple[Literal["data"], str, dict[str, Any]]
+    | tuple[Literal["split-v1"], str, bytes, bytes]
+)
 
 
 def _verify_and_extract_entry_envelope(
     raw_bytes: bytes,
     expected_kind: str,
     expected_digest: str,
-) -> Optional[_DecodedEnvelope]:
+) -> _DecodedEnvelope | None:
     # Fast-path for split-v1: parse header only, verify SHA-256 over slices, defer prov JSON parse!
     core_marker = b',"core":'
     pos = raw_bytes.find(core_marker, 0, 1024)
@@ -1517,13 +1515,13 @@ class _CrossProcessLock:
         self.exclusive = exclusive
         self.timeout = timeout
         self._dir_lock = _get_dir_thread_lock(disk_root)
-        self._fp: Optional[Any] = None
+        self._fp: Any | None = None
         self.locked = False
         self.locking_supported = (_fcntl is not None) or (_msvcrt is not None)
         self._reentrant = False
 
     def __enter__(self) -> Self:
-        held: Optional[dict[str, tuple[int, bool]]] = getattr(
+        held: dict[str, tuple[int, bool]] | None = getattr(
             _LOCK_THREAD_LOCAL, "held", None
         )
         if held is None:
@@ -1551,11 +1549,11 @@ class _CrossProcessLock:
 
     def __exit__(
         self,
-        exc_type: Optional[type[BaseException]],
-        exc_val: Optional[BaseException],
-        exc_tb: Optional[TracebackType],
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
     ) -> None:
-        held: Optional[dict[str, tuple[int, bool]]] = getattr(_LOCK_THREAD_LOCAL, "held", None)
+        held: dict[str, tuple[int, bool]] | None = getattr(_LOCK_THREAD_LOCAL, "held", None)
         try:
             if self._reentrant:
                 if held is not None and self._abs_key in held:
@@ -1575,7 +1573,7 @@ class _CrossProcessLock:
         if not self.locking_supported:
             return
         lock_path = os.path.join(self._abs_key, LOCK_FILENAME)
-        fp: Optional[IO[bytes]] = None
+        fp: IO[bytes] | None = None
         if self.exclusive:
             os.makedirs(self._abs_key, exist_ok=True)
             fp = open(lock_path, "a+b")  # noqa: SIM115 - OS lock fd must stay open until _release_os_lock
@@ -1722,7 +1720,7 @@ class _JsonDiskBackend:
         disk_root: Path,
         kind: str,
         digest: str,
-    ) -> tuple[Optional[_DecodedEnvelope], bool]:
+    ) -> tuple[_DecodedEnvelope | None, bool]:
         """Return (decoded_envelope, was_corrupt)."""
         epath_str = os.path.join(str(disk_root), "entries", f"{digest}.json")
         try:
@@ -1859,7 +1857,7 @@ class _JsonDiskBackend:
         disk_root: Path,
         scope_key: str,
         registry_fingerprint: str,
-    ) -> tuple[Optional[dict[str, str]], bool]:
+    ) -> tuple[dict[str, str] | None, bool]:
         spath = self._snapshot_path(disk_root, scope_key)
         try:
             raw_bytes = spath.read_bytes()
@@ -1987,11 +1985,11 @@ class _SqliteDiskBackend:
     def _db_path(disk_root: Path) -> Path:
         return disk_root / SQLITE_FILENAME
 
-    def _connect_ro(self, db_path: Path) -> Optional[sqlite3.Connection]:
+    def _connect_ro(self, db_path: Path) -> sqlite3.Connection | None:
         if not db_path.is_file():
             return None
         timeout = max(0.1, self.lock_timeout)
-        conn: Optional[sqlite3.Connection] = None
+        conn: sqlite3.Connection | None = None
         try:
             conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=timeout)
             # Trigger WAL/shm check immediately so read-only directories fall back cleanly.
@@ -2109,8 +2107,8 @@ class _SqliteDiskBackend:
         kind: str,
         digest: str,
         *,
-        conn: Optional[sqlite3.Connection] = None,
-    ) -> tuple[Optional[_DecodedEnvelope], bool]:
+        conn: sqlite3.Connection | None = None,
+    ) -> tuple[_DecodedEnvelope | None, bool]:
         own_conn = conn is None
         db_conn = conn if conn is not None else self._connect_ro(self._db_path(disk_root))
         if db_conn is None:
@@ -2164,7 +2162,7 @@ class _SqliteDiskBackend:
         if not pending_entries and not pending_snapshots:
             return
         for attempt in range(2):
-            conn: Optional[sqlite3.Connection] = None
+            conn: sqlite3.Connection | None = None
             try:
                 conn = self._connect_rw(disk_root)
                 conn.execute("BEGIN IMMEDIATE")
@@ -2234,7 +2232,7 @@ class _SqliteDiskBackend:
         disk_root: Path,
         scope_key: str,
         registry_fingerprint: str,
-    ) -> tuple[Optional[dict[str, str]], bool]:
+    ) -> tuple[dict[str, str] | None, bool]:
         conn = self._connect_ro(self._db_path(disk_root))
         if conn is None:
             return None, False
@@ -2329,15 +2327,15 @@ class AnalysisCache:
 
     def __init__(
         self,
-        options: Optional[CacheOptions] = None,
+        options: CacheOptions | None = None,
         *,
-        persist: Optional[bool] = None,
-        cache_dir: Optional[Union[str, Path]] = None,
-        max_entries: Optional[int] = None,
-        max_disk_entries: Optional[int] = None,
-        backend: Optional[str] = None,
-        lock_timeout: Optional[float] = None,
-        registry_fingerprint_fn: Optional[Callable[[], str]] = None,
+        persist: bool | None = None,
+        cache_dir: str | Path | None = None,
+        max_entries: int | None = None,
+        max_disk_entries: int | None = None,
+        backend: str | None = None,
+        lock_timeout: float | None = None,
+        registry_fingerprint_fn: Callable[[], str] | None = None,
     ) -> None:
         base = options or CacheOptions()
         self.options = CacheOptions(
@@ -2361,7 +2359,7 @@ class AnalysisCache:
         )
         self._module_static_mem: OrderedDict[tuple[str, str, str], Any] = OrderedDict()
         self._snapshots: dict[str, dict[str, str]] = {}
-        self.last_stats: Optional[CacheStats] = None
+        self.last_stats: CacheStats | None = None
 
         self._json_backend = _JsonDiskBackend(self.options.max_disk_entries)
         self._sqlite_backend = _SqliteDiskBackend(
@@ -2370,12 +2368,12 @@ class AnalysisCache:
 
         # Batch buffering state (guarded by self._lock)
         self._batch_depth = 0
-        self._batch_root: Optional[Path] = None
+        self._batch_root: Path | None = None
         self._pending_json_entries: list[tuple[str, str, str, bytes]] = []
         self._pending_sqlite_entries: list[tuple[str, str, str, str, str]] = []
         self._pending_snapshots: list[tuple[str, str, dict[str, str]]] = []
-        self._sqlite_read_conn: Optional[sqlite3.Connection] = None
-        self._sqlite_read_root: Optional[Path] = None
+        self._sqlite_read_conn: sqlite3.Connection | None = None
+        self._sqlite_read_root: Path | None = None
 
         # Observability counters for graceful degradation
         self._corrupt_ignored = 0
@@ -2430,7 +2428,7 @@ class AnalysisCache:
         )
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
-    def _disk_root(self, default_root: Optional[Path] = None) -> Optional[Path]:
+    def _disk_root(self, default_root: Path | None = None) -> Path | None:
         if not self.options.persist:
             return None
         if self.options.cache_dir is not None:
@@ -2448,7 +2446,7 @@ class AnalysisCache:
             self._sqlite_read_conn = None
             self._sqlite_read_root = None
 
-    def _get_sqlite_read_conn(self, disk_root: Path) -> Optional[sqlite3.Connection]:
+    def _get_sqlite_read_conn(self, disk_root: Path) -> sqlite3.Connection | None:
         if self._batch_depth > 0:
             if self._sqlite_read_conn is not None and self._sqlite_read_root == disk_root:
                 return self._sqlite_read_conn
@@ -2463,7 +2461,7 @@ class AnalysisCache:
         return None
 
     @contextmanager
-    def batch(self, *, default_root: Optional[Path] = None) -> Iterator[None]:
+    def batch(self, *, default_root: Path | None = None) -> Iterator[None]:
         """Batch disk writes and snapshot updates into a single cross-process transaction."""
         with self._lock:
             self._batch_depth += 1
@@ -2490,7 +2488,7 @@ class AnalysisCache:
                     self._close_sqlite_read_conn()
                     self._flush_pending_locked(default_root=flush_root)
 
-    def _flush_pending_locked(self, *, default_root: Optional[Path] = None) -> None:
+    def _flush_pending_locked(self, *, default_root: Path | None = None) -> None:
         json_entries = self._pending_json_entries
         sqlite_entries = self._pending_sqlite_entries
         snapshots = self._pending_snapshots
@@ -2523,8 +2521,8 @@ class AnalysisCache:
         self,
         scope_key: str,
         *,
-        default_root: Optional[Path] = None,
-        registry_fingerprint: Optional[str] = None,
+        default_root: Path | None = None,
+        registry_fingerprint: str | None = None,
     ) -> dict[str, str]:
         with self._lock:
             if scope_key in self._snapshots:
@@ -2564,8 +2562,8 @@ class AnalysisCache:
         scope_key: str,
         files_map: dict[str, str],
         *,
-        default_root: Optional[Path] = None,
-        registry_fingerprint: Optional[str] = None,
+        default_root: Path | None = None,
+        registry_fingerprint: str | None = None,
     ) -> None:
         with self._lock:
             snap_copy = dict(files_map)
@@ -2604,7 +2602,7 @@ class AnalysisCache:
         disk_root: Path,
         kind: str,
         digest: str,
-    ) -> Optional[_DecodedEnvelope]:
+    ) -> _DecodedEnvelope | None:
         try:
             with _CrossProcessLock(
                 disk_root, exclusive=False, timeout=self.options.lock_timeout
@@ -2630,8 +2628,8 @@ class AnalysisCache:
         self,
         digest: str,
         *,
-        default_root: Optional[Path] = None,
-    ) -> Optional[ContentDependencyReport]:
+        default_root: Path | None = None,
+    ) -> ContentDependencyReport | None:
         if not self.options.enabled:
             return None
         with self._lock:
@@ -2664,7 +2662,7 @@ class AnalysisCache:
         file_key: str,
         report: ContentDependencyReport,
         *,
-        default_root: Optional[Path] = None,
+        default_root: Path | None = None,
     ) -> None:
         if not self.options.enabled:
             return
@@ -2733,10 +2731,10 @@ class AnalysisCache:
         self,
         digest: str,
         *,
-        default_root: Optional[Path] = None,
-        dependency_report: Optional[ContentDependencyReport] = None,
-        analysis_digest: Optional[str] = None,
-    ) -> Optional[ContentValidationReport]:
+        default_root: Path | None = None,
+        dependency_report: ContentDependencyReport | None = None,
+        analysis_digest: str | None = None,
+    ) -> ContentValidationReport | None:
         if not self.options.enabled:
             return None
         with self._lock:
@@ -2759,7 +2757,7 @@ class AnalysisCache:
                         and analysis_digest is not None
                         and ref_digest == analysis_digest
                     ):
-                        dep_rep: Optional[ContentDependencyReport] = dependency_report
+                        dep_rep: ContentDependencyReport | None = dependency_report
                     else:
                         dep_rep = self.get_analysis(ref_digest, default_root=default_root)
                     if dep_rep is None:
@@ -2779,8 +2777,8 @@ class AnalysisCache:
         file_key: str,
         report: ContentValidationReport,
         *,
-        default_root: Optional[Path] = None,
-        analysis_digest: Optional[str] = None,
+        default_root: Path | None = None,
+        analysis_digest: str | None = None,
     ) -> None:
         if not self.options.enabled:
             return
@@ -2852,7 +2850,7 @@ class AnalysisCache:
         rel_path: str,
         mod_rel: str,
         content_hash: str,
-    ) -> Optional[Any]:
+    ) -> Any | None:
         """Return cached AST-free local static module summary if enabled."""
         if not self.options.enabled:
             return None
@@ -2883,9 +2881,9 @@ class AnalysisCache:
 
     def invalidate(
         self,
-        path: Union[str, Path],
+        path: str | Path,
         *,
-        default_root: Optional[Path] = None,
+        default_root: Path | None = None,
     ) -> int:
         """Invalidate cached entries associated with *path*; return number removed."""
         target_key = Path(path).as_posix()
@@ -2940,7 +2938,7 @@ class AnalysisCache:
                     self._disk_errors += 1
         return removed
 
-    def clear(self, *, default_root: Optional[Path] = None) -> None:
+    def clear(self, *, default_root: Path | None = None) -> None:
         """Clear all in-memory and managed persistent cache entries."""
         with self._lock:
             self._analysis_mem.clear()
@@ -2974,8 +2972,8 @@ class AnalysisCache:
 
 
 def resolve_cache_arg(
-    cache: Optional[Union[bool, AnalysisCache, CacheOptions]],
-) -> Optional[AnalysisCache]:
+    cache: bool | AnalysisCache | CacheOptions | None,
+) -> AnalysisCache | None:
     """Coerce a *cache* argument into an active AnalysisCache, or None if disabled."""
     if cache is None or cache is False:
         return None

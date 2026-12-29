@@ -6,7 +6,6 @@ cases record their explicit PRNG seed so every failure is 100% reproducible.
 
 import dataclasses
 import random
-from typing import Optional
 
 
 @dataclasses.dataclass(frozen=True)
@@ -14,7 +13,7 @@ class CorpusCase:
     name: str
     category: str
     source: str
-    seed: Optional[int] = None
+    seed: int | None = None
     allow_functions: bool = True
     fold_constants: bool = True
     max_steps: int = 400

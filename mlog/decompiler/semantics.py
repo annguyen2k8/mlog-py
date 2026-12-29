@@ -19,7 +19,6 @@ import keyword
 import math
 from collections.abc import Iterable
 from enum import Enum
-from typing import Optional
 
 from ..metadata import INTRINSIC_DEFINITIONS, IntrinsicDef
 from ..mlog_registry import (
@@ -59,7 +58,7 @@ _MIN_INT64 = -(1 << 63)
 _MAX_INT64 = (1 << 63) - 1
 
 
-def parse_mlog_int(token: str) -> Optional[int]:
+def parse_mlog_int(token: str) -> int | None:
     """Parse *token* as a signed 64-bit Mindustry integer literal, or return None."""
     if not token or "_" in token:
         return None
@@ -74,7 +73,7 @@ def parse_mlog_int(token: str) -> Optional[int]:
     return val
 
 
-def parse_mlog_float(token: str) -> Optional[float]:
+def parse_mlog_float(token: str) -> float | None:
     """Parse *token* as a finite Mindustry numeric literal, or return None.
 
     Mindustry ``Strings.parseDouble`` rejects underscores (``1_000``) and words
@@ -205,7 +204,7 @@ def is_static_keyword_slot(opcode: str, arg_idx: int) -> bool:
 def get_argument_semantic_role(
     opcode: str,
     arg_idx: int,
-    args: Optional[tuple[str, ...]] = None,
+    args: tuple[str, ...] | None = None,
 ) -> ArgumentSemanticRole:
     """Determine the semantic role of an argument given opcode and argument index."""
     # Special polymorphic opcode: ucontrol
@@ -342,7 +341,7 @@ def collect_program_defined_variables(instructions: Iterable[MlogInstruction]) -
 
 def get_instruction_read_vars(
     instr: MlogInstruction,
-    defined_variables: Optional[set[str]] = None,
+    defined_variables: set[str] | None = None,
 ) -> list[str]:
     """Get all variable names read by an instruction, filtering out block devices and enums."""
     op = instr.opcode
@@ -423,8 +422,8 @@ def format_semantic_argument(
     opcode: str,
     arg_idx: int,
     arg: str,
-    defined_variables: Optional[set[str]] = None,
-    args: Optional[tuple[str, ...]] = None,
+    defined_variables: set[str] | None = None,
+    args: tuple[str, ...] | None = None,
 ) -> str:
     """Format an argument into its proper Python DSL representation based on semantics and SSOT."""
     # Control operands need extra care to preserve object-vs-string semantics.

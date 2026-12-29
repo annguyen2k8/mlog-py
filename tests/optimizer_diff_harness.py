@@ -19,7 +19,7 @@ Guarantees:
 
 import dataclasses
 from collections.abc import Collection
-from typing import Any, Optional
+from typing import Any
 
 from mlog import compile_py
 from mlog.ir import IRNode
@@ -59,10 +59,10 @@ class CheckpointDiff:
     index: int
     base_len: int
     opt_len: int
-    base_step: Optional[int]
-    opt_step: Optional[int]
-    base_state: Optional[dict[str, Any]]
-    opt_state: Optional[dict[str, Any]]
+    base_step: int | None
+    opt_step: int | None
+    base_state: dict[str, Any] | None
+    opt_state: dict[str, Any] | None
 
 
 @dataclasses.dataclass
@@ -71,14 +71,14 @@ class OptimizerMismatchReport:
 
     case_name: str
     category: str
-    seed: Optional[int]
+    seed: int | None
     source: str
     base_mlog: str
     opt_mlog: str
     pass_context: list[PassActivation]
     layout_unsafe: bool
-    first_observable_diff: Optional[CheckpointDiff]
-    first_io_diff: Optional[CheckpointDiff]
+    first_observable_diff: CheckpointDiff | None
+    first_io_diff: CheckpointDiff | None
     mismatch_reasons: list[str]
 
     def format(self) -> str:
@@ -126,7 +126,7 @@ class OptimizerDiffResult:
 
     case_name: str
     category: str
-    seed: Optional[int]
+    seed: int | None
     comparison: TraceComparisonResult
     pass_context: list[PassActivation]
     layout_unsafe: bool
@@ -134,7 +134,7 @@ class OptimizerDiffResult:
     opt_mlog: str
     base_lines: int
     opt_lines: int
-    report: Optional[OptimizerMismatchReport]
+    report: OptimizerMismatchReport | None
 
     @property
     def is_equivalent(self) -> bool:
@@ -217,7 +217,7 @@ def _find_first_checkpoint_diff(
     kind: str,
     base_cps: list[TracePoint],
     opt_cps: list[TracePoint],
-) -> Optional[CheckpointDiff]:
+) -> CheckpointDiff | None:
     limit = max(len(base_cps), len(opt_cps))
     for i in range(limit):
         b_pt = base_cps[i] if i < len(base_cps) else None
@@ -256,7 +256,7 @@ class OptimizerDiffHarness:
         *,
         case_name: str = "<case>",
         category: str = "general",
-        seed: Optional[int] = None,
+        seed: int | None = None,
         filename: str = "<stdin>",
         allow_functions: bool = True,
         fold_constants: bool = True,
@@ -306,8 +306,8 @@ class OptimizerDiffHarness:
             if ir_twice != res_opt.ir:
                 reasons.append("Optimizer pipeline is not idempotent: optimize(optimize(ir)) != optimize(ir)")
 
-        first_obs_diff: Optional[CheckpointDiff] = None
-        first_io_diff: Optional[CheckpointDiff] = None
+        first_obs_diff: CheckpointDiff | None = None
+        first_io_diff: CheckpointDiff | None = None
         if reasons:
             if sample_steps and check_observable_checkpoints and not comparison.equivalent_observable_checkpoints:
                 first_obs_diff = _find_first_checkpoint_diff(
@@ -322,7 +322,7 @@ class OptimizerDiffHarness:
                     comparison.rt_trace.io_checkpoints(),
                 )
 
-        report: Optional[OptimizerMismatchReport] = None
+        report: OptimizerMismatchReport | None = None
         if reasons:
             report = OptimizerMismatchReport(
                 case_name=case_name,

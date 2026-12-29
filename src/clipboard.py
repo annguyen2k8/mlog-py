@@ -16,7 +16,6 @@ import subprocess
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Optional
 
 
 @dataclass(frozen=True)
@@ -29,9 +28,9 @@ class ClipboardBackend:
 
 
 def is_termux(
-    environ: Optional[Mapping[str, str]] = None,
-    platform: Optional[str] = None,
-    executable: Optional[str] = None,
+    environ: Mapping[str, str] | None = None,
+    platform: str | None = None,
+    executable: str | None = None,
 ) -> bool:
     """Return True if running in a Termux environment on Android."""
     plat = sys.platform if platform is None else platform
@@ -49,11 +48,11 @@ def is_termux(
 
 
 def detect_clipboard_backend(
-    which_fn: Optional[Callable[[str], Optional[str]]] = None,
-    environ: Optional[Mapping[str, str]] = None,
-    platform: Optional[str] = None,
-    executable: Optional[str] = None,
-) -> Optional[ClipboardBackend]:
+    which_fn: Callable[[str], str | None] | None = None,
+    environ: Mapping[str, str] | None = None,
+    platform: str | None = None,
+    executable: str | None = None,
+) -> ClipboardBackend | None:
     """Detect the most appropriate clipboard backend for the current platform.
 
     Checks available command-line tools in prioritized order:
@@ -149,9 +148,9 @@ def detect_clipboard_backend(
 
 
 def get_clipboard_install_instructions(
-    environ: Optional[Mapping[str, str]] = None,
-    platform: Optional[str] = None,
-    executable: Optional[str] = None,
+    environ: Mapping[str, str] | None = None,
+    platform: str | None = None,
+    executable: str | None = None,
 ) -> str:
     """Return platform-specific installation instructions for missing clipboard tools."""
     env = os.environ if environ is None else environ
@@ -180,7 +179,7 @@ def get_clipboard_install_instructions(
 
 def copy_to_clipboard(
     text: str,
-    backend: Optional[ClipboardBackend] = None,
+    backend: ClipboardBackend | None = None,
     timeout: float = 5.0,
 ) -> tuple[bool, str]:
     """Copy text to system clipboard using detected or provided backend.

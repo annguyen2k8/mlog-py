@@ -15,7 +15,7 @@ import os
 import re
 import struct
 import sys
-from typing import Any, Optional
+from typing import Any
 
 MIND_VERSION = "v160.9"
 
@@ -97,13 +97,13 @@ def _load_logic_ids(logicids_path: str) -> dict[str, dict[str, int]]:
     return result
 
 
-def _extract_brace_blocks(body: str) -> list[tuple[Optional[str], str, str, str]]:
+def _extract_brace_blocks(body: str) -> list[tuple[str | None, str, str, str]]:
     """Extract top-level `field = new Class("name"...){...};` or `new Class("name"...){...};` entries.
 
     Returns list of (field_name, class_name, content_name, init_body).
     Only matches declarations at top-level statement indentation inside `load()`.
     """
-    entries: list[tuple[Optional[str], str, str, str]] = []
+    entries: list[tuple[str | None, str, str, str]] = []
     # Match declarations starting at 8 spaces inside load() up to the opening '('
     pattern = re.compile(
         r'^[ ]{8}(?:([A-Za-z0-9_]+)\s*=\s*)?new\s+([A-Za-z0-9_]+)\s*\(\s*"([a-zA-Z0-9_\-]+)"',
@@ -826,7 +826,7 @@ def extract_tech_tree(
 
         # Tokenize nodeRoot(..., field, () -> { ... }) and node(field, ..., () -> { ... }) / node(field);
         # Simple recursive descent over braces for () -> { ... }
-        stack: list[Optional[str]] = []
+        stack: list[str | None] = []
         i = 0
         n = len(text)
         brace_stack: list[bool] = []  # True if brace belongs to a tech node lambda
@@ -839,7 +839,7 @@ def extract_tech_tree(
                     arg_m = re.match(r'\s*"[^"]+"\s*,\s*([A-Za-z0-9_]+)', text[arg_start:])
                 else:
                     arg_m = re.match(r"\s*([A-Za-z0-9_]+)", text[arg_start:])
-                node_name: Optional[str] = None
+                node_name: str | None = None
                 if arg_m:
                     field = arg_m.group(1)
                     node_name = field_to_content.get(field)

@@ -25,7 +25,6 @@ import zipfile
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -124,18 +123,18 @@ _HARNESS_CLASS = ("mindustry", "test", "MindustryHarness.class")
 class MindustryDiscovery:
     """Validated locations needed to launch the Mindustry harness."""
 
-    core_path: Optional[str]
+    core_path: str | None
     arc_entries: tuple[str, ...]
-    harness_build: Optional[str]
-    assets_path: Optional[str]
-    error: Optional[str]
+    harness_build: str | None
+    assets_path: str | None
+    error: str | None
 
     @property
     def available(self) -> bool:
         return self.classpath is not None and self.assets_path is not None
 
     @property
-    def classpath(self) -> Optional[str]:
+    def classpath(self) -> str | None:
         if not self.core_path or not self.arc_entries or not self.harness_build:
             return None
         entries = list(self.arc_entries)
@@ -143,7 +142,7 @@ class MindustryDiscovery:
         return os.pathsep.join(entries)
 
 
-def _expand_path(value: str, base: Optional[Path] = None) -> str:
+def _expand_path(value: str, base: Path | None = None) -> str:
     path = Path(os.path.expandvars(os.path.expanduser(str(value))))
     if not path.is_absolute() and base is not None:
         path = base / path
@@ -162,7 +161,7 @@ def _unique_paths(paths: Iterable[Path]) -> list[Path]:
     return result
 
 
-def _jar_names(path: Path) -> Optional[set[str]]:
+def _jar_names(path: Path) -> set[str] | None:
     """Return the archive's entry names, or None when it is not a valid jar."""
     try:
         with zipfile.ZipFile(path) as archive:
@@ -194,7 +193,7 @@ def _missing_classes(
                 missing.append("/".join(parts))
         return missing
 
-    names: Optional[set[str]] = None
+    names: set[str] | None = None
     if path.is_file() and path.suffix.lower() == ".jar":
         names = _jar_names(path)
     if names is None:
@@ -229,7 +228,7 @@ def _config_candidates(repo_root: Path) -> list[str]:
     return list(dict.fromkeys(candidates))
 
 
-def load_config(repo_root: Optional[Path] = None) -> tuple[dict[str, str], Optional[str]]:
+def load_config(repo_root: Path | None = None) -> tuple[dict[str, str], str | None]:
     """Load the first available Mindustry discovery config file.
 
     Relative paths are resolved against the config file's directory.  An
@@ -374,9 +373,9 @@ def _core_candidate_error(label: str, value: str, candidates: Sequence[Path]) ->
 
 
 def find_mindustry_core(
-    repo_root: Optional[Path] = None,
-    config: Optional[dict[str, str]] = None,
-) -> tuple[Optional[str], Optional[str]]:
+    repo_root: Path | None = None,
+    config: dict[str, str] | None = None,
+) -> tuple[str | None, str | None]:
     """Find compiled Mindustry core classes, validating all harness classes."""
     root = Path(repo_root or _REPO_ROOT)
     config = config or {}
@@ -529,9 +528,9 @@ def _arc_value_error(label: str, value: str, missing: Sequence[str]) -> str:
 
 
 def find_arc_entries(
-    repo_root: Optional[Path] = None,
-    config: Optional[dict[str, str]] = None,
-) -> tuple[tuple[str, ...], Optional[str]]:
+    repo_root: Path | None = None,
+    config: dict[str, str] | None = None,
+) -> tuple[tuple[str, ...], str | None]:
     """Find Arc jars/classes required by the Mindustry harness."""
     root = Path(repo_root or _REPO_ROOT)
     config = config or {}
@@ -575,9 +574,9 @@ def find_arc_entries(
 
 
 def find_harness_build(
-    repo_root: Optional[Path] = None,
-    config: Optional[dict[str, str]] = None,
-) -> tuple[Optional[str], Optional[str]]:
+    repo_root: Path | None = None,
+    config: dict[str, str] | None = None,
+) -> tuple[str | None, str | None]:
     """Find a compiled ``MindustryHarness`` output directory."""
     root = Path(repo_root or _REPO_ROOT)
     config = config or {}
@@ -618,7 +617,7 @@ def find_harness_build(
     return None, "; ".join(errors)
 
 
-def _valid_assets_dir(value: str) -> Optional[str]:
+def _valid_assets_dir(value: str) -> str | None:
     path = Path(value)
     if path.is_file() and path.name.lower() == "logicids.dat":
         path = path.parent
@@ -628,7 +627,7 @@ def _valid_assets_dir(value: str) -> Optional[str]:
     return None
 
 
-def _core_checkout_root(core_path: Optional[str]) -> Optional[Path]:
+def _core_checkout_root(core_path: str | None) -> Path | None:
     """Return the checkout owning a compiled core path, if it has a core dir."""
     if not core_path:
         return None
@@ -642,7 +641,7 @@ def _core_checkout_root(core_path: Optional[str]) -> Optional[Path]:
     return None
 
 
-def _assets_candidates_from_core(core_path: Optional[str]) -> list[Path]:
+def _assets_candidates_from_core(core_path: str | None) -> list[Path]:
     if not core_path:
         return []
     path = Path(core_path)
@@ -673,10 +672,10 @@ def _assets_error(checked: Sequence[Path]) -> str:
 
 
 def find_assets(
-    core_path: Optional[str] = None,
-    repo_root: Optional[Path] = None,
-    config: Optional[dict[str, str]] = None,
-) -> tuple[Optional[str], Optional[str]]:
+    core_path: str | None = None,
+    repo_root: Path | None = None,
+    config: dict[str, str] | None = None,
+) -> tuple[str | None, str | None]:
     """Find the Mindustry core assets directory containing ``logicids.dat``."""
     root = Path(repo_root or _REPO_ROOT)
     config = config or {}
@@ -730,7 +729,7 @@ def find_assets(
     return None, "; ".join(errors)
 
 
-def discover(repo_root: Optional[Path] = None) -> MindustryDiscovery:
+def discover(repo_root: Path | None = None) -> MindustryDiscovery:
     """Run the complete validated discovery process."""
     root = Path(repo_root or _REPO_ROOT)
     config, config_error = load_config(root)

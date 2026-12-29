@@ -10,7 +10,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Any, Optional, Union
+from typing import Any
 
 from .content import (
     MINDUSTRY_VERSION,
@@ -94,7 +94,7 @@ _CONTENT_ENUM_CLASSES: set[str] = {
 }
 
 
-def _coerce_severity(value: Union[DiagnosticSeverity, str]) -> DiagnosticSeverity:
+def _coerce_severity(value: DiagnosticSeverity | str) -> DiagnosticSeverity:
     if isinstance(value, DiagnosticSeverity):
         return value
     return DiagnosticSeverity(value.lower())
@@ -108,18 +108,18 @@ class ContentDiagnostic:
     severity: DiagnosticSeverity
     message: str
     file: str = "<stdin>"
-    location: Optional[ContentReferenceLocation] = None
+    location: ContentReferenceLocation | None = None
     related_contents: tuple[str, ...] = ()
-    suggestion: Optional[str] = None
+    suggestion: str | None = None
     inference_records: tuple[ContentInferenceRecord, ...] = ()
 
     @property
-    def line(self) -> Optional[int]:
+    def line(self) -> int | None:
         """1-based source line number if a location is attached."""
         return self.location.line if self.location is not None else None
 
     @property
-    def column(self) -> Optional[int]:
+    def column(self) -> int | None:
         """0-based source column offset if a location is attached."""
         return self.location.column if self.location is not None else None
 
@@ -155,10 +155,10 @@ def _sort_diagnostics(diags: Iterable[ContentDiagnostic]) -> tuple[ContentDiagno
 def _filter_diagnostics(
     diagnostics: Sequence[ContentDiagnostic],
     *,
-    severity: Optional[Union[DiagnosticSeverity, str]] = None,
-    min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
-    code: Optional[str] = None,
-    file: Optional[str] = None,
+    severity: DiagnosticSeverity | str | None = None,
+    min_severity: DiagnosticSeverity | str | None = None,
+    code: str | None = None,
+    file: str | None = None,
 ) -> tuple[ContentDiagnostic, ...]:
     sev_exact = _coerce_severity(severity) if severity is not None else None
     sev_min = _coerce_severity(min_severity) if min_severity is not None else None
@@ -189,9 +189,9 @@ class ContentValidationReport:
     def filter(
         self,
         *,
-        severity: Optional[Union[DiagnosticSeverity, str]] = None,
-        min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
-        code: Optional[str] = None,
+        severity: DiagnosticSeverity | str | None = None,
+        min_severity: DiagnosticSeverity | str | None = None,
+        code: str | None = None,
     ) -> tuple[ContentDiagnostic, ...]:
         """Return diagnostics matching the given severity and/or code filters."""
         return _filter_diagnostics(
@@ -201,7 +201,7 @@ class ContentValidationReport:
             code=code,
         )
 
-    def by_severity(self, severity: Union[DiagnosticSeverity, str]) -> tuple[ContentDiagnostic, ...]:
+    def by_severity(self, severity: DiagnosticSeverity | str) -> tuple[ContentDiagnostic, ...]:
         """Return diagnostics with the specified exact *severity*."""
         return self.filter(severity=severity)
 
@@ -263,8 +263,8 @@ class ContentValidationReport:
     def to_dict(
         self,
         *,
-        min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
-        code: Optional[str] = None,
+        min_severity: DiagnosticSeverity | str | None = None,
+        code: str | None = None,
         include_explanations: bool = False,
     ) -> dict[str, Any]:
         """Return a JSON-serializable dictionary representation."""
@@ -282,10 +282,10 @@ class ContentValidationReport:
 
     def to_json(
         self,
-        indent: Optional[int] = 2,
+        indent: int | None = 2,
         *,
-        min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
-        code: Optional[str] = None,
+        min_severity: DiagnosticSeverity | str | None = None,
+        code: str | None = None,
         include_explanations: bool = False,
     ) -> str:
         """Serialize the validation report to a JSON string."""
@@ -301,8 +301,8 @@ class ContentValidationReport:
     def to_markdown(
         self,
         *,
-        min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
-        code: Optional[str] = None,
+        min_severity: DiagnosticSeverity | str | None = None,
+        code: str | None = None,
         include_explanations: bool = False,
     ) -> str:
         """Format the validation report as a human-readable Markdown document."""
@@ -343,15 +343,15 @@ class ProjectValidationReport:
     project_report: ProjectContentReport
     file_reports: dict[str, ContentValidationReport]
     diagnostics: tuple[ContentDiagnostic, ...]
-    cache_stats: Optional[CacheStats] = None
+    cache_stats: CacheStats | None = None
 
     def filter(
         self,
         *,
-        severity: Optional[Union[DiagnosticSeverity, str]] = None,
-        min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
-        code: Optional[str] = None,
-        file: Optional[str] = None,
+        severity: DiagnosticSeverity | str | None = None,
+        min_severity: DiagnosticSeverity | str | None = None,
+        code: str | None = None,
+        file: str | None = None,
     ) -> tuple[ContentDiagnostic, ...]:
         """Return diagnostics matching the given severity, code, and/or file filters."""
         return _filter_diagnostics(
@@ -362,7 +362,7 @@ class ProjectValidationReport:
             file=file,
         )
 
-    def by_severity(self, severity: Union[DiagnosticSeverity, str]) -> tuple[ContentDiagnostic, ...]:
+    def by_severity(self, severity: DiagnosticSeverity | str) -> tuple[ContentDiagnostic, ...]:
         """Return diagnostics with the specified exact *severity*."""
         return self.filter(severity=severity)
 
@@ -370,7 +370,7 @@ class ProjectValidationReport:
         """Return diagnostics with the specified diagnostic *code*."""
         return self.filter(code=code)
 
-    def for_file(self, path: Union[str, Path]) -> tuple[ContentDiagnostic, ...]:
+    def for_file(self, path: str | Path) -> tuple[ContentDiagnostic, ...]:
         """Return diagnostics belonging to *path*."""
         return self.filter(file=str(path))
 
@@ -429,8 +429,8 @@ class ProjectValidationReport:
     def to_dict(
         self,
         *,
-        min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
-        code: Optional[str] = None,
+        min_severity: DiagnosticSeverity | str | None = None,
+        code: str | None = None,
         include_explanations: bool = False,
         include_cache_stats: bool = False,
     ) -> dict[str, Any]:
@@ -451,10 +451,10 @@ class ProjectValidationReport:
 
     def to_json(
         self,
-        indent: Optional[int] = 2,
+        indent: int | None = 2,
         *,
-        min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
-        code: Optional[str] = None,
+        min_severity: DiagnosticSeverity | str | None = None,
+        code: str | None = None,
         include_explanations: bool = False,
         include_cache_stats: bool = False,
     ) -> str:
@@ -472,8 +472,8 @@ class ProjectValidationReport:
     def to_markdown(
         self,
         *,
-        min_severity: Optional[Union[DiagnosticSeverity, str]] = None,
-        code: Optional[str] = None,
+        min_severity: DiagnosticSeverity | str | None = None,
+        code: str | None = None,
         include_explanations: bool = False,
     ) -> str:
         """Format the project validation report as a human-readable Markdown document."""
@@ -540,7 +540,7 @@ def _append_markdown_diagnostic_sections(
         lines.append("")
 
 
-def _suggest_token(token: str) -> Optional[str]:
+def _suggest_token(token: str) -> str | None:
     if not token.startswith("@"):
         return None
     all_tokens = set(_get_token_index().keys()) | _get_non_content_builtin_tokens()
@@ -553,7 +553,7 @@ def _suggest_token(token: str) -> Optional[str]:
 def _classify_unknown_reference(unk: UnknownContentReference, filename: str) -> list[ContentDiagnostic]:
     """Convert an analyzer UnknownContentReference into typed ContentDiagnostic(s)."""
     results: list[ContentDiagnostic] = []
-    locs: tuple[Optional[ContentReferenceLocation], ...] = (
+    locs: tuple[ContentReferenceLocation | None, ...] = (
         unk.locations if unk.locations else (None,)
     )
     for loc in locs:
@@ -643,7 +643,7 @@ def _resolve_python_content_or_enum(
     content_aliases: set[str],
     collection_aliases: dict[str, str],
     filename: str,
-) -> Optional[ContentDef]:
+) -> ContentDef | None:
     if isinstance(node, ast.Attribute):
         try:
             resolved = resolve_content_attr_chain(
@@ -682,7 +682,7 @@ def _collect_python_usage_context(
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
-            func_name: Optional[str] = None
+            func_name: str | None = None
             if isinstance(node.func, ast.Name):
                 func_name = node.func.id
             elif isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
@@ -726,7 +726,7 @@ def _collect_python_usage_context(
         for sub in ast.walk(node):
             if not isinstance(sub, ast.Call):
                 continue
-            fname: Optional[str] = None
+            fname: str | None = None
             if isinstance(sub.func, ast.Name):
                 fname = sub.func.id
             elif isinstance(sub.func, ast.Attribute) and isinstance(sub.func.value, ast.Name):
@@ -936,7 +936,7 @@ def _collect_mlog_usage_context(
                 ctx.invalid_lookup_categories.append((cat_arg, loc))
             if dataflow and len(instr.args) >= 3 and cat_arg in valid_lookup_types:
                 dest, idx_arg = instr.args[1], instr.args[2]
-                idx_val: Optional[int] = None
+                idx_val: int | None = None
                 try:
                     idx_val = int(idx_arg)
                 except ValueError:
@@ -1012,7 +1012,7 @@ def _planet_exclusivity_check(
     defs: Sequence[ContentDef],
     first_loc_by_key: dict[tuple[ContentType, str], ContentReferenceLocation],
     filename: str,
-) -> Optional[ContentDiagnostic]:
+) -> ContentDiagnostic | None:
     """Warn if resolved definitions require mutually exclusive Mindustry planets."""
     planet_sets: list[tuple[ContentDef, set[str]]] = []
     for cdef in defs:
@@ -1397,7 +1397,7 @@ def validate_content(
     mode: str = "auto",
     filename: str = "<stdin>",
     dataflow: bool = False,
-    options: Optional[AnalysisOptions] = None,
+    options: AnalysisOptions | None = None,
     interprocedural: bool = False,
 ) -> ContentValidationReport:
     """Validate a Python DSL or compiled ``.mlog`` program against Mindustry v160.7 rules.
@@ -1433,14 +1433,14 @@ def validate_content(
 
 
 def validate_project(
-    target: Union[str, Path, Iterable[Union[str, Path]]],
+    target: str | Path | Iterable[str | Path],
     *,
     recursive: bool = True,
-    exclude_dirs: Optional[Iterable[str]] = None,
+    exclude_dirs: Iterable[str] | None = None,
     extensions: tuple[str, ...] = (".py", ".mlog"),
     dataflow: bool = False,
-    options: Optional[AnalysisOptions] = None,
-    cache: Optional[Union[bool, AnalysisCache, CacheOptions]] = None,
+    options: AnalysisOptions | None = None,
+    cache: bool | AnalysisCache | CacheOptions | None = None,
     interprocedural: bool = False,
 ) -> ProjectValidationReport:
     """Validate all Python DSL and ``.mlog`` files in a project or file collection.
@@ -1480,7 +1480,7 @@ def validate_project(
 
         for rel_path, dep_rep in sorted(project_report.file_reports.items()):
             text, content_hash, suffix, ckey = file_meta[rel_path]
-            val_rep: Optional[ContentValidationReport] = None
+            val_rep: ContentValidationReport | None = None
             if cache_obj is not None:
                 vkey = cache_obj.build_key(
                     kind="validation",
@@ -1572,7 +1572,7 @@ def validate_project(
                 )
             )
 
-    combined_stats: Optional[CacheStats] = None
+    combined_stats: CacheStats | None = None
     if cache_obj is not None and project_report.cache_stats is not None:
         a_stats = project_report.cache_stats
         combined_stats = CacheStats(

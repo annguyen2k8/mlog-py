@@ -6,7 +6,7 @@ formal parameters (Parameter), return values (ReturnValue), and program-level co
 """
 
 from dataclasses import dataclass, field
-from typing import Any, Optional, Union
+from typing import Any
 
 from .expression import Expr
 from .instruction import MlogInstruction
@@ -25,7 +25,7 @@ class Parameter:
 @dataclass
 class ReturnValue:
     """Represents a returned expression wrapper."""
-    value: Optional[Expr] = None
+    value: Expr | None = None
 
     def to_python(self) -> str:
         return self.value.to_python() if self.value is not None else ""
@@ -34,7 +34,7 @@ class ReturnValue:
 @dataclass
 class ReturnNode(StructuredNode):
     """Represents a 'return' statement in a function body."""
-    value: Optional[Expr] = None
+    value: Expr | None = None
     source_addresses: list[int] = field(default_factory=list)
 
     def to_python(self, indent: int = 0) -> str:
@@ -49,7 +49,7 @@ class CallNode(StructuredNode):
     """Represents a function call statement: [target = ] func(arg1, arg2, ...)."""
     func_name: str
     args: list[Expr] = field(default_factory=list)
-    target: Optional[str] = None
+    target: str | None = None
     source_addresses: list[int] = field(default_factory=list)
 
     def to_python(self, indent: int = 0) -> str:
@@ -64,10 +64,10 @@ class CallNode(StructuredNode):
 class FunctionDef(StructuredNode):
     """Represents a recovered function definition: def name(params): ..."""
     name: str
-    parameters: list[Union[str, Parameter]] = field(default_factory=list)
+    parameters: list[str | Parameter] = field(default_factory=list)
     body: list[StructuredNode] = field(default_factory=list)
-    return_var: Optional[str] = None
-    retval_var: Optional[str] = None
+    return_var: str | None = None
+    retval_var: str | None = None
     entry_address: int = 0
     source_addresses: list[int] = field(default_factory=list)
 

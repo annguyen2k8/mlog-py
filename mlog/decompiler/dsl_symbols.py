@@ -7,7 +7,7 @@ SSOT: src.metadata.DSL_SYMBOLS and src.metadata.ALL_REGISTRY_ENUMS.
 
 import ast
 from collections.abc import Callable, Iterable
-from typing import Any, Optional, Union
+from typing import Any
 
 from ..metadata import DSL_SYMBOLS
 
@@ -18,8 +18,8 @@ PYTHON_BUILTIN_FUNCTIONS: set[str] = {"min", "max"}
 def _collect_expr_symbols(
     expr: Any,
     symbols: set[str],
-    defined_funcs: Optional[set[str]] = None,
-    defined_vars: Optional[set[str]] = None,
+    defined_funcs: set[str] | None = None,
+    defined_vars: set[str] | None = None,
 ) -> None:
     """Recursively collect DSL symbols from an Expression IR node."""
     if expr is None:
@@ -178,8 +178,8 @@ def _collect_defined_vars(nodes: Iterable[Any], defined_vars: set[str]) -> None:
 def _collect_node_symbols(
     node: Any,
     symbols: set[str],
-    defined_funcs: Optional[set[str]] = None,
-    defined_vars: Optional[set[str]] = None,
+    defined_funcs: set[str] | None = None,
+    defined_vars: set[str] | None = None,
 ) -> None:
     """Collect DSL symbols from a StructuredNode or FunctionDef using lexical scope bindings."""
     if node is None:
@@ -427,13 +427,13 @@ class _DSLSymbolASTVisitor(ast.NodeVisitor):
         if node.msg is not None:
             self.visit(node.msg)
 
-    def _bind_name(self, name: str, scope: Optional[_LexicalScope] = None) -> None:
+    def _bind_name(self, name: str, scope: _LexicalScope | None = None) -> None:
         target_scope = scope if scope is not None else self.scope_stack[-1]
         target_scope.assigned_names.add(name)
         if target_scope.is_module:
             target_scope.assigned_so_far.add(name)
 
-    def _visit_func_def(self, node: Union[ast.FunctionDef, ast.AsyncFunctionDef]) -> None:
+    def _visit_func_def(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         enclosing = self.scope_stack[-1]
         for dec in node.decorator_list:
             self.visit(dec)
@@ -807,7 +807,7 @@ def extract_dsl_symbols_from_ast(code: str) -> set[str]:
     return free_names
 
 
-def get_required_dsl_imports(program: Any, rendered_body: Optional[str] = None) -> set[str]:
+def get_required_dsl_imports(program: Any, rendered_body: str | None = None) -> set[str]:
     """Get complete, verified set of DSL symbols that need to be imported.
 
     Derives symbols from program IR and optionally verifies/augments via AST analysis

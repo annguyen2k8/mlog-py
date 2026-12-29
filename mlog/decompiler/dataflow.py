@@ -6,7 +6,7 @@ performs safe copy/constant propagation, and eliminates compiler temporaries
 strictly following the Zero Guessing principle.
 """
 
-from typing import Any, Optional
+from typing import Any
 
 from .expression import (
     MLOG_TO_PY_BINARY_OPS,
@@ -79,7 +79,7 @@ def semantic_argument_to_expr(
     opcode: str,
     arg_idx: int,
     arg: str,
-    defined_variables: Optional[set[str]],
+    defined_variables: set[str] | None,
     all_args: tuple[str, ...],
 ) -> Expr:
     """Convert an instruction argument to an Expr node respecting semantic roles and SSOT."""
@@ -184,7 +184,7 @@ def substitute_variable(expr: Expr, var_name: str, replacement: Expr) -> Expr:
     return expr
 
 
-def get_expr_variables(expr: Optional[Expr]) -> set[str]:
+def get_expr_variables(expr: Expr | None) -> set[str]:
     """Return all variable names referenced in expr."""
     return expr.variables_used if expr is not None else set()
 
@@ -417,7 +417,7 @@ def inline_temporary_into_instruction(
     instr: MlogInstruction,
     target: str,
     value: Expr,
-) -> Optional[MlogInstruction]:
+) -> MlogInstruction | None:
     """Substitute a single-use temporary or alias into a raw instruction operand.
 
     Returns a new ``MlogInstruction`` when every occurrence of ``target`` in the
@@ -901,7 +901,7 @@ class DataflowTransformer:
         """Count total occurrences of each variable across all nodes and nested scopes."""
         counts: dict[str, int] = {}
 
-        def count_expr(expr: Optional[Expr]) -> None:
+        def count_expr(expr: Expr | None) -> None:
             if expr is None:
                 return
             if isinstance(expr, VariableExpr):
@@ -985,7 +985,7 @@ class DataflowTransformer:
 
         return counts
 
-    def _extract_print_template(self, node: StructuredNode) -> Optional[tuple[str, list[int]]]:
+    def _extract_print_template(self, node: StructuredNode) -> tuple[str, list[int]] | None:
         """Extract template text and source addresses if node is a print of a string literal."""
         if isinstance(node, ExprStmtNode) and isinstance(node.expr, CallExpr) and node.expr.func == "print":
             if len(node.expr.args) == 1:
@@ -1000,7 +1000,7 @@ class DataflowTransformer:
                     return unescape_mlog_string(arg), list(node.source_addresses)
         return None
 
-    def _extract_format_arg(self, node: StructuredNode) -> Optional[tuple[Expr, list[int]]]:
+    def _extract_format_arg(self, node: StructuredNode) -> tuple[Expr, list[int]] | None:
         """Extract argument expression and source addresses if node is a format call."""
         if isinstance(node, ExprStmtNode) and isinstance(node.expr, CallExpr) and node.expr.func == "format":
             if len(node.expr.args) == 1:

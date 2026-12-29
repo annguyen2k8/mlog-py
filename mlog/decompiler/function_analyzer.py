@@ -7,7 +7,6 @@ Guarantees semantic correctness and strict Zero Guessing.
 
 import ast
 from dataclasses import dataclass, field
-from typing import Optional
 
 from .cfg import ControlFlowGraph, build_region_cfg
 from .dataflow import DataflowTransformer
@@ -172,9 +171,9 @@ class CallSiteInfo:
     call_jump_address: int
     target_entry_address: int
     return_site_address: int
-    return_var: Optional[str] = None
-    retval_var: Optional[str] = None
-    target_var: Optional[str] = None
+    return_var: str | None = None
+    retval_var: str | None = None
+    target_var: str | None = None
     parameter_set_addresses: list[int] = field(default_factory=list)
     arg_values: dict[str, str] = field(default_factory=dict)
 
@@ -185,8 +184,8 @@ class FunctionCandidate:
     name: str
     entry_address: int
     end_address: int
-    return_var: Optional[str] = None
-    retval_var: Optional[str] = None
+    return_var: str | None = None
+    retval_var: str | None = None
     return_addresses: list[int] = field(default_factory=list)
     call_sites: list[CallSiteInfo] = field(default_factory=list)
     parameters: list[str] = field(default_factory=list)
@@ -210,13 +209,13 @@ def is_special_register(var: str) -> bool:
 
 def get_instruction_read_vars(
     instr: MlogInstruction,
-    defined_variables: Optional[set[str]] = None,
+    defined_variables: set[str] | None = None,
 ) -> list[str]:
     """Get all variable names read by an instruction."""
     return sem_get_instruction_read_vars(instr, defined_variables)
 
 
-def get_instruction_dest_var(instr: MlogInstruction) -> Optional[str]:
+def get_instruction_dest_var(instr: MlogInstruction) -> str | None:
     """Get the destination variable written by an instruction, if any."""
     dests = get_instruction_dest_vars(instr)
     return dests[0] if dests else None
@@ -238,7 +237,7 @@ class FunctionAnalyzer:
             return FunctionProgram(functions=[], global_statements=[])
 
         # Step 1: Detect main entry preamble jump (e.g. instruction 0: jump main always 0 0)
-        main_entry_jump_addr: Optional[int] = None
+        main_entry_jump_addr: int | None = None
         global_start_addr = 0
 
         first_instr = self.instructions[0]
@@ -412,7 +411,7 @@ class FunctionAnalyzer:
 
     def _discover_function_candidates(
         self,
-        preamble_jump_addr: Optional[int],
+        preamble_jump_addr: int | None,
         global_start_addr: int,
     ) -> list[FunctionCandidate]:
         """Discover function candidates by matching call sites and return handshakes."""
@@ -444,7 +443,7 @@ class FunctionAnalyzer:
                     except ValueError:
                         continue
 
-                    call_jump_instr: Optional[MlogInstruction] = None
+                    call_jump_instr: MlogInstruction | None = None
                     for offset in (1, 2, 3):
                         candidate_addr = set_ret_addr + offset
                         if candidate_addr in self.instr_by_addr:
@@ -508,7 +507,7 @@ class FunctionAnalyzer:
                     if fn_entry in discovered_entries:
                         continue
 
-                    matching_ret_jump: Optional[int] = None
+                    matching_ret_jump: int | None = None
                     for a in range(fn_entry, global_start_addr):
                         if a not in self.instr_by_addr:
                             break
@@ -687,7 +686,7 @@ class FunctionAnalyzer:
     @staticmethod
     def _fold_retval_returns(
         nodes: list[StructuredNode],
-        retval_var: Optional[str],
+        retval_var: str | None,
     ) -> list[StructuredNode]:
         """Fold adjacent ``__retval_fn = expr; return`` into ``return expr`` safely."""
         for node in nodes:
@@ -830,7 +829,7 @@ class FunctionAnalyzer:
     def _reconstruct_global_code(
         self,
         candidates: list[FunctionCandidate],
-        preamble_jump_addr: Optional[int],
+        preamble_jump_addr: int | None,
         global_start_addr: int,
         fn_ranges: list[tuple[int, int]],
     ) -> tuple[list[StructuredNode], bool, list[str]]:

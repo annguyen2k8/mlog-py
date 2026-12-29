@@ -32,8 +32,6 @@ Phase 4 provides:
 - Seamless integration with Phase 3 expression and dataflow recovery
 """
 
-from typing import Union
-
 from .cfg import (
     BasicBlock,
     CFGBuilder,
@@ -132,7 +130,7 @@ def decompile(
     debug: bool = False,
     return_source_map: bool = False,
     content_aware: bool = False,
-) -> Union[str, tuple[str, SourceMap]]:
+) -> str | tuple[str, SourceMap]:
     """Decompile mlog text directly to Python DSL source code (full Phase 1-4.5 pipeline).
 
     Args:

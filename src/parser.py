@@ -4,7 +4,6 @@ import ast
 import difflib
 import re
 from dataclasses import dataclass, field
-from typing import Optional, Union
 
 from .content import ContentDef, content as _mlog_content
 from .errors import CompileError, SourceLocation
@@ -39,7 +38,7 @@ def resolve_content_attr_chain(
     content_aliases: set[str],
     collection_aliases: dict[str, str],
     filename: str = "<stdin>",
-) -> Optional[tuple[str, str, Optional[ContentDef], Optional[str]]]:
+) -> tuple[str, str, ContentDef | None, str | None] | None:
     """Resolve a static ``mlog.content`` attribute chain.
 
     Returns ``(kind, collection_name, content_def, prop_name)`` where ``kind``
@@ -57,7 +56,7 @@ def resolve_content_attr_chain(
     parts.append(cur.id)
     parts.reverse()
 
-    rest: Optional[list] = None
+    rest: list | None = None
     if len(parts) >= 3 and parts[0] == "src" and parts[1] == "mlog" and parts[2] == "content":
         rest = parts[3:]
     elif len(parts) >= 2 and parts[0] == "mlog" and parts[1] == "content":
@@ -354,9 +353,9 @@ def scan_module_imports(
     beta_module_aliases: set[str],
     content_module_aliases: set[str],
     content_collection_aliases: dict[str, str],
-    module_classes: Optional[set[ast.ClassDef]] = None,
-    module_functions: Optional[set[ast.FunctionDef]] = None,
-    defined_functions: Optional[set[str]] = None,
+    module_classes: set[ast.ClassDef] | None = None,
+    module_functions: set[ast.FunctionDef] | None = None,
+    defined_functions: set[str] | None = None,
 ) -> None:
     """Scan top-level module statements for Array/content imports and optional class/func definitions."""
     for stmt in body:
@@ -457,8 +456,8 @@ class ASTValidator(ast.NodeVisitor):
         self.constant_registry = NamedConstantRegistry()
         self._constant_namespaces = self.constant_registry._namespaces
         self._module_classes: set[ast.ClassDef] = set()
-        self._module_functions: Optional[set[ast.FunctionDef]] = None
-        self._current_function_name: Optional[str] = None
+        self._module_functions: set[ast.FunctionDef] | None = None
+        self._current_function_name: str | None = None
         self._current_param_names: set[str] = set()
         self.beta_array_symbols: set[str] = set()
         self.beta_local_array_symbols: set[str] = set()
@@ -879,7 +878,7 @@ class ASTValidator(ast.NodeVisitor):
             elif m == "damaged" and len(call.args) == 0:
                 self.error("ulocate.damaged produces 4 outputs and must be unpacked into a tuple: dmg_x, dmg_y, found, building = ulocate.damaged()", node)
 
-    def _validate_unpacking_assign(self, node: ast.Assign, target: Union[ast.Tuple, ast.List]) -> None:
+    def _validate_unpacking_assign(self, node: ast.Assign, target: ast.Tuple | ast.List) -> None:
         if not target.elts:
             self.error("cannot unpack into an empty tuple", target)
         seen_names = set()

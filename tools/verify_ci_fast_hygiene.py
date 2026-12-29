@@ -28,7 +28,6 @@ import re
 import sys
 import unittest
 from collections.abc import Iterable
-from typing import Optional
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -112,8 +111,8 @@ class ParsedQualifier:
 
     prefix: str  # "" or "tests."
     module: str
-    class_name: Optional[str]
-    method_suffix: Optional[str]
+    class_name: str | None
+    method_suffix: str | None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -123,10 +122,10 @@ class TestRecord:
     kind: str  # "test", "subtest", "fixture"
     method: str
     qualifier: str
-    subtest_info: Optional[str]
+    subtest_info: str | None
     description_lines: tuple[str, ...]
     outcome: str  # ok, skipped, fail, error, expected_failure, unexpected_success, subtest_parent, incomplete
-    reason: Optional[str]
+    reason: str | None
     raw_lines: tuple[str, ...]
     line_no: int
 
@@ -160,7 +159,7 @@ class ParsedFastLog:
     summaries: tuple[SummaryRecord, ...]
     discovered_counts: tuple[int, ...]
     unittest_ran_counts: tuple[int, ...]
-    unittest_ok_details: tuple[Optional[str], ...]
+    unittest_ok_details: tuple[str | None, ...]
     unittest_failed_details: tuple[str, ...]
     error_section_headers: tuple[str, ...]
     unmatched_skip_lines: tuple[tuple[int, str], ...]
@@ -185,7 +184,7 @@ class VerificationResult:
         )
 
 
-def _parse_outcome(text: str) -> Optional[tuple[str, Optional[str]]]:
+def _parse_outcome(text: str) -> tuple[str, str | None] | None:
     """Parse a ``unittest`` outcome token.
 
     ``ok`` requires exact lowercase matching; non-passing outcomes (including
@@ -211,7 +210,7 @@ def _parse_outcome(text: str) -> Optional[tuple[str, Optional[str]]]:
 
 def parse_test_qualifier(
     method: str, qualifier: str, *, is_fixture: bool = False
-) -> Optional[ParsedQualifier]:
+) -> ParsedQualifier | None:
     """Validate and split a ``unittest`` qualifier.
 
     Only unprefixed discovery output (``mod.Cls[.method]``) and ``tests.``-prefixed
@@ -249,12 +248,12 @@ class _PendingRecord:
     kind: str
     method: str
     qualifier: str
-    subtest_info: Optional[str]
+    subtest_info: str | None
     line_no: int
     description_lines: list[str]
     raw_lines: list[str]
 
-    def finalize(self, outcome: str, reason: Optional[str] = None) -> TestRecord:
+    def finalize(self, outcome: str, reason: str | None = None) -> TestRecord:
         return TestRecord(
             kind=self.kind,
             method=self.method,
@@ -268,7 +267,7 @@ class _PendingRecord:
         )
 
 
-def _classify_kind(method: str, indent: Optional[str], subtest: Optional[str]) -> str:
+def _classify_kind(method: str, indent: str | None, subtest: str | None) -> str:
     if method in FIXTURE_METHODS:
         return "fixture"
     if indent is not None or subtest is not None:
@@ -279,7 +278,7 @@ def _classify_kind(method: str, indent: Optional[str], subtest: Optional[str]) -
 def parse_fast_log(log_text: str) -> ParsedFastLog:
     """Parse ``run_tests.py --fast -v`` output using an explicit state machine."""
     state = _ParserState.IDLE
-    pending: Optional[_PendingRecord] = None
+    pending: _PendingRecord | None = None
     in_error_section = False
     awaiting_unittest_status = False
     seen_summary = False
@@ -289,7 +288,7 @@ def parse_fast_log(log_text: str) -> ParsedFastLog:
     summaries: list[SummaryRecord] = []
     discovered_counts: list[int] = []
     unittest_ran_counts: list[int] = []
-    unittest_ok_details: list[Optional[str]] = []
+    unittest_ok_details: list[str | None] = []
     unittest_failed_details: list[str] = []
     error_section_headers: list[str] = []
     unmatched_skip_lines: list[tuple[int, str]] = []
@@ -530,7 +529,7 @@ def _load_default_jvm_modules() -> set[str]:
     return set(JVM_TEST_MODULES)
 
 
-def _parse_ok_count(details: Optional[str], label: str) -> int:
+def _parse_ok_count(details: str | None, label: str) -> int:
     if not details:
         return 0
     m = re.search(rf"\b{re.escape(label)}=(\d+)\b", details, re.ASCII)
@@ -540,8 +539,8 @@ def _parse_ok_count(details: Optional[str], label: str) -> int:
 def verify_fast_suite_log(
     log_text: str,
     *,
-    expected_parity: Optional[Iterable[str]] = None,
-    jvm_test_modules: Optional[Iterable[str]] = None,
+    expected_parity: Iterable[str] | None = None,
+    jvm_test_modules: Iterable[str] | None = None,
     require_unittest_footer: bool = False,
 ) -> VerificationResult:
     """Validate parsed ``--fast -v`` log text against all CI hygiene invariants."""
@@ -883,7 +882,7 @@ def verify_fast_suite_log(
     )
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if len(args) != 1:
         print(

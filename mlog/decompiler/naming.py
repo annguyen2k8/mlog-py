@@ -21,7 +21,6 @@ DSL identifier. It is a pure 1:1 renaming:
 """
 
 import ast
-from typing import Optional
 
 from .dataflow import substitute_variable
 from .expression import Expr, VariableExpr
@@ -118,7 +117,7 @@ class _TempScan:
         if not discardable:
             self.non_discardable.add(name)
 
-    def visit_expr(self, expr: Optional[Expr]) -> None:
+    def visit_expr(self, expr: Expr | None) -> None:
         if expr is None:
             return
         for name in sorted(expr.variables_used):
@@ -213,7 +212,7 @@ class _TempRenamer:
     def __init__(self, mapping: dict[str, str]) -> None:
         self.mapping = mapping
 
-    def _rename_expr(self, expr: Optional[Expr]) -> Optional[Expr]:
+    def _rename_expr(self, expr: Expr | None) -> Expr | None:
         if expr is None or not self.mapping:
             return expr
         for old, new in self.mapping.items():
@@ -221,7 +220,7 @@ class _TempRenamer:
                 expr = substitute_variable(expr, old, VariableExpr(new))
         return expr
 
-    def _rename_target(self, name: Optional[str]) -> Optional[str]:
+    def _rename_target(self, name: str | None) -> str | None:
         if name is None:
             return None
         return self.mapping.get(name, name)

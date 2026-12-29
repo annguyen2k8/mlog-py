@@ -12,7 +12,6 @@ import shutil
 import subprocess
 import threading
 import time
-from typing import Optional
 
 try:
     from .mindustry_discovery import MindustryDiscovery, discover as _discover_mindustry
@@ -42,27 +41,27 @@ class RunResult(tuple):
         vars_dict: dict,
         message: str,
         text_buffer: str = "",
-        messages: Optional[dict] = None,
+        messages: dict | None = None,
         ticks: int = 0,
         ipt: int = 0,
-        displays: Optional[dict] = None,
+        displays: dict | None = None,
         graphics_buffer_size: int = 0,
-        bound_unit: Optional[str] = None,
-        text_buffer_len: Optional[int] = None,
-        announce_text: Optional[str] = None,
-        toast_text: Optional[str] = None,
-        notify_text: Optional[str] = None,
-        mission_text: Optional[str] = None,
-        cutscene_active: Optional[bool] = None,
-        cutscene_hide_hud: Optional[bool] = None,
-        cutscene_zoom: Optional[float] = None,
-        cutscene_speed: Optional[float] = None,
-        cutscene_pan: Optional[tuple[float, float]] = None,
-        shake_intensity: Optional[float] = None,
-        markers_total: Optional[int] = None,
-        markers: Optional[dict] = None,
-        halted: Optional[bool] = None,
-        memory: Optional[dict] = None,
+        bound_unit: str | None = None,
+        text_buffer_len: int | None = None,
+        announce_text: str | None = None,
+        toast_text: str | None = None,
+        notify_text: str | None = None,
+        mission_text: str | None = None,
+        cutscene_active: bool | None = None,
+        cutscene_hide_hud: bool | None = None,
+        cutscene_zoom: float | None = None,
+        cutscene_speed: float | None = None,
+        cutscene_pan: tuple[float, float] | None = None,
+        shake_intensity: float | None = None,
+        markers_total: int | None = None,
+        markers: dict | None = None,
+        halted: bool | None = None,
+        memory: dict | None = None,
     ):
         return super().__new__(cls, (success, vars_dict, message))
 
@@ -72,27 +71,27 @@ class RunResult(tuple):
         vars_dict: dict,
         message: str,
         text_buffer: str = "",
-        messages: Optional[dict] = None,
+        messages: dict | None = None,
         ticks: int = 0,
         ipt: int = 0,
-        displays: Optional[dict] = None,
+        displays: dict | None = None,
         graphics_buffer_size: int = 0,
-        bound_unit: Optional[str] = None,
-        text_buffer_len: Optional[int] = None,
-        announce_text: Optional[str] = None,
-        toast_text: Optional[str] = None,
-        notify_text: Optional[str] = None,
-        mission_text: Optional[str] = None,
-        cutscene_active: Optional[bool] = None,
-        cutscene_hide_hud: Optional[bool] = None,
-        cutscene_zoom: Optional[float] = None,
-        cutscene_speed: Optional[float] = None,
-        cutscene_pan: Optional[tuple[float, float]] = None,
-        shake_intensity: Optional[float] = None,
-        markers_total: Optional[int] = None,
-        markers: Optional[dict] = None,
-        halted: Optional[bool] = None,
-        memory: Optional[dict] = None,
+        bound_unit: str | None = None,
+        text_buffer_len: int | None = None,
+        announce_text: str | None = None,
+        toast_text: str | None = None,
+        notify_text: str | None = None,
+        mission_text: str | None = None,
+        cutscene_active: bool | None = None,
+        cutscene_hide_hud: bool | None = None,
+        cutscene_zoom: float | None = None,
+        cutscene_speed: float | None = None,
+        cutscene_pan: tuple[float, float] | None = None,
+        shake_intensity: float | None = None,
+        markers_total: int | None = None,
+        markers: dict | None = None,
+        halted: bool | None = None,
+        memory: dict | None = None,
     ):
         self.success = success
         self.vars = vars_dict
@@ -141,22 +140,22 @@ def _reset_mindustry_discovery() -> None:
     _CHECKED_DISCOVERY = False
 
 
-def _find_classpath() -> Optional[str]:
+def _find_classpath() -> str | None:
     """Discover the classpath without using the cache."""
     return _discover_mindustry().classpath
 
 
-def get_classpath() -> Optional[str]:
+def get_classpath() -> str | None:
     """Get the cached classpath if available."""
     return _get_discovery().classpath
 
 
-def get_mindustry_assets() -> Optional[str]:
+def get_mindustry_assets() -> str | None:
     """Return the validated Mindustry assets directory, if available."""
     return _get_discovery().assets_path
 
 
-def get_mindustry_unavailable_reason() -> Optional[str]:
+def get_mindustry_unavailable_reason() -> str | None:
     """Explain why the Mindustry JVM harness cannot be used, if it cannot."""
     if not shutil.which("java"):
         return "Java runtime not found in PATH (install a JRE or add java to PATH)"
@@ -222,9 +221,9 @@ def _parse_run_output(lines: list[str]) -> RunResult:
     shake_intensity = None
     markers_total = None
     markers = {}
-    halted: Optional[bool] = None
+    halted: bool | None = None
     memory: dict[str, dict[int, object]] = {}
-    text_buffer_len: Optional[int] = None
+    text_buffer_len: int | None = None
     has_run_ok = False
     for line in lines:
         if line.startswith("ERR:"):
@@ -472,13 +471,13 @@ class _MindustryDaemonClient:
     """Persistent Mindustry JVM daemon client for ultra-fast validation and execution."""
 
     def __init__(self):
-        self._proc: Optional[subprocess.Popen] = None
+        self._proc: subprocess.Popen | None = None
         self._lock = threading.Lock()
         self._pid = os.getpid()
         self._failed = False
         self._leftover = b""
-        self._reader: Optional[threading.Thread] = None
-        self._chunks: queue.Queue[Optional[bytes]] = queue.Queue()
+        self._reader: threading.Thread | None = None
+        self._chunks: queue.Queue[bytes | None] = queue.Queue()
 
     def _ensure_started(self) -> bool:
         if os.environ.get("MLOG_DISABLE_DAEMON") == "1":
@@ -559,7 +558,7 @@ class _MindustryDaemonClient:
             return False
 
     @staticmethod
-    def _reader_loop(stream, chunks: "queue.Queue[Optional[bytes]]") -> None:
+    def _reader_loop(stream, chunks: "queue.Queue[bytes | None]") -> None:
         """Read daemon stdout continuously without blocking the caller.
 
         ``select.select`` on a pipe is not portable to Windows (it raises
@@ -578,7 +577,7 @@ class _MindustryDaemonClient:
         finally:
             chunks.put(None)
 
-    def _next_chunk(self, timeout_sec: float) -> Optional[bytes]:
+    def _next_chunk(self, timeout_sec: float) -> bytes | None:
         """Return the next stdout chunk (None on EOF); raise on timeout."""
         return self._chunks.get(timeout=max(0.001, timeout_sec))
 
@@ -628,7 +627,7 @@ class _MindustryDaemonClient:
                         pass
             self._proc = None
 
-    def _read_response(self, timeout_sec: float) -> tuple[Optional[list[str]], bool]:
+    def _read_response(self, timeout_sec: float) -> tuple[list[str] | None, bool]:
         deadline = time.time() + timeout_sec
         sentinel = b"<<<END_RESULT>>>\n"
         buf = self._leftover
@@ -657,7 +656,7 @@ class _MindustryDaemonClient:
             lines.pop()
         return lines, False
 
-    def validate(self, mlog_text: str, timeout_sec: float = 30.0) -> Optional[tuple[bool, str, int]]:
+    def validate(self, mlog_text: str, timeout_sec: float = 30.0) -> tuple[bool, str, int] | None:
         with self._lock:
             if not self._ensure_started():
                 return None
@@ -676,7 +675,7 @@ class _MindustryDaemonClient:
                 self._stop()
                 return None
 
-    def run(self, mlog_text: str, max_steps: int = 1000, timeout_sec: float = 30.0) -> Optional[RunResult]:
+    def run(self, mlog_text: str, max_steps: int = 1000, timeout_sec: float = 30.0) -> RunResult | None:
         with self._lock:
             if not self._ensure_started():
                 return None
@@ -697,7 +696,7 @@ class _MindustryDaemonClient:
 
     def trace(
         self, mlog_text: str, max_steps: int = 1000, timeout_sec: float = 30.0
-    ) -> Optional[tuple[RunResult, list[tuple[int, int, int, int]], list[tuple[int, int, int, RunResult]]]]:
+    ) -> tuple[RunResult, list[tuple[int, int, int, int]], list[tuple[int, int, int, RunResult]]] | None:
         with self._lock:
             if not self._ensure_started():
                 return None

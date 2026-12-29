@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   lint:
-    name: Lint (Ruff & isort, Python 3.13)
+    name: Lint (Ruff, isort & Mirror Parity, Python 3.13)
     runs-on: ubuntu-latest
 
     steps:
@@ -30,6 +30,9 @@ jobs:
           python -m pip install -r requirements-dev.txt
           ruff --version
           isort --version-number
+
+      - name: Verify mlog/ -> src/ mirror parity
+        run: python tools/sync_src_mirror.py --check
 
       - name: Run Ruff check
         run: ruff check .

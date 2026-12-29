@@ -1,4 +1,4 @@
-from typing import Literal, Union, overload
+from typing import Literal, overload
 
 from .cfg import (
     BasicBlock as BasicBlock,
@@ -123,7 +123,7 @@ def decompile(
     debug: bool = False,
     return_source_map: bool = False,
     content_aware: bool = False,
-) -> Union[str, tuple[str, SourceMap]]: ...
+) -> str | tuple[str, SourceMap]: ...
 
 def decompile_with_source_map(
     mlog_text: str,

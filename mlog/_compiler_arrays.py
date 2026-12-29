@@ -1,7 +1,7 @@
 """Internal compiler helpers for parsing Array / LocalArray / BlockArray constructors."""
 
 import ast
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any
 
 from ._compiler_constfold import _get_literal_int
 from .errors import SourceLocation
@@ -86,7 +86,7 @@ def _is_local_array_constructor(func_node: ast.AST) -> bool:
 
 def _parse_local_array_call(
     compiler: "Compiler", call: ast.Call, loc: SourceLocation, caller_name: str = "LocalArray"
-) -> tuple[int, str, Optional[ast.AST]]:
+) -> tuple[int, str, ast.AST | None]:
     """Parse and validate arguments to LocalArray(size, default=..., dtype=...)."""
     size_node = None
     default_node = None

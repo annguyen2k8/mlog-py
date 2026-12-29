@@ -27,8 +27,8 @@ class CFGEdge:
     source: "BasicBlock"
     target: "BasicBlock"
     edge_type: EdgeType
-    condition: Optional[str] = None
-    operands: Optional[tuple[str, str]] = None
+    condition: str | None = None
+    operands: tuple[str, str] | None = None
 
     @property
     def is_back_edge(self) -> bool:
@@ -69,7 +69,7 @@ class BasicBlock:
         return self.start_address == 0
 
     @property
-    def last_instruction(self) -> Optional[MlogInstruction]:
+    def last_instruction(self) -> MlogInstruction | None:
         """Last instruction in this block, which determines the block exit behavior."""
         return self.instructions[-1] if self.instructions else None
 
@@ -86,7 +86,7 @@ class BasicBlock:
         return last.is_jump if last else False
 
     @property
-    def jump_target(self) -> Optional[int]:
+    def jump_target(self) -> int | None:
         """Jump destination address if block ends with a jump, else None."""
         last = self.last_instruction
         return last.jump_target if (last and last.is_jump) else None
@@ -131,7 +131,7 @@ class ControlFlowGraph:
         self.blocks = blocks
         self.instructions = instructions
         self.edges = edges
-        self.entry_block: Optional[BasicBlock] = blocks[0] if blocks else None
+        self.entry_block: BasicBlock | None = blocks[0] if blocks else None
 
         self.block_by_id: dict[int, BasicBlock] = {b.id: b for b in blocks}
         self.block_by_address: dict[int, BasicBlock] = {}
@@ -139,11 +139,11 @@ class ControlFlowGraph:
             for instr in b.instructions:
                 self.block_by_address[instr.address] = b
 
-    def get_block_at(self, address: int) -> Optional[BasicBlock]:
+    def get_block_at(self, address: int) -> BasicBlock | None:
         """Find the basic block containing the instruction at address."""
         return self.block_by_address.get(address)
 
-    def get_block_by_start(self, start_address: int) -> Optional[BasicBlock]:
+    def get_block_by_start(self, start_address: int) -> BasicBlock | None:
         """Find the basic block starting at start_address."""
         for b in self.blocks:
             if b.start_address == start_address:
@@ -225,7 +225,7 @@ class CFGBuilder:
         instructions: list[MlogInstruction],
         *,
         entry_address: int = 0,
-        stop_address: Optional[int] = None,
+        stop_address: int | None = None,
         excluded_ranges: Sequence[tuple[int, int]] = (),
         call_jump_addresses: Collection[int] = (),
         terminal_addresses: Collection[int] = (),
@@ -315,8 +315,8 @@ class CFGBuilder:
             source: BasicBlock,
             target: BasicBlock,
             edge_type: EdgeType,
-            cond: Optional[str] = None,
-            ops: Optional[tuple[str, str]] = None,
+            cond: str | None = None,
+            ops: tuple[str, str] | None = None,
         ):
             edge = CFGEdge(
                 source=source,
@@ -406,7 +406,7 @@ def build_region_cfg(
     instructions: list[MlogInstruction],
     *,
     entry_address: int = 0,
-    stop_address: Optional[int] = None,
+    stop_address: int | None = None,
     excluded_ranges: Sequence[tuple[int, int]] = (),
     call_jump_addresses: Collection[int] = (),
     terminal_addresses: Collection[int] = (),
