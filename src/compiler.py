@@ -2597,15 +2597,14 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
         fn_lbl = f"__fn_{fn_name}"
         self.instructions.append(IRLabel(name=fn_lbl, loc=self.loc(node)))
 
-        has_explicit_return = False
+        fn_body_start = len(self.instructions)
         try:
             for stmt in node.body:
-                if isinstance(stmt, ast.Return):
-                    has_explicit_return = True
                 self.compile_stmt(stmt)
 
-            # If last statement was not an explicit return, emit fallback return
-            if not has_explicit_return:
+            # Emit fallback return only when control flow can fall off the end
+            # of the function body (omit dead trailing return when exhaustive).
+            if not self._ir_range_always_terminates(fn_body_start, len(self.instructions)):
                 ret_var = f"__ret_{fn_name}"
                 self.instructions.append(
                     IRSet(to="@counter", from_=ret_var, loc=self.loc(node))
