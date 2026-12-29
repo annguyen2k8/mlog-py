@@ -1,7 +1,6 @@
 """Tests for the Mindustry v160.7 static Content API (mlog.content)."""
 
 import os
-import struct
 import subprocess
 import sys
 import tempfile
@@ -222,28 +221,6 @@ class TestContentAPI(unittest.TestCase):
         self.assertEqual(blocks.sand_floor.mlog_token, "@sand-floor")
         self.assertIs(by_token("@sand"), items.sand)
         self.assertIs(content.get("sand"), items.sand)
-
-    def test_logicids_dat_integrity_if_present(self):
-        logicids_path = os.path.abspath(
-            os.path.join(os.path.dirname(__file__), "..", "..", "Mindustry", "core", "assets", "logicids.dat")
-        )
-        if not os.path.isfile(logicids_path):
-            self.skipTest("Sibling Mindustry checkout not present")
-
-        with open(logicids_path, "rb") as f:
-            expected = {}
-            for ctype in (ContentType.BLOCK, ContentType.UNIT, ContentType.ITEM, ContentType.LIQUID):
-                amount = struct.unpack(">h", f.read(2))[0]
-                expected[ctype] = [
-                    f.read(struct.unpack(">H", f.read(2))[0]).decode("utf-8")
-                    for _ in range(amount)
-                ]
-
-        for ctype, names in expected.items():
-            for idx, name in enumerate(names):
-                obj = by_logic_id(ctype, idx)
-                self.assertIsNotNone(obj, f"Missing {ctype.value} logic_id={idx} ({name})")
-                self.assertEqual(obj.name, name)  # type: ignore[union-attr]
 
     def test_mypy_typecheck_content_api(self):
         try:

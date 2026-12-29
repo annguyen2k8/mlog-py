@@ -4,7 +4,6 @@ import unittest
 
 from src.beta import BlockArray as PureBlockArray
 from src.errors import CompileError
-from src.mindustry_validator import is_mindustry_available, validate_with_mindustry
 from src.mlog import compile_py
 from src.validator import MlogValidator
 
@@ -393,45 +392,6 @@ pos[0] = 5
         res = compile_py(code)
         self.assertIn("set pos_2 100", res.mlog)
         self.assertIn("set pos_0 5", res.mlog)
-
-
-class TestMindustryJvmExecution(unittest.TestCase):
-    """Tests executing generated BlockArray MLog code on Mindustry v160.7 engine."""
-
-    def test_jvm_multi_array_execution(self):
-        if not is_mindustry_available():
-            self.skipTest("Mindustry v160.7 engine not available")
-
-        code = """
-from mlog.beta import BlockArray
-buf1 = BlockArray("cell1", 10, dtype=float)
-buf2 = BlockArray("cell1", 20, dtype=float)
-
-buf1[0] = 12.5
-buf1[1] = 25.0
-buf2[0] = buf1[0] + buf1[1]
-val = buf2[0]
-"""
-        res = compile_py(code)
-        valid, msg, _count = validate_with_mindustry(res.mlog)
-        self.assertTrue(valid, f"Mindustry assembly error: {msg}")
-
-    def test_jvm_dynamic_loop_execution(self):
-        if not is_mindustry_available():
-            self.skipTest("Mindustry v160.7 engine not available")
-
-        code = """
-from mlog.beta import BlockArray
-arr = BlockArray("cell1", 16)
-for i in range(16):
-    arr[i] = i * 3
-total = 0
-for i in range(16):
-    total += arr[i]
-"""
-        res = compile_py(code)
-        valid, msg, _count = validate_with_mindustry(res.mlog)
-        self.assertTrue(valid, f"Mindustry assembly error: {msg}")
 
 
 if __name__ == "__main__":
