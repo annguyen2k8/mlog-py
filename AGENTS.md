@@ -42,6 +42,34 @@ contradicts the code, verify against the code and update the handoff.
   files without investigating them first.
 - Never store secrets, tokens, credentials, or personal data in memory files.
 
+## Subagent delegation
+
+Break large milestones (bulk typing cleanups, module splits, test suites,
+multi-area audits) into small, well-scoped subagent tasks when work divides
+cleanly:
+
+- **Match task to subagent tier**: Use smaller/faster subagents (e.g.
+  `research` or `flash`-tier workers) for bounded read-only exploration,
+  mechanical edits on specific files (such as PEP 604 rewrites), targeted
+  regression-test drafting, or isolated doc/link checks. Keep architecture
+  design, ADRs, compiler/decompiler/optimizer semantics, integration, and
+  release steps on the primary orchestrator.
+- **Prevent write collisions**: Parallelize read-only subagents freely, but
+  never run two write-capable subagents in the same working tree. For
+  parallel edits, assign strictly disjoint files or isolated workspaces
+  (`branch`/`share` or dedicated Git worktrees) and integrate sequentially.
+- **Keep generated and mirrored files centralized**: Subagents should edit
+  canonical `mlog/` sources (and tests) only; regenerate `.pyi` stubs
+  (`python -m mlog.metadata`) and sync `src/` mirrors centrally on the
+  primary agent after integration.
+- **Give concrete briefs**: Every subagent prompt must specify exact target
+  files, invariants to preserve (`optimize=False`, zero-guessing decompiler,
+  SSOT metadata), out-of-scope files, and the required verification command.
+- **Verify centrally before committing**: Always inspect subagent diffs on
+  the primary agent and run the full required verification suite (`ruff`,
+  `isort`, `mypy` when gated, `python run_tests.py --fast` and `--jvm`)
+  before committing or pushing.
+
 ## Memory protocol
 
 The shared memory is plain Markdown on the filesystem. Both agents read and
