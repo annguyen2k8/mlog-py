@@ -11,6 +11,10 @@ import mlog
 
 # Re-export submodules
 _SUBMODULES = (
+    "_compiler_arrays",
+    "_compiler_constfold",
+    "_compiler_intrinsics",
+    "_compiler_namespaces",
     "allocator",
     "beta",
     "clipboard",
