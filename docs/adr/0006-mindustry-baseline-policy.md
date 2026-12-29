@@ -72,3 +72,13 @@ Historical milestone reports (`MILESTONE_AK`–`MILESTONE_AN`) were removed from
 - Milestone AL JVM verification: `docs/MILESTONE_AL_MINDUSTRY_160_9_VERIFICATION.md` (at tag `v0.11.0`)
 - Milestone AM discovery fix & policy: `docs/MILESTONE_AM_BASELINE_POLICY.md` (at tag `v0.11.0`)
 - Milestone AN CI implementation: `docs/MILESTONE_AN_CI_IMPLEMENTATION.md` (at tag `v0.11.0`)
+
+## Addendum — Promotion to Mindustry `v160.9` (2026-12-29)
+
+All 5 promotion criteria above were satisfied and approved by the maintainer ("always keep support updated for the latest Mindustry version"):
+
+1. **Maintainer approval**: Explicit instruction on 2026-12-29 to keep `mlog-py` updated to the latest stable Mindustry release (`v160.9`, `160c049424cf6f5e78b7876b3be70c1ae336b544`).
+2. **Remote `v160.9` verification**: Green remote run of `mindustry-v160-9.yml` (`51799144754`, 0 skips, 100% pass).
+3. **Differential test update**: `tests/test_milestone_al_jvm.py` defaults to `v160.9` and auto-detects the discovered Mindustry checkout git tag when `MLOG_MINDUSTRY_VERSION` is unset (preserving clean local execution against `v160.7` checkouts).
+4. **Official content re-extraction**: Ran `python3 -m mlog.extract_content` directly against an isolated clone of `Anuken/Mindustry@v160.9` (`160c049424cf6f5e78b7876b3be70c1ae336b544`), confirming zero content/logic-ID drift (`MINDUSTRY_VERSION = 'v160.9'`).
+5. **CI & drift monitoring**: Promoted `.github/workflows/ci.yml` to `jvm-v160-9` (`archash=2f367c89060e89f743982012fba27c932736b050`, `lz4-java:1.12.0`), added non-fatal 64-byte UTF-8 LogicBlock link-name warnings in `mlog/validator.py`, and replaced `mindustry-v160-9.yml` with `.github/workflows/mindustry-upstream-latest.yml` to automatically detect future upstream releases.

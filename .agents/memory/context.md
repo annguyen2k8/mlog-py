@@ -6,7 +6,8 @@ belongs in `handoff.md`; durable decisions belong in `docs/adr/`.
 ## What this is
 
 `mlog-py` is a verified Python-to-Mindustry Logic (mlog) compiler and
-decompiler. It targets Mindustry v8 (v160.7). The compiler lowers a typed
+decompiler. It targets Mindustry v8 (latest baseline `v160.9`, see
+`docs/adr/0006-mindustry-baseline-policy.md`). The compiler lowers a typed
 Python subset to vanilla mlog; the decompiler recovers structured Python DSL
 and must round-trip cleanly.
 
