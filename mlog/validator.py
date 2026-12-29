@@ -539,3 +539,53 @@ class MlogValidator:
             else:
                 lines.append(node.emit_vanilla())
         return "\n".join(lines)
+
+
+MAX_LINK_NAME_UTF8_BYTES = 64
+
+# Map of MLog opcodes to argument indices holding a hardware link/building target.
+_LINK_OPERAND_INDICES: dict[str, int] = {
+    "read": 1,
+    "write": 1,
+    "drawflush": 0,
+    "printflush": 0,
+    "control": 1,
+    "sensor": 1,
+    "radar": 4,
+}
+
+
+def check_link_name_warnings(ir: Sequence[IRNode]) -> list[str]:
+    """Return non-fatal warnings for named hardware links exceeding 64 UTF-8 bytes.
+
+    Mindustry v160.9+ enforces ``maxLinkNameLength = 64`` UTF-8 bytes in binary
+    compressed ``LogicBlock`` link serialization (ADR-006), silently dropping
+    longer names when pasted into schematics/processors even though plain-text
+    ``LAssembler.read`` accepts them.
+    """
+    warnings: list[str] = []
+    seen: set[str] = set()
+    for node in ir:
+        if type(node) is not IRRaw:
+            continue
+        arg_idx = _LINK_OPERAND_INDICES.get(node.opcode)
+        if arg_idx is None or arg_idx >= len(node.args):
+            continue
+        token = node.args[arg_idx]
+        if (
+            not token
+            or token in seen
+            or token.startswith(("@", '"'))
+            or token in ("null", "true", "false")
+            or token.lstrip("-").replace(".", "", 1).isdigit()
+        ):
+            continue
+        byte_len = len(token.encode("utf-8"))
+        if byte_len > MAX_LINK_NAME_UTF8_BYTES:
+            seen.add(token)
+            warnings.append(
+                f"link name '{token}' is {byte_len} UTF-8 bytes "
+                f"(exceeds Mindustry v160.9+ LogicBlock binary limit of "
+                f"{MAX_LINK_NAME_UTF8_BYTES} bytes)"
+            )
+    return warnings

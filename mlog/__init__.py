@@ -2,8 +2,10 @@
 
 import argparse
 import builtins
+import math
 import os
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import IntEnum
@@ -173,7 +175,7 @@ from .mlog_registry import (
 )
 from .optimizer import IROptimizerPipeline, PassThroughOptimizer
 from .parser import parse_and_validate
-from .validator import MlogValidator, ValidationError
+from .validator import MlogValidator, ValidationError, check_link_name_warnings
 
 # Null constant representing null in Mindustry Logic
 
@@ -274,80 +276,98 @@ def compile_py(
     return CompileResult(mlog=mlog_text, ir=ir, label_table=label_table)
 
 
-def _cli_compile(args: argparse.Namespace) -> int:
-    """Handle compile subcommand: Python DSL -> MLog."""
-    input_source = args.input_file
-    is_stdin = (input_source is None or input_source == "-")
+def _compute_compile_stats(
+    result: CompileResult,
+    unoptimized_instructions: Optional[int] = None,
+) -> str:
+    """Format a concise Mindustry resource usage summary for CLI ``--stats``."""
+    from .ir import IROp, IRRaw, IRSet
+    from .optimizer import _classify_ir_raw_fast
+    from .validator import MAX_INSTRUCTIONS, MAX_JUMPS
 
-    if is_stdin:
-        filename = "<stdin>"
-        is_tty = hasattr(sys.stdin, "isatty") and sys.stdin.isatty()
-        if is_tty:
-            eof_key = "Ctrl+Z (Enter)" if sys.platform == "win32" else "Ctrl+D"
-            _cli_print(
-                "[mlog-py] Enter Python DSL code below.\n"
-                f"[mlog-py] Finish input with EOF ({eof_key}) or type 'EOF' on an empty line:",
-                file=sys.stderr,
-            )
-            lines: list[str] = []
-            try:
-                while True:
-                    line = sys.stdin.readline()
-                    if not line:
-                        break
-                    stripped = line.rstrip("\r\n")
-                    if stripped in ("EOF", "__EOF__"):
-                        break
-                    lines.append(line)
-                source = "".join(lines)
-            except KeyboardInterrupt:
-                _cli_print("\n[mlog-py] Compilation aborted by user.", file=sys.stderr)
-                return 130
-        else:
-            try:
-                raw_input = sys.stdin.read()
-                clean_lines = []
-                for line in raw_input.splitlines(True):
-                    if line.rstrip("\r\n") in ("EOF", "__EOF__"):
-                        break
-                    clean_lines.append(line)
-                source = "".join(clean_lines)
-            except KeyboardInterrupt:
-                _cli_print("\n[mlog-py] Compilation aborted by user.", file=sys.stderr)
-                return 130
-    else:
-        filename = input_source
-        try:
-            with open(input_source, "r", encoding="utf-8") as f:
-                source = f.read()
-        except OSError as e:
-            _cli_print(f"Error reading file '{input_source}': {e}", file=sys.stderr)
-            return 1
-        except KeyboardInterrupt:
-            _cli_print("\n[mlog-py] Compilation aborted by user.", file=sys.stderr)
-            return 130
+    mlog_lines = [line for line in result.mlog.splitlines() if line.strip()]
+    instr_count = len(mlog_lines)
+    jump_count = sum(1 for line in mlog_lines if line.lstrip().startswith("jump "))
 
+    user_vars: builtins.set[str] = builtins.set()
+    temp_vars: builtins.set[str] = builtins.set()
+
+    def _record_var(name: str) -> None:
+        if not name or name.startswith(("@", '"')) or name in ("null", "true", "false"):
+            return
+        if name.startswith("__tmp") and name[5:].isascii() and name[5:].isdigit():
+            temp_vars.add(name)
+        elif not name.startswith("__"):
+            user_vars.add(name)
+
+    for node in result.ir:
+        nt = type(node)
+        if nt is IRSet:
+            _record_var(node.to)
+        elif nt is IROp:
+            _record_var(node.dest)
+        elif nt is IRRaw and node.args:
+            def_indices, _, _, _ = _classify_ir_raw_fast(node)
+            for idx in def_indices:
+                if 0 <= idx < len(node.args):
+                    _record_var(node.args[idx])
+
+    total_vars = len(user_vars) + len(temp_vars)
+    summary = (
+        f"[mlog-py] Stats: {instr_count} / {MAX_INSTRUCTIONS} instructions, "
+        f"{jump_count} / {MAX_JUMPS} jumps, "
+        f"{total_vars} variables ({len(temp_vars)} temps)"
+    )
+    if unoptimized_instructions is not None and unoptimized_instructions > 0:
+        saved = unoptimized_instructions - instr_count
+        if saved > 0:
+            pct = (saved / unoptimized_instructions) * 100.0
+            summary += f" (saved {saved} instructions, -{pct:.1f}% with -O)"
+        elif saved == 0:
+            summary += " (0 instructions saved with -O)"
+    return summary
+
+
+def _cli_compile_once(
+    args: argparse.Namespace,
+    *,
+    source: str,
+    filename: str,
+    is_stdin: bool,
+    is_tty: bool,
+) -> int:
+    """Compile one source snapshot and handle output, stats, warnings, and clipboard."""
     if not source.strip():
         _cli_print("Compilation error: input is empty", file=sys.stderr)
         return 1
+
+    optimize_flag = getattr(args, "optimize", False)
+    show_source = getattr(args, "show_source", False)
+    show_stats = getattr(args, "stats", False)
 
     try:
         result = compile_py(
             source=source,
             filename=filename,
-            optimize=getattr(args, "optimize", False),
+            optimize=optimize_flag,
             validate=not args.no_validate,
             allow_functions=not args.no_functions,
             fold_constants=not getattr(args, "no_fold_constants", False),
             comments_to_print=getattr(args, "comments_to_print", False),
         )
-
-    except (CompileError, ValidationError) as e:
+    except CompileError as e:
+        rendered = e.format_snippet(source) if show_source else str(e)
+        _cli_print(f"Compilation error: {rendered}", file=sys.stderr)
+        return 1
+    except ValidationError as e:
         _cli_print(f"Compilation error: {e}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         _cli_print("\n[mlog-py] Compilation aborted by user.", file=sys.stderr)
         return 130
+
+    for warn in check_link_name_warnings(result.ir):
+        _cli_print(f"Warning: {warn}", file=sys.stderr)
 
     if args.mindustry:
         from .mindustry_validator import is_mindustry_available, validate_with_mindustry
@@ -408,6 +428,24 @@ def _cli_compile(args: argparse.Namespace) -> int:
         except BrokenPipeError:
             pass
 
+    if show_stats:
+        unopt_count: Optional[int] = None
+        if optimize_flag:
+            try:
+                unopt_res = compile_py(
+                    source=source,
+                    filename=filename,
+                    optimize=False,
+                    validate=False,
+                    allow_functions=not args.no_functions,
+                    fold_constants=not getattr(args, "no_fold_constants", False),
+                    comments_to_print=getattr(args, "comments_to_print", False),
+                )
+                unopt_count = sum(1 for ln in unopt_res.mlog.splitlines() if ln.strip())
+            except (CompileError, ValidationError):
+                unopt_count = None
+        _cli_print(_compute_compile_stats(result, unoptimized_instructions=unopt_count), file=sys.stderr)
+
     # Auto-copy clipboard: enabled by default, disabled if --no-clipboard is set or MLOG_NO_CLIPBOARD=1
     # CLI flag (--clipboard / --no-clipboard) takes precedence over MLOG_NO_CLIPBOARD env var
     if getattr(args, "copy_clipboard", None) is not None:
@@ -429,6 +467,133 @@ def _cli_compile(args: argparse.Namespace) -> int:
             pass
 
     return 0
+
+
+def _cli_compile_watch(
+    args: argparse.Namespace,
+    input_path: str,
+    *,
+    _max_polls: Optional[int] = None,
+) -> int:
+    """Watch a Python source file and recompile on mtime/size/inode changes (stdlib-only)."""
+    interval = float(getattr(args, "watch_interval", 0.5))
+    if not math.isfinite(interval) or interval <= 0:
+        _cli_print("Error: --watch-interval must be a positive finite number", file=sys.stderr)
+        return 1
+
+    def _file_sig() -> Optional[tuple[int, int, int]]:
+        try:
+            st = os.stat(input_path)
+            return (st.st_mtime_ns, st.st_size, st.st_ino)
+        except OSError:
+            return None
+
+    def _run_once() -> int:
+        try:
+            with open(input_path, "r", encoding="utf-8") as f:
+                src = f.read()
+        except (OSError, UnicodeDecodeError) as e:
+            _cli_print(f"Error reading file '{input_path}': {e}", file=sys.stderr)
+            return 1
+        return _cli_compile_once(args, source=src, filename=input_path, is_stdin=False, is_tty=False)
+
+    try:
+        last_sig = _file_sig()
+        if _run_once() == 130:
+            _cli_print("\n[mlog-py] Watch stopped.", file=sys.stderr)
+            return 0
+        _cli_print(
+            f"[mlog-py] Watching '{input_path}' for changes (Ctrl+C to stop)...",
+            file=sys.stderr,
+        )
+        polls = 0
+        while _max_polls is None or polls < _max_polls:
+            time.sleep(interval)
+            polls += 1
+            cur_sig = _file_sig()
+            if cur_sig is not None and cur_sig != last_sig:
+                last_sig = cur_sig
+                _cli_print(f"[mlog-py] Change detected in '{input_path}', recompiling...", file=sys.stderr)
+                if _run_once() == 130:
+                    _cli_print("\n[mlog-py] Watch stopped.", file=sys.stderr)
+                    return 0
+    except KeyboardInterrupt:
+        _cli_print("\n[mlog-py] Watch stopped.", file=sys.stderr)
+        return 0
+    return 0
+
+
+def _cli_compile(args: argparse.Namespace) -> int:
+    """Handle compile subcommand: Python DSL -> MLog."""
+    input_source = args.input_file
+    is_stdin = (input_source is None or input_source == "-")
+    watch_mode = getattr(args, "watch", False)
+
+    if watch_mode:
+        if is_stdin:
+            _cli_print(
+                "Error: --watch requires an input file path and cannot be used with stdin",
+                file=sys.stderr,
+            )
+            return 1
+        return _cli_compile_watch(args, input_source)
+
+    is_tty = False
+    if is_stdin:
+        filename = "<stdin>"
+        is_tty = hasattr(sys.stdin, "isatty") and sys.stdin.isatty()
+        if is_tty:
+            eof_key = "Ctrl+Z (Enter)" if sys.platform == "win32" else "Ctrl+D"
+            _cli_print(
+                "[mlog-py] Enter Python DSL code below.\n"
+                f"[mlog-py] Finish input with EOF ({eof_key}) or type 'EOF' on an empty line:",
+                file=sys.stderr,
+            )
+            lines: list[str] = []
+            try:
+                while True:
+                    line = sys.stdin.readline()
+                    if not line:
+                        break
+                    stripped = line.rstrip("\r\n")
+                    if stripped in ("EOF", "__EOF__"):
+                        break
+                    lines.append(line)
+                source = "".join(lines)
+            except KeyboardInterrupt:
+                _cli_print("\n[mlog-py] Compilation aborted by user.", file=sys.stderr)
+                return 130
+        else:
+            try:
+                raw_input = sys.stdin.read()
+                clean_lines = []
+                for line in raw_input.splitlines(True):
+                    if line.rstrip("\r\n") in ("EOF", "__EOF__"):
+                        break
+                    clean_lines.append(line)
+                source = "".join(clean_lines)
+            except KeyboardInterrupt:
+                _cli_print("\n[mlog-py] Compilation aborted by user.", file=sys.stderr)
+                return 130
+    else:
+        filename = input_source
+        try:
+            with open(input_source, "r", encoding="utf-8") as f:
+                source = f.read()
+        except OSError as e:
+            _cli_print(f"Error reading file '{input_source}': {e}", file=sys.stderr)
+            return 1
+        except KeyboardInterrupt:
+            _cli_print("\n[mlog-py] Compilation aborted by user.", file=sys.stderr)
+            return 130
+
+    return _cli_compile_once(
+        args,
+        source=source,
+        filename=filename,
+        is_stdin=is_stdin,
+        is_tty=is_tty,
+    )
 
 
 _interactive_prompt_hook: Optional[Callable[[str], str]] = None
@@ -829,6 +994,27 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         dest="comments_to_print",
         action="store_true",
         help="Convert Python comments into Mindustry 'print' instructions",
+    )
+    compile_p.add_argument(
+        "--stats",
+        action="store_true",
+        help="Print Mindustry resource usage statistics (instructions, jumps, variables) to stderr",
+    )
+    compile_p.add_argument(
+        "--show-source",
+        action="store_true",
+        help="Include source code snippet with caret pointer on CompileError",
+    )
+    compile_p.add_argument(
+        "--watch",
+        action="store_true",
+        help="Watch input file for changes and recompile automatically",
+    )
+    compile_p.add_argument(
+        "--watch-interval",
+        type=float,
+        default=0.5,
+        help="Polling interval in seconds for --watch mode (default: 0.5)",
     )
 
 
