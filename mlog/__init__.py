@@ -256,7 +256,7 @@ def _get_version() -> str:
     except ImportError:
         pass
 
-    return "0.12.0"
+    return "0.13.0"
 
 
 __version__: str = _get_version()

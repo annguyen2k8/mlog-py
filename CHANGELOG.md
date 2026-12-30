@@ -5,6 +5,38 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0] - 2026-12-30
+
+### Added
+- **Hardware-Honest In-Game Typed Arrays & `mlog.beta` Promotion (`31560da`, ADR-007)**:
+  - Promoted `LocalArray`, `BlockArray`, unified `Array`, and 10 first-class Mindustry element type tokens (`Item`, `Liquid`, `Block`, `UnitType`, `StatusEffect`, `Team`, `Weather`, `Building`, `Unit`, `Color`) to top-level `mlog` via `mlog/arrays.py` & `mlog/arrays.pyi`, while preserving `mlog.beta` as an exact backward-compatible alias.
+  - `LocalArray[T]` natively stores all 15 supported scalar/in-game types in processor registers with compile-time assignment, `default`, and `.fill()` type checks.
+  - `BlockArray[T]` stores `int`/`float`/`bool`/`Color`/`Any` directly as IEEE-754 doubles, automatically encodes/decodes `logic_id`-backed content types (`Item`, `Liquid`, `Block`, `UnitType`) via native 0-based `logic_id` (`write <id>` / `sensor @id` / `lookup`), and rejects non-storable live references (`Unit`, `Building`, `str`) at compile time with actionable diagnostics.
+- **Lightweight Zero-Overhead DSL Ergonomics (`8ddf11b`)**:
+  - **`IntFlag` (`from enum import IntFlag, auto`)**: compile-time bitmask flags with powers-of-two `auto()` and constant-folded bitwise composition (`|`, `&`, `~`, `^`), preserving native `op not` lowering for plain integer `~x`.
+  - **Compile-Time Constant Tuples (`ConstTable`)**: read-only module/local tuples supporting `len(T)`, positive/negative constant indexing `T[k]`, zero-register-init unrolled `for x in T:` loops (including `break`/`continue`/`else`), and typed array integration.
+  - **Python Math Built-ins**: built-in `abs(x)` and `math.*` subset (`floor`, `ceil`, `sqrt`, `sin`, `cos`, `atan2`, `hypot`, `log` 1/2-arg, `log10`, plus `pi`/`e`/`tau`) lowering directly to native Mindustry `op` instructions (with Mindustry degree trig conventions).
+  - **Compile-Time Flags (`-D KEY=VAL` / `--define`) & `static_assert(cond[, msg])`**: added `defines` parameter to `compile_py()` / `Compiler`, top-level constant override with dead-branch pruning (`0` emitted instructions for disabled branches), and zero-cost compile-time invariant checks.
+- **Unified `mlog check` Command (`9b6f286`)**:
+  - Added `mlog/checker.py` (`check_source`, `check_project`, `CheckOptions`, `CheckDiagnostic`, `FileBudgetStats`, `CheckReport`) and `mlog check <path>` combining compilation validation (`MLOG-E001`), `.mlog` syntax validation (`MLOG-E002`), static content validation (`MLOG-C*`), and Mindustry processor budgets (`MLOG-B001` `1,000` instructions, `MLOG-B002` `500` jumps, `MLOG-B003` `64-byte` UTF-8 link names).
+  - Supports `--strict`, persistent `--cache` (`check_compile_cache.json` + `AnalysisCache`), `--format text|json|sarif` (SARIF 2.1.0 for GitHub Code Scanning), `-O`, `-D`, `--dataflow`, `--interprocedural`, and documented exit codes (`0`/`1`/`2`).
+- **`mlog run` — Real JVM Execution & Debug CLI (`edfd4d8`)**:
+  - Added `mlog/runner.py` (`run_source`, `run_file`, `RunOptions`, `WatchEvent`, `ExecutionReport`, `format_jvm_setup_instructions`) and `mlog run <file.py|file.mlog>` backed by the real Mindustry `v160.9` JVM harness (`MindustryHarness.java` `RUN_EX` & `DisplayCmd` draw decoding).
+  - Supports `--ticks`, `--max-steps`, `--ipt`, `--processor`, `--watch-vars`, `--dump-vars`, `--all-vars`, `--trace`, `textBuffer`/`messages`/`memory`/`draw` command inspection, `--format text|json`, and actionable setup guidance when Java/Mindustry artifacts are unavailable.
+- **Pure-Python `.msch` & Base64 Schematic Exporter (`4b29448`)**:
+  - Added zero-dependency `mlog/schematic.py` (`zlib`, `struct`, `base64`, `json`) implementing Mindustry v8 `.msch` binary & Base64 encoding/decoding, `LogicBlock.compress()` config codec, automatic link inference (`infer_linked_blocks`), and composable `SchematicBuilder` with non-overlapping multi-tile 2D packing (matching `Block.sizeOffset = -((size - 1) // 2)`).
+  - Added `mlog schematic` CLI subcommand (`--processor`, `--name`, `--description`, `--label`, `--no-links`, `--link-block`, `--base64`, `-o`) and `mlog compile --msch` (`--processor`, `--schematic-name`), verified end-to-end against real Mindustry `Schematics.read()` & `Schematics.place()` in the `v160.9` JVM harness.
+- **Automated Mirror Sync & Package-Wide `mypy` CI Gate (`8effb14`, `79401c3`)**:
+  - Added `tools/sync_src_mirror.py` (`--check` / `--write`) and wired both mirror parity verification and mandatory `mypy mlog` into `.github/workflows/ci.yml`.
+
+### Changed
+- **PEP 604 Typing Modernization (`8effb14`, `79401c3`)**:
+  - Removed deferred `UP007` and `UP045` ignores from `pyproject.toml`, modernized `Union`/`Optional` annotations across the codebase to PEP 604 (`X | Y`, `X | None`), and resolved all static typing errors across `mlog/` and hand-maintained `.pyi` stubs (`mypy --python-version 3.13` & `3.11`).
+- **Modularized High-LOC Analysis & Decompiler Modules (`0f566ab`)**:
+  - Decomposed `mlog/content_dataflow.py` and `mlog/decompiler/structurer.py` into cohesive internal modules while preserving 100% public import compatibility and byte-identical MLOG output across all 20 benchmarks and 32 corpus programs.
+- **Emitter Budget Opt-Out (`9b6f286`)**:
+  - Added opt-in `enforce_limits: bool = True` to `Emitter.pass2_emit()` / `Emitter.emit()` (default unchanged) so `mlog check` reports exact resource counts even when limits are exceeded.
+
 ## [0.12.0] - 2026-12-29
 
 ### Added
