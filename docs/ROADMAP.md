@@ -1,7 +1,7 @@
 # mlog-py Development Roadmap (`v0.13.0` → `v1.0.0`)
 
 - **Baseline Release**: `v0.12.0` (Mindustry v8 `v160.9`, `53/53` opcodes, `2,356/2,356` verified tests)
-- **Last Updated**: 2026-12-29
+- **Last Updated**: 2026-12-30
 - **Planning Structure**: Two-tier roadmap — milestone-level execution plan for **`v0.13.0`**, and strategic milestone framing for **`v0.14.0` → `v1.0.0`**.
 
 ---
@@ -120,7 +120,12 @@ Every milestone in this roadmap adheres strictly to these project invariants:
 
 ## 3. Strategic Framing (`v0.14.0` → `v1.0.0`)
 
-### `v0.14.0` — Multi-File Compiler, Advanced 0-Heap Structures & Next-Gen `-O` Optimizer
+### `v0.14.0` — Multi-File Compiler, Advanced 0-Heap Structures, Decompiler Sync & Next-Gen `-O` Optimizer
+- **Compiler ↔ Decompiler Synchronization & Round-Trip Hardening**:
+  - **Function ABI & CFG Recovery Hardening**: bound `FunctionAnalyzer` backward parameter absorption to the current CFG basic block (preventing merge-point hoisting out of `if` branches), remove the hardcoded 10-instruction lookback limit (`> 9` parameters), stop promoting write-only globals into parameters, recover direct-to-param `op` / nested call arguments (`f(a + 1)`, `f(g(a))`), and handle `-O`-propagated `__retval_<fn>` return captures without leaking internal registers.
+  - **Semantic Argument, Bare `@`-Token & Python 3.11 Fidelity**: extend ADR-004's `raw("@...")` contract to all `is_ident=False` intrinsic value slots (`print`, `localeprint`, `write`, `draw`, `ucontrol`, `setrate`, `unpackcolor`, `setprop`, `effect`, `playmusic`, `setrule`, `playsound`, etc. — preserving `v0.13.0` `ConstTable` content tokens), scope `_PARAM_ROLE_MAP` by opcode (`ubind`, `status`, `weathersense`, `weatherset`, `spawn`, `explosion`, `getflag`, `setflag`, `ucontrol build`), guard `draw.print` alignment detection against `defined_variables`, preserve runtime variable operands in `playsound`/`clientdata`, fix `select` truthiness on `""`, and ensure `FormattedStringExpr` emits strictly Python 3.11-compatible f-strings (no PEP 701 nested quotes/backslashes).
+  - **SSOT Registry & Content Resolver Parity**: update `extract_liquids()` in `mlog/extract_registry.py` to include `CellLiquid` (`@neoplasm`, fixing `content_aware=True` crashes), add `message.mission` to compiler namespace method sets, eliminate unused legacy `Items`/`Liquids`/`Units` imports under `content_aware=True`, and sync `content_resolver.py` (`localeprint`, `draw.image`, `effect`, `setrule`, `weathersense`) and `dsl_symbols.py` (`REG_ALIGN` SSOT + IR-level symbol checks).
+  - **Round-Trip Coverage & Idiomatic Sync**: add pure-Python + JVM `v160.9` round-trip tests for `v0.13.0` M4/M5 features (`LocalArray`, `BlockArray[T]`, `IntFlag`, `ConstTable`, `math.*`, `-D`) and `allow_functions=True` + `optimize=True`; evaluate idiomatic `abs(x)` recovery, `raw("@...")` purity in `select`, and non-canonical padding preservation.
 - **Static Module Bundler**: compile-time `from helper import fn` across local project `.py` files with deterministic name mangling (`__mod_fn`), automatic dead-function stripping, and compile-time rejection of circular/dynamic imports.
 - **Advanced 0-Heap Data Structures & DSL**:
   - **Compile-Time `Struct` / `@dataclass`**: flattened scalar registers for local instances (`p_x`, `p_y`) and strided `BlockArray[Struct]` memory layout (`base + i * stride + field_offset`) enabling type-safe Shared Memory IPC.
@@ -149,7 +154,7 @@ Every milestone in this roadmap adheres strictly to these project invariants:
   - LSP / VS Code extension foundation and published Docs Site + Cookbook (MkDocs / GitHub Pages).
 
 ### `v1.0.0` — Public API Stability & Strict SemVer
-- Freeze and certify public API contracts (`mlog.*`, `mlog.content.*`, `mlog.decompiler.*`, CLI subcommands, flags, and exit codes) under strict Semantic Versioning.
+- Freeze and certify public API contracts (`mlog.*`, `mlog.content.*`, `mlog.decompiler.*`, CLI subcommands, flags, and exit codes) under strict Semantic Versioning, including evaluating cleanup of legacy non-unit weapon/part tokens in `mlog_registry_data.UNITS` via `extract_units()`.
 - Evaluate and execute `src/` mirror retirement or thin compatibility shim via a dedicated ADR.
 - Certify Python `3.15` support once upstream toolchain and build backends stabilize, while maintaining automated weekly Mindustry upstream tracking (`.github/workflows/mindustry-upstream-latest.yml`).
 
