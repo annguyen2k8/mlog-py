@@ -501,6 +501,80 @@ def _parse_trace_output(
     return _parse_run_output(final_lines), pc_steps, snapshots
 
 
+def _parse_schematic_output(lines: list[str]) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        "ok": False,
+        "error": None,
+        "width": 0,
+        "height": 0,
+        "tile_count": 0,
+        "tags": {},
+        "tiles": [],
+        "processors": {},
+    }
+    for line in lines:
+        if line.startswith("ERR:"):
+            result["error"] = line[4:].strip()
+            return result
+        if line.startswith("ERROR:"):
+            result["error"] = line[6:].strip()
+            return result
+        if line.startswith("SCHEM_OK:"):
+            parts = line.split(":")
+            if len(parts) >= 4:
+                result["ok"] = True
+                result["width"] = int(parts[1])
+                result["height"] = int(parts[2])
+                result["tile_count"] = int(parts[3])
+        elif line.startswith("SCHEM_TAG:"):
+            payload = line[10:]
+            if "=" in payload:
+                k, vb64 = payload.split("=", 1)
+                try:
+                    result["tags"][k] = base64.b64decode(vb64.strip()).decode("utf-8")
+                except ValueError:
+                    result["tags"][k] = ""
+        elif line.startswith("SCHEM_TILE:"):
+            parts = line[11:].split(":")
+            if len(parts) >= 4:
+                result["tiles"].append(
+                    {
+                        "block": parts[0],
+                        "x": int(parts[1]),
+                        "y": int(parts[2]),
+                        "rotation": int(parts[3]),
+                    }
+                )
+        elif line.startswith("SCHEM_PROC_CODE_B64:"):
+            payload = line[20:]
+            if "=" in payload:
+                coord, cb64 = payload.split("=", 1)
+                proc = result["processors"].setdefault(coord, {"code": "", "links": []})
+                try:
+                    proc["code"] = base64.b64decode(cb64.strip()).decode("utf-8")
+                except ValueError:
+                    proc["code"] = ""
+        elif line.startswith("SCHEM_PROC_LINK:"):
+            payload = line[16:]
+            if "=" in payload:
+                coord, lspec = payload.split("=", 1)
+                lparts = lspec.split(":")
+                if len(lparts) >= 5:
+                    proc = result["processors"].setdefault(coord, {"code": "", "links": []})
+                    proc["links"].append(
+                        {
+                            "name": lparts[0],
+                            "rel_x": int(lparts[1]),
+                            "rel_y": int(lparts[2]),
+                            "valid": lparts[3].lower() == "true",
+                            "target_block": lparts[4],
+                        }
+                    )
+    if not result["ok"] and result["error"] is None:
+        result["error"] = "\n".join(lines).strip() or "Schematic inspection failed"
+    return result
+
+
 class _MindustryDaemonClient:
     """Persistent Mindustry JVM daemon client for ultra-fast validation and execution."""
 
@@ -790,6 +864,26 @@ class _MindustryDaemonClient:
                 self._stop()
                 return None
 
+    def read_schematic(
+        self, b64_text: str, *, timeout_sec: float = 30.0
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            if not self._ensure_started() or self._proc is None or self._proc.stdin is None:
+                return None
+            try:
+                cmd = f"READ_SCHEMATIC {b64_text.strip()}\n".encode("ascii")
+                self._proc.stdin.write(cmd)
+                self._proc.stdin.flush()
+                lines, timed_out = self._read_response(timeout_sec)
+                if timed_out:
+                    return {"ok": False, "error": f"Schematic inspection timed out after {timeout_sec}s"}
+                if lines is None:
+                    return None
+                return _parse_schematic_output(lines)
+            except Exception:  # noqa: BLE001 - stop failed daemon and fall back to one-shot subprocess
+                self._stop()
+                return None
+
 
 _DAEMON = _MindustryDaemonClient()
 atexit.register(_DAEMON._stop)
@@ -1020,6 +1114,50 @@ def run_with_mindustry_ex(
         [],
         [],
     )
+
+
+def inspect_schematic_with_mindustry(
+    schematic_data: str | bytes,
+    timeout_sec: float = 30.0,
+) -> dict[str, Any]:
+    """Read and place a ``.msch`` schematic inside the real Mindustry JVM engine."""
+    reason = get_mindustry_unavailable_reason()
+    if reason:
+        return {"ok": False, "error": reason}
+
+    cp = get_classpath()
+    java_bin = shutil.which("java")
+    if not cp or not java_bin:
+        return {"ok": False, "error": "Mindustry runtime classpath not available"}
+
+    b64_text = (
+        base64.b64encode(schematic_data).decode("ascii")
+        if isinstance(schematic_data, (bytes, bytearray))
+        else schematic_data.strip()
+    )
+
+    res = _DAEMON.read_schematic(b64_text, timeout_sec=timeout_sec)
+    if res is not None:
+        return res
+
+    try:
+        proc = subprocess.run(
+            _java_command(java_bin, cp, "--read-schematic"),
+            input=b64_text + "\n",
+            text=True,
+            capture_output=True,
+            timeout=timeout_sec,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": f"Schematic inspection timed out after {timeout_sec}s"}
+    except Exception as e:  # noqa: BLE001 - preserve error contract for one-shot fallback
+        return {"ok": False, "error": f"Subprocess error: {e}"}
+
+    if proc.returncode == 0:
+        return _parse_schematic_output(proc.stdout.splitlines())
+    err = proc.stderr.strip() or proc.stdout.strip()
+    return {"ok": False, "error": err or f"Exited with return code {proc.returncode}"}
 
 
 

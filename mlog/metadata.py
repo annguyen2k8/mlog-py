@@ -3272,6 +3272,7 @@ MLOG_EXPORTS: set[str] = (
         "analyze_project",
         "build_analysis_trace",
         "build_call_graph",
+        "build_processor_schematic",
         "build_project_call_graph",
         "CacheOptions",
         "CacheStats",
@@ -3295,14 +3296,17 @@ MLOG_EXPORTS: set[str] = (
         "ContentValidationReport",
         "decompile",
         "decompile_with_source_map",
+        "decode_processor_config",
         "DiagnosticExplanation",
         "DiagnosticSeverity",
+        "encode_processor_config",
         "ExecutionReport",
         "explain_diagnostic",
         "explain_inference",
         "ExplanationStep",
         "FileBudgetStats",
         "format_jvm_setup_instructions",
+        "infer_linked_blocks",
         "InferenceExplanation",
         "InferenceStatus",
         "InterproceduralStats",
@@ -3310,6 +3314,9 @@ MLOG_EXPORTS: set[str] = (
         "IntFlag",
         "LocateResult",
         "OreLocateResult",
+        "PlacedTile",
+        "ProcessorConfig",
+        "ProcessorLink",
         "main",
         "null",
         "ProjectContentDependency",
@@ -3321,6 +3328,10 @@ MLOG_EXPORTS: set[str] = (
         "run_file",
         "run_source",
         "RunOptions",
+        "Schematic",
+        "SchematicBuilder",
+        "SchematicError",
+        "SchematicTile",
         "SkippedFile",
         "UnknownContentReference",
         "validate_content",
@@ -3437,6 +3448,20 @@ def generate_pyi() -> str:
         "format_jvm_setup_instructions as format_jvm_setup_instructions, "
         "run_file as run_file, "
         "run_source as run_source)"
+    )
+    lines.append(
+        "from mlog.schematic import ("
+        "PlacedTile as PlacedTile, "
+        "ProcessorConfig as ProcessorConfig, "
+        "ProcessorLink as ProcessorLink, "
+        "Schematic as Schematic, "
+        "SchematicBuilder as SchematicBuilder, "
+        "SchematicError as SchematicError, "
+        "SchematicTile as SchematicTile, "
+        "build_processor_schematic as build_processor_schematic, "
+        "decode_processor_config as decode_processor_config, "
+        "encode_processor_config as encode_processor_config, "
+        "infer_linked_blocks as infer_linked_blocks)"
     )
     lines.append("from mlog.content import BlockDef, ItemDef, LiquidDef, StatusEffectDef, TeamDef, UnitDef, WeatherDef")
     lines.append("from .decompiler.sourcemap import SourceMap as SourceMap")

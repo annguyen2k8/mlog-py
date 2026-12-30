@@ -49,6 +49,7 @@ _SUBMODULES = (
     "optimizer",
     "parser",
     "runner",
+    "schematic",
     "validator",
 )
 

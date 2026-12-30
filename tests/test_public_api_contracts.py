@@ -321,8 +321,8 @@ class TestCliContracts(unittest.TestCase):
             check=False,
         )
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("{compile, decompile, analyze, validate, check, run}", proc.stdout)
-        for cmd in ("compile", "decompile", "analyze", "validate", "check", "run"):
+        self.assertIn("{compile, decompile, analyze, validate, check, run, schematic}", proc.stdout)
+        for cmd in ("compile", "decompile", "analyze", "validate", "check", "run", "schematic"):
             self.assertIn(cmd, proc.stdout)
 
     def test_cli_exit_codes_and_output_formats(self) -> None:

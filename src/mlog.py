@@ -208,6 +208,19 @@ from .runner import (
     run_file,
     run_source,
 )
+from .schematic import (
+    PlacedTile,
+    ProcessorConfig,
+    ProcessorLink,
+    Schematic,
+    SchematicBuilder,
+    SchematicError,
+    SchematicTile,
+    build_processor_schematic,
+    decode_processor_config,
+    encode_processor_config,
+    infer_linked_blocks,
+)
 from .validator import MlogValidator, ValidationError, check_link_name_warnings
 
 # Null constant representing null in Mindustry Logic
@@ -475,12 +488,40 @@ def _cli_compile_once(
         except OSError as e:
             _cli_print(f"Error writing output file '{output_target}': {e}", file=sys.stderr)
             return 1
-    elif not args.debug:
+    elif not args.debug and getattr(args, "msch_output", None) != "-":
         try:
             sys.stdout.write(result.mlog)
             sys.stdout.flush()
         except BrokenPipeError:
             pass
+
+    msch_target = getattr(args, "msch_output", None)
+    if msch_target:
+        from pathlib import Path as _Path
+
+        proc_type = getattr(args, "processor", "logic") or "logic"
+        schem_name = getattr(args, "schematic_name", None)
+        if not schem_name:
+            schem_name = _Path(filename).stem if filename and filename != "<stdin>" else "mlog-py"
+        try:
+            schem = build_processor_schematic(
+                result.mlog,
+                processor=proc_type,
+                name=schem_name,
+            )
+            if msch_target == "-":
+                sys.stdout.write(schem.to_base64() + "\n")
+                sys.stdout.flush()
+            else:
+                schem.save(msch_target)
+                _cli_print(
+                    f"[mlog-py] Exported {schem.width}x{schem.height} schematic "
+                    f"({len(schem.tiles)} block(s)) to '{msch_target}'.",
+                    file=sys.stderr,
+                )
+        except (SchematicError, OSError) as exc:
+            _cli_print(f"Schematic export error: {exc}", file=sys.stderr)
+            return 1
 
     if show_stats:
         unopt_count: int | None = None
@@ -1139,8 +1180,160 @@ def _cli_run(args: argparse.Namespace) -> int:
     return 0 if report.success else 1
 
 
+def _parse_link_block_overrides(raw_items: list[str] | None) -> dict[str, str]:
+    overrides: dict[str, str] = {}
+    if not raw_items:
+        return overrides
+    for spec in raw_items:
+        if "=" not in spec:
+            raise ValueError(
+                f"Invalid --link-block specification {spec!r}; expected LINK_NAME=BLOCK_NAME"
+            )
+        lname, bname = spec.split("=", 1)
+        lname = lname.strip()
+        bname = bname.strip()
+        if not lname or not bname:
+            raise ValueError(
+                f"Invalid --link-block specification {spec!r}; expected LINK_NAME=BLOCK_NAME"
+            )
+        overrides[lname] = bname
+    return overrides
+
+
+def _cli_schematic(args: argparse.Namespace) -> int:
+    """Handle schematic subcommand: export .py or .mlog to .msch binary or Base64 schematic."""
+    from pathlib import Path as _Path
+
+    from .content_analyzer import _detect_source_kind
+
+    input_source = args.input_file
+    is_stdin = input_source is None or input_source == "-"
+    if is_stdin:
+        filename = "<stdin>"
+        try:
+            raw_source = sys.stdin.read()
+        except KeyboardInterrupt:
+            _cli_print("\n[mlog-py] Schematic export aborted by user.", file=sys.stderr)
+            return 130
+    else:
+        filename = input_source
+        try:
+            with open(input_source, "r", encoding="utf-8") as f:
+                raw_source = f.read()
+        except (OSError, UnicodeDecodeError) as exc:
+            _cli_print(f"Error reading file '{input_source}': {exc}", file=sys.stderr)
+            return 1
+
+    if not raw_source.strip():
+        _cli_print("Schematic export error: input is empty", file=sys.stderr)
+        return 1
+
+    raw_defines = getattr(args, "defines", None) or []
+    defines_map: dict[str, DefineValue] | None = None
+    if raw_defines:
+        defines_map = {}
+        for spec in raw_defines:
+            try:
+                dkey, dval = parse_define_arg(spec)
+            except ValueError as exc:
+                _cli_print(f"Error: {exc}", file=sys.stderr)
+                return 1
+            defines_map[dkey] = dval
+
+    try:
+        overrides = _parse_link_block_overrides(getattr(args, "link_blocks", None))
+    except ValueError as exc:
+        _cli_print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    source_kind = _detect_source_kind(raw_source, filename)
+    if source_kind == "python":
+        try:
+            compiled = compile_py(
+                source=raw_source,
+                filename=filename,
+                optimize=bool(args.optimize),
+                validate=True,
+                allow_functions=not bool(args.no_functions),
+                fold_constants=not bool(args.no_fold_constants),
+                comments_to_print=bool(args.comments_to_print),
+                defines=defines_map,
+            )
+            mlog_code = compiled.mlog
+        except (CompileError, ValidationError) as exc:
+            _cli_print(f"Compilation error: {exc}", file=sys.stderr)
+            return 1
+    else:
+        mlog_code = raw_source
+
+    schem_name = args.name or (_Path(filename).stem if not is_stdin else "mlog-py")
+    labels = tuple(args.labels or ())
+    try:
+        schem = build_processor_schematic(
+            mlog_code,
+            processor=args.processor,
+            name=schem_name,
+            description=args.description or "",
+            labels=labels,
+            auto_infer_links=not bool(args.no_links),
+            link_block_overrides=overrides or None,
+        )
+    except SchematicError as exc:
+        _cli_print(f"Schematic export error: {exc}", file=sys.stderr)
+        return 1
+
+    output_target = args.output_file
+    emit_base64 = bool(args.base64) or (output_target is None)
+
+    if output_target and not args.base64:
+        try:
+            schem.save(output_target)
+        except OSError as exc:
+            _cli_print(f"Error writing schematic file '{output_target}': {exc}", file=sys.stderr)
+            return 1
+        _cli_print(
+            f"[mlog-py] Exported {schem.width}x{schem.height} schematic "
+            f"({len(schem.tiles)} block(s)) to '{output_target}'.",
+            file=sys.stderr,
+        )
+        return 0
+
+    b64_text = schem.to_base64()
+    if output_target:
+        try:
+            parent_dir = os.path.dirname(output_target)
+            if parent_dir and not os.path.exists(parent_dir):
+                os.makedirs(parent_dir, exist_ok=True)
+            with open(output_target, "w", encoding="utf-8") as f:
+                f.write(b64_text + "\n")
+        except OSError as exc:
+            _cli_print(f"Error writing output file '{output_target}': {exc}", file=sys.stderr)
+            return 1
+    elif emit_base64:
+        sys.stdout.write(b64_text + "\n")
+        sys.stdout.flush()
+
+    if getattr(args, "copy_clipboard", None) is not None:
+        should_copy = args.copy_clipboard
+    elif os.environ.get("MLOG_NO_CLIPBOARD", "").lower() in ("1", "true", "yes"):
+        should_copy = False
+    else:
+        should_copy = False
+
+    if should_copy:
+        from .clipboard import copy_to_clipboard
+
+        ok, msg = copy_to_clipboard(b64_text)
+        if ok:
+            _cli_print(f"[mlog-py] {msg}", file=sys.stderr)
+        else:
+            _cli_print(f"[mlog-py] Notice: Could not copy schematic to clipboard.\n{msg}", file=sys.stderr)
+
+    return 0
+
+
 def _build_cli_parser() -> argparse.ArgumentParser:
-    """Build the argument parser supporting compile, decompile, analyze, validate, check, and run subcommands."""
+    """Build the argument parser supporting compile, decompile, analyze, validate, check, run, and schematic subcommands."""
     prog = "mlog"
     if sys.argv and os.path.basename(sys.argv[0]) in ("mlog", "mlog-py"):
         prog = os.path.basename(sys.argv[0])
@@ -1158,8 +1351,8 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(
         dest="command",
         title="subcommands",
-        metavar="{compile, decompile, analyze, validate, check, run}",
-        help="Subcommands (compile, decompile, analyze, validate, check, run)",
+        metavar="{compile, decompile, analyze, validate, check, run, schematic}",
+        help="Subcommands (compile, decompile, analyze, validate, check, run, schematic)",
     )
 
     # Subcommand: compile (Python DSL -> MLog)
@@ -1257,6 +1450,25 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         type=float,
         default=0.5,
         help="Polling interval in seconds for --watch mode (default: 0.5)",
+    )
+    compile_p.add_argument(
+        "--msch",
+        dest="msch_output",
+        default=None,
+        metavar="PATH",
+        help="Also export compiled program as a Mindustry .msch binary file (or '-' to print Base64 schematic to stdout)",
+    )
+    compile_p.add_argument(
+        "--processor",
+        choices=("micro", "logic", "hyper", "world"),
+        default="logic",
+        help="Processor block type when exporting via --msch (default: logic)",
+    )
+    compile_p.add_argument(
+        "--schematic-name",
+        dest="schematic_name",
+        default=None,
+        help="Schematic name tag when exporting via --msch",
     )
 
 
@@ -1687,6 +1899,110 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         help="JVM execution timeout in seconds (default: 30.0)",
     )
 
+    schematic_p = subparsers.add_parser(
+        "schematic",
+        help="Export Python DSL or .mlog as a Mindustry .msch binary or Base64 schematic",
+        description=(
+            "Build a Mindustry schematic (.msch binary or clipboard-ready Base64) "
+            "embedding a processor and auto-laid-out linked blocks."
+        ),
+    )
+    schematic_p.add_argument(
+        "input_file",
+        nargs="?",
+        default=None,
+        help="Input Python DSL (.py) or .mlog file, or '-' / omitted for stdin",
+    )
+    schematic_p.add_argument(
+        "-o", "--output", dest="output_file", help="Output .msch binary path (or text file with --base64)"
+    )
+    schematic_p.add_argument(
+        "--base64",
+        action="store_true",
+        help="Emit clipboard-ready Base64 schematic string instead of binary .msch (default when -o is omitted)",
+    )
+    schematic_p.add_argument(
+        "--processor",
+        choices=("micro", "logic", "hyper", "world"),
+        default="logic",
+        help="Processor block type (default: logic)",
+    )
+    schematic_p.add_argument(
+        "--name",
+        default=None,
+        help="Schematic name tag (default: input filename stem)",
+    )
+    schematic_p.add_argument(
+        "--description",
+        default="",
+        help="Optional schematic description tag",
+    )
+    schematic_p.add_argument(
+        "--label",
+        dest="labels",
+        action="append",
+        default=None,
+        help="Optional schematic label tag (repeatable)",
+    )
+    schematic_p.add_argument(
+        "--no-links",
+        action="store_true",
+        help="Do not automatically place inferred linked blocks around the processor",
+    )
+    schematic_p.add_argument(
+        "--link-block",
+        dest="link_blocks",
+        action="append",
+        default=None,
+        metavar="LINK=BLOCK",
+        help="Override inferred block type for a link name (e.g. --link-block display1=large-logic-display)",
+    )
+    schematic_p.add_argument(
+        "-O",
+        "--optimize",
+        dest="optimize",
+        action="store_true",
+        help="Compile Python input with IR optimizer enabled",
+    )
+    schematic_p.add_argument(
+        "--no-functions",
+        action="store_true",
+        help="Reject 'def' function definitions when compiling Python input",
+    )
+    schematic_p.add_argument(
+        "--no-fold-constants",
+        action="store_true",
+        help="Disable constant folding when compiling Python input",
+    )
+    schematic_p.add_argument(
+        "--comments-to-print",
+        dest="comments_to_print",
+        action="store_true",
+        help="Convert Python comments to 'print' instructions",
+    )
+    schematic_p.add_argument(
+        "-D",
+        "--define",
+        dest="defines",
+        action="append",
+        default=None,
+        metavar="KEY=VAL",
+        help="Define a compile-time constant when compiling Python input",
+    )
+    schematic_p.add_argument(
+        "--clipboard",
+        dest="copy_clipboard",
+        action="store_true",
+        default=None,
+        help="Copy Base64 schematic string to system clipboard",
+    )
+    schematic_p.add_argument(
+        "--no-clipboard",
+        dest="copy_clipboard",
+        action="store_false",
+        help="Disable clipboard copy",
+    )
+
     return parser
 
 
@@ -1706,7 +2022,7 @@ def main(argv: list[str] | None = None) -> int:
     # Backward compatibility:
     # If first argument is not a known subcommand ('compile', 'decompile', '-h', '--help', empty),
     # default to the 'compile' command (e.g. `mlog-py script.py -o script.mlog` or `mlog -`).
-    if raw_args and raw_args[0] not in ("compile", "decompile", "analyze", "validate", "check", "run", "-h", "--help", "-V", "--version"):
+    if raw_args and raw_args[0] not in ("compile", "decompile", "analyze", "validate", "check", "run", "schematic", "-h", "--help", "-V", "--version"):
         raw_args = ["compile"] + raw_args
 
     args = parser.parse_args(raw_args)
@@ -1723,6 +2039,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cli_check(args)
     elif args.command == "run":
         return _cli_run(args)
+    elif args.command == "schematic":
+        return _cli_schematic(args)
     else:
         parser.print_help(sys.stderr)
         return 1

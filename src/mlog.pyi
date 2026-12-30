@@ -14,6 +14,7 @@ from mlog.content_cache import (AnalysisCache as AnalysisCache, CacheOptions as 
 from mlog.content_explain import (AnalysisTrace as AnalysisTrace, DiagnosticExplanation as DiagnosticExplanation, InferenceExplanation as InferenceExplanation, build_analysis_trace as build_analysis_trace, explain_diagnostic as explain_diagnostic, explain_inference as explain_inference)
 from mlog.content_validator import (ContentDiagnostic as ContentDiagnostic, ContentValidationReport as ContentValidationReport, DiagnosticSeverity as DiagnosticSeverity, ProjectValidationReport as ProjectValidationReport, validate_content as validate_content, validate_project as validate_project)
 from mlog.runner import (ExecutionReport as ExecutionReport, RunOptions as RunOptions, WatchEvent as WatchEvent, format_jvm_setup_instructions as format_jvm_setup_instructions, run_file as run_file, run_source as run_source)
+from mlog.schematic import (PlacedTile as PlacedTile, ProcessorConfig as ProcessorConfig, ProcessorLink as ProcessorLink, Schematic as Schematic, SchematicBuilder as SchematicBuilder, SchematicError as SchematicError, SchematicTile as SchematicTile, build_processor_schematic as build_processor_schematic, decode_processor_config as decode_processor_config, encode_processor_config as encode_processor_config, infer_linked_blocks as infer_linked_blocks)
 from mlog.content import BlockDef, ItemDef, LiquidDef, StatusEffectDef, TeamDef, UnitDef, WeatherDef
 from .decompiler.sourcemap import SourceMap as SourceMap
 from .ir import IRNode as IRNode
@@ -2061,6 +2062,9 @@ __all__ = [
     "MarkerType",
     "MessageType",
     "OreLocateResult",
+    "PlacedTile",
+    "ProcessorConfig",
+    "ProcessorLink",
     "ProjectContentDependency",
     "ProjectContentReport",
     "ProjectDependencyGraph",
@@ -2071,6 +2075,10 @@ __all__ = [
     "RadarSort",
     "RadarTarget",
     "RunOptions",
+    "Schematic",
+    "SchematicBuilder",
+    "SchematicError",
+    "SchematicTile",
     "SensorProperty",
     "SkippedFile",
     "StatusEffect",
@@ -2108,6 +2116,7 @@ __all__ = [
     "beta",
     "build_analysis_trace",
     "build_call_graph",
+    "build_processor_schematic",
     "build_project_call_graph",
     "bullet",
     "check_project",
@@ -2117,11 +2126,13 @@ __all__ = [
     "content",
     "control",
     "cutscene",
+    "decode_processor_config",
     "decompile",
     "decompile_with_source_map",
     "draw",
     "drawflush",
     "effect",
+    "encode_processor_config",
     "end",
     "explain_diagnostic",
     "explain_inference",
@@ -2132,6 +2143,7 @@ __all__ = [
     "getblock",
     "getflag",
     "getlink",
+    "infer_linked_blocks",
     "jump",
     "localeprint",
     "lookup",

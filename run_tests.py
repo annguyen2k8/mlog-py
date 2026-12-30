@@ -64,6 +64,7 @@ JVM_TEST_MODULES = {
     "test_typed_arrays_jvm",
     "test_m5_dsl_ergonomics_jvm",
     "test_m7_run_cli_jvm",
+    "test_m8_schematic_jvm",
     "test_misc_mindustry_jvm",
 }
 

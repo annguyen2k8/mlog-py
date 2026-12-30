@@ -257,6 +257,7 @@ public class MindustryHarness {
         boolean daemonMode = false;
         boolean runMode = false;
         boolean traceMode = false;
+        boolean readSchematicMode = false;
         int maxSteps = 10000;
         int maxTicks = -1;
         int customIpt = -1;
@@ -264,6 +265,8 @@ public class MindustryHarness {
         for (int i = 0; i < args.length; i++) {
             if ("--daemon".equals(args[i])) {
                 daemonMode = true;
+            } else if ("--read-schematic".equals(args[i])) {
+                readSchematicMode = true;
             } else if ("--run".equals(args[i])) {
                 runMode = true;
                 if (i + 1 < args.length && !args[i + 1].startsWith("--")) {
@@ -352,6 +355,9 @@ public class MindustryHarness {
                             String b64 = parts.length > 6 ? parts[6] : "";
                             String mlog = new String(java.util.Base64.getDecoder().decode(b64), StandardCharsets.UTF_8);
                             processRequest(mlog, true, reqSteps, reqTicks, reqIpt, pType, System.out, true, reqTrace);
+                        } else if (line.startsWith("READ_SCHEMATIC ")) {
+                            String b64 = line.substring("READ_SCHEMATIC ".length()).trim();
+                            processSchematicRead(b64, System.out);
                         } else {
                             System.out.println("ERR:Unknown command: " + line);
                         }
@@ -379,12 +385,74 @@ public class MindustryHarness {
             }
 
             try {
+                if (readSchematicMode) {
+                    processSchematicRead(sb.toString().trim(), System.out);
+                    System.exit(0);
+                }
                 boolean ok = processRequest(sb.toString(), runMode, maxSteps, maxTicks > 0 ? maxTicks : maxSteps, customIpt, procType, System.out, false, traceMode);
                 System.exit(ok ? 0 : 1);
             } catch (Throwable t) {
                 System.err.println("ERROR: " + t.getMessage());
                 t.printStackTrace(System.err);
                 System.exit(2);
+            }
+        }
+    }
+
+    public static void processSchematicRead(String b64, java.io.PrintStream out) throws Exception {
+        byte[] raw = java.util.Base64.getDecoder().decode(b64.trim());
+        mindustry.game.Schematic schem = mindustry.game.Schematics.read(new java.io.ByteArrayInputStream(raw));
+        resetWorld();
+        Vars.state.rules.allowEditWorldProcessors = true;
+
+        int centerX = 50;
+        int centerY = 50;
+        int ox = centerX - schem.width / 2;
+        int oy = centerY - schem.height / 2;
+
+        // Place all schematic blocks first so LogicBlock.readCompressed resolves relative links
+        // against every building in the schematic regardless of tile order.
+        schem.tiles.each(st -> {
+            Tile tile = Vars.world.tile(st.x + ox, st.y + oy);
+            if (tile != null) {
+                tile.setBlock(st.block, Team.sharded, st.rotation);
+            }
+        });
+        schem.tiles.each(st -> {
+            Tile tile = Vars.world.tile(st.x + ox, st.y + oy);
+            if (tile != null && tile.build != null && st.config != null) {
+                tile.build.configureAny(st.config);
+            }
+        });
+
+        out.println("SCHEM_OK:" + schem.width + ":" + schem.height + ":" + schem.tiles.size);
+        for (var entry : schem.tags.entries()) {
+            String valB64 = java.util.Base64.getEncoder().encodeToString(
+                (entry.value != null ? entry.value : "").getBytes(StandardCharsets.UTF_8)
+            );
+            out.println("SCHEM_TAG:" + entry.key + "=" + valB64);
+        }
+        for (var st : schem.tiles) {
+            out.println("SCHEM_TILE:" + st.block.name + ":" + st.x + ":" + st.y + ":" + st.rotation);
+        }
+        for (var st : schem.tiles) {
+            Tile tile = Vars.world.tile(st.x + ox, st.y + oy);
+            if (tile != null && tile.build instanceof LogicBlock.LogicBuild lb) {
+                lb.updateLinks();
+                String codeB64 = java.util.Base64.getEncoder().encodeToString(
+                    (lb.code != null ? lb.code : "").getBytes(StandardCharsets.UTF_8)
+                );
+                out.println("SCHEM_PROC_CODE_B64:" + st.x + "," + st.y + "=" + codeB64);
+                for (LogicBlock.LogicLink link : lb.links) {
+                    int relX = link.x - lb.tileX();
+                    int relY = link.y - lb.tileY();
+                    Building targetB = Vars.world.build(link.x, link.y);
+                    String targetName = (targetB != null && targetB.block != null) ? targetB.block.name : "null";
+                    out.println(
+                        "SCHEM_PROC_LINK:" + st.x + "," + st.y + "="
+                        + link.name + ":" + relX + ":" + relY + ":" + link.valid + ":" + targetName
+                    );
+                }
             }
         }
     }
