@@ -3297,10 +3297,12 @@ MLOG_EXPORTS: set[str] = (
         "decompile_with_source_map",
         "DiagnosticExplanation",
         "DiagnosticSeverity",
+        "ExecutionReport",
         "explain_diagnostic",
         "explain_inference",
         "ExplanationStep",
         "FileBudgetStats",
+        "format_jvm_setup_instructions",
         "InferenceExplanation",
         "InferenceStatus",
         "InterproceduralStats",
@@ -3316,11 +3318,15 @@ MLOG_EXPORTS: set[str] = (
         "ProjectValidationReport",
         "ProvenanceKind",
         "raw",
+        "run_file",
+        "run_source",
+        "RunOptions",
         "SkippedFile",
         "UnknownContentReference",
         "validate_content",
         "validate_project",
         "Vars",
+        "WatchEvent",
         "__version__",
         "_ControlCallable",
         "_DrawCallable",
@@ -3422,6 +3428,15 @@ def generate_pyi() -> str:
         "ProjectValidationReport as ProjectValidationReport, "
         "validate_content as validate_content, "
         "validate_project as validate_project)"
+    )
+    lines.append(
+        "from mlog.runner import ("
+        "ExecutionReport as ExecutionReport, "
+        "RunOptions as RunOptions, "
+        "WatchEvent as WatchEvent, "
+        "format_jvm_setup_instructions as format_jvm_setup_instructions, "
+        "run_file as run_file, "
+        "run_source as run_source)"
     )
     lines.append("from mlog.content import BlockDef, ItemDef, LiquidDef, StatusEffectDef, TeamDef, UnitDef, WeatherDef")
     lines.append("from .decompiler.sourcemap import SourceMap as SourceMap")

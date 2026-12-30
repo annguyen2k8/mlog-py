@@ -50,6 +50,7 @@ _CORE_REQUIRED_CLASSES = (
     ("mindustry", "content", "UnitTypes.class"),
     ("mindustry", "game", "Team.class"),
     ("mindustry", "gen", "Building.class"),
+    ("mindustry", "gen", "DisplayCmd.class"),
     ("mindustry", "gen", "Groups.class"),
     ("mindustry", "gen", "Unit.class"),
     ("mindustry", "world", "Block.class"),

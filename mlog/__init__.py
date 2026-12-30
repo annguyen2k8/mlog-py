@@ -200,6 +200,14 @@ from .mlog_registry import (
 )
 from .optimizer import IROptimizerPipeline, PassThroughOptimizer
 from .parser import parse_and_validate
+from .runner import (
+    ExecutionReport,
+    RunOptions,
+    WatchEvent,
+    format_jvm_setup_instructions,
+    run_file,
+    run_source,
+)
 from .validator import MlogValidator, ValidationError, check_link_name_warnings
 
 # Null constant representing null in Mindustry Logic
@@ -1042,8 +1050,97 @@ def _cli_check(args: argparse.Namespace) -> int:
     return report.exit_code
 
 
+def _parse_watch_vars(raw_items: list[str] | None) -> tuple[str, ...]:
+    if not raw_items:
+        return ()
+    names: list[str] = []
+    seen: builtins.set[str] = builtins.set()
+    for item in raw_items:
+        for part in item.split(","):
+            name = part.strip()
+            if name and name not in seen:
+                seen.add(name)
+                names.append(name)
+    return tuple(names)
+
+
+def _cli_run(args: argparse.Namespace) -> int:
+    """Handle run subcommand: execute Python DSL or .mlog on the real Mindustry JVM engine."""
+    raw_defines = getattr(args, "defines", None) or []
+    defines_map: dict[str, DefineValue] | None = None
+    if raw_defines:
+        defines_map = {}
+        for spec in raw_defines:
+            try:
+                dkey, dval = parse_define_arg(spec)
+            except ValueError as exc:
+                _cli_print(f"Error: {exc}", file=sys.stderr)
+                return 1
+            defines_map[dkey] = dval
+
+    watch_vars = _parse_watch_vars(getattr(args, "watch_vars", None))
+    try:
+        opts = RunOptions(
+            ticks=int(args.ticks),
+            max_steps=args.max_steps,
+            ipt=args.ipt,
+            processor=str(args.processor),
+            watch_vars=watch_vars,
+            dump_vars=bool(args.dump_vars),
+            include_internal_vars=bool(args.all_vars),
+            optimize=bool(args.optimize),
+            allow_functions=not bool(args.no_functions),
+            fold_constants=not bool(args.no_fold_constants),
+            comments_to_print=bool(args.comments_to_print),
+            defines=defines_map,
+            timeout_sec=float(args.timeout),
+        )
+    except ValueError as exc:
+        _cli_print(f"Run error: {exc}", file=sys.stderr)
+        return 1
+
+    try:
+        report = run_file(
+            args.input_file,
+            options=opts,
+            include_trace=bool(args.format == "json" and (watch_vars or args.trace)),
+        )
+    except (FileNotFoundError, OSError, UnicodeDecodeError) as exc:
+        _cli_print(f"Error reading file '{args.input_file}': {exc}", file=sys.stderr)
+        return 1
+
+    if args.format == "json":
+        output_text = report.to_json()
+    else:
+        output_text = report.to_text(dump_vars=bool(args.dump_vars or args.all_vars))
+
+    if not report.success and args.format != "json":
+        _cli_print(output_text, file=sys.stderr)
+        return 1
+
+    if args.output_file:
+        try:
+            parent_dir = os.path.dirname(args.output_file)
+            if parent_dir and not os.path.exists(parent_dir):
+                os.makedirs(parent_dir, exist_ok=True)
+            with open(args.output_file, "w", encoding="utf-8") as f:
+                f.write(output_text)
+                if not output_text.endswith("\n"):
+                    f.write("\n")
+        except OSError as exc:
+            _cli_print(f"Error writing output file '{args.output_file}': {exc}", file=sys.stderr)
+            return 1
+    else:
+        sys.stdout.write(output_text)
+        if not output_text.endswith("\n"):
+            sys.stdout.write("\n")
+        sys.stdout.flush()
+
+    return 0 if report.success else 1
+
+
 def _build_cli_parser() -> argparse.ArgumentParser:
-    """Build the argument parser supporting compile, decompile, analyze, validate, and check subcommands."""
+    """Build the argument parser supporting compile, decompile, analyze, validate, check, and run subcommands."""
     prog = "mlog"
     if sys.argv and os.path.basename(sys.argv[0]) in ("mlog", "mlog-py"):
         prog = os.path.basename(sys.argv[0])
@@ -1061,8 +1158,8 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(
         dest="command",
         title="subcommands",
-        metavar="{compile, decompile, analyze, validate, check}",
-        help="Subcommands (compile, decompile, analyze, validate, check)",
+        metavar="{compile, decompile, analyze, validate, check, run}",
+        help="Subcommands (compile, decompile, analyze, validate, check, run)",
     )
 
     # Subcommand: compile (Python DSL -> MLog)
@@ -1482,6 +1579,114 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         help="Print cache hit/miss statistics to stderr",
     )
 
+    run_p = subparsers.add_parser(
+        "run",
+        help="Execute Python DSL or .mlog on the real Mindustry JVM engine",
+        description=(
+            "Run a .py or .mlog program on the real Mindustry v8 LExecutor via "
+            "the JVM harness, inspecting variables, textBuffer, messages, memory, "
+            "and draw commands."
+        ),
+    )
+    run_p.add_argument(
+        "input_file",
+        help="Input Python DSL (.py) or Mindustry Logic (.mlog) file to execute",
+    )
+    run_p.add_argument(
+        "--ticks",
+        type=int,
+        default=10,
+        help="Maximum simulated Mindustry game ticks to execute (default: 10)",
+    )
+    run_p.add_argument(
+        "--max-steps",
+        type=int,
+        default=None,
+        help="Maximum executed instructions cap (default: auto from ticks * ipt)",
+    )
+    run_p.add_argument(
+        "--ipt",
+        type=int,
+        default=None,
+        help="Override processor instructions per tick (default: processor native IPT)",
+    )
+    run_p.add_argument(
+        "--processor",
+        choices=("micro", "logic", "hyper", "world"),
+        default="logic",
+        help="Target processor block type (default: logic)",
+    )
+    run_p.add_argument(
+        "--watch-vars",
+        dest="watch_vars",
+        action="append",
+        default=None,
+        metavar="VARS",
+        help="Comma-separated or repeatable variable names to trace changes across steps/ticks",
+    )
+    run_p.add_argument(
+        "--dump-vars",
+        action="store_true",
+        help="Print all final user variable values after execution",
+    )
+    run_p.add_argument(
+        "--all-vars",
+        action="store_true",
+        help="Include compiler internal registers (__tmp*, etc.) when dumping variables",
+    )
+    run_p.add_argument(
+        "--trace",
+        action="store_true",
+        help="Include step-by-step PC execution trace in JSON output",
+    )
+    run_p.add_argument(
+        "--format",
+        choices=("text", "json"),
+        default="text",
+        help="Output format: text (default) or json",
+    )
+    run_p.add_argument(
+        "-o", "--output", dest="output_file", help="Write execution report to output file path"
+    )
+    run_p.add_argument(
+        "-O",
+        "--optimize",
+        dest="optimize",
+        action="store_true",
+        help="Compile Python input with IR optimizer enabled",
+    )
+    run_p.add_argument(
+        "--no-functions",
+        action="store_true",
+        help="Reject 'def' function definitions when compiling Python input",
+    )
+    run_p.add_argument(
+        "--no-fold-constants",
+        action="store_true",
+        help="Disable compile-time constant folding when compiling Python input",
+    )
+    run_p.add_argument(
+        "--comments-to-print",
+        dest="comments_to_print",
+        action="store_true",
+        help="Convert Python comments into Mindustry 'print' instructions",
+    )
+    run_p.add_argument(
+        "-D",
+        "--define",
+        dest="defines",
+        action="append",
+        default=None,
+        metavar="KEY=VAL",
+        help="Define a compile-time constant when compiling Python input",
+    )
+    run_p.add_argument(
+        "--timeout",
+        type=float,
+        default=30.0,
+        help="JVM execution timeout in seconds (default: 30.0)",
+    )
+
     return parser
 
 
@@ -1501,7 +1706,7 @@ def main(argv: list[str] | None = None) -> int:
     # Backward compatibility:
     # If first argument is not a known subcommand ('compile', 'decompile', '-h', '--help', empty),
     # default to the 'compile' command (e.g. `mlog-py script.py -o script.mlog` or `mlog -`).
-    if raw_args and raw_args[0] not in ("compile", "decompile", "analyze", "validate", "check", "-h", "--help", "-V", "--version"):
+    if raw_args and raw_args[0] not in ("compile", "decompile", "analyze", "validate", "check", "run", "-h", "--help", "-V", "--version"):
         raw_args = ["compile"] + raw_args
 
     args = parser.parse_args(raw_args)
@@ -1516,6 +1721,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cli_validate(args)
     elif args.command == "check":
         return _cli_check(args)
+    elif args.command == "run":
+        return _cli_run(args)
     else:
         parser.print_help(sys.stderr)
         return 1

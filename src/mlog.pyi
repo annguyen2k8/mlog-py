@@ -13,6 +13,7 @@ from mlog.content_analyzer import (AnalysisOptions as AnalysisOptions, CallEdge 
 from mlog.content_cache import (AnalysisCache as AnalysisCache, CacheOptions as CacheOptions, CacheStats as CacheStats)
 from mlog.content_explain import (AnalysisTrace as AnalysisTrace, DiagnosticExplanation as DiagnosticExplanation, InferenceExplanation as InferenceExplanation, build_analysis_trace as build_analysis_trace, explain_diagnostic as explain_diagnostic, explain_inference as explain_inference)
 from mlog.content_validator import (ContentDiagnostic as ContentDiagnostic, ContentValidationReport as ContentValidationReport, DiagnosticSeverity as DiagnosticSeverity, ProjectValidationReport as ProjectValidationReport, validate_content as validate_content, validate_project as validate_project)
+from mlog.runner import (ExecutionReport as ExecutionReport, RunOptions as RunOptions, WatchEvent as WatchEvent, format_jvm_setup_instructions as format_jvm_setup_instructions, run_file as run_file, run_source as run_source)
 from mlog.content import BlockDef, ItemDef, LiquidDef, StatusEffectDef, TeamDef, UnitDef, WeatherDef
 from .decompiler.sourcemap import SourceMap as SourceMap
 from .ir import IRNode as IRNode
@@ -2037,6 +2038,7 @@ __all__ = [
     "DiagnosticExplanation",
     "DiagnosticSeverity",
     "DrawType",
+    "ExecutionReport",
     "ExplanationStep",
     "FetchType",
     "FileBudgetStats",
@@ -2068,6 +2070,7 @@ __all__ = [
     "QueryType",
     "RadarSort",
     "RadarTarget",
+    "RunOptions",
     "SensorProperty",
     "SkippedFile",
     "StatusEffect",
@@ -2081,6 +2084,7 @@ __all__ = [
     "Units",
     "UnknownContentReference",
     "Vars",
+    "WatchEvent",
     "Weather",
     "Weathers",
     "_ControlCallable",
@@ -2124,6 +2128,7 @@ __all__ = [
     "explosion",
     "fetch",
     "format",
+    "format_jvm_setup_instructions",
     "getblock",
     "getflag",
     "getlink",
@@ -2150,6 +2155,8 @@ __all__ = [
     "radar",
     "raw",
     "read",
+    "run_file",
+    "run_source",
     "select",
     "sensor",
     "set",

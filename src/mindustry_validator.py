@@ -75,6 +75,8 @@ class RunResult(tuple):
         markers: dict | None = None,
         halted: bool | None = None,
         memory: dict | None = None,
+        draw_buffer_commands: list[str] | None = None,
+        display_draw_commands: dict[str, list[str]] | None = None,
     ):
         return super().__new__(cls, (success, vars_dict, message))
 
@@ -105,6 +107,8 @@ class RunResult(tuple):
         markers: dict | None = None,
         halted: bool | None = None,
         memory: dict | None = None,
+        draw_buffer_commands: list[str] | None = None,
+        display_draw_commands: dict[str, list[str]] | None = None,
     ):
         self.success = success
         self.vars = vars_dict
@@ -131,6 +135,12 @@ class RunResult(tuple):
         self.markers = markers if markers is not None else {}
         self.halted = halted
         self.memory = memory if memory is not None else {}
+        self.draw_buffer_commands: list[str] = (
+            draw_buffer_commands if draw_buffer_commands is not None else []
+        )
+        self.display_draw_commands: dict[str, list[str]] = (
+            display_draw_commands if display_draw_commands is not None else {}
+        )
 
 
 _DISCOVERY: MindustryDiscovery | None = None
@@ -236,6 +246,8 @@ def _parse_run_output(lines: list[str]) -> RunResult:
     markers: dict[int, dict[str, Any]] = {}
     halted: bool | None = None
     memory: dict[str, dict[int, object]] = {}
+    draw_buffer_commands: list[str] = []
+    display_draw_commands: dict[str, list[str]] = {}
     text_buffer_len: int | None = None
     has_run_ok = False
     for line in lines:
@@ -297,6 +309,13 @@ def _parse_run_output(lines: list[str]) -> RunResult:
                     displays.setdefault(dname.strip(), {})["operations"] = int(count_str.strip())
                 except ValueError:
                     pass
+        elif line.startswith("DRAW_BUFFER_CMD:"):
+            draw_buffer_commands.append(line[16:].strip())
+        elif line.startswith("DISPLAY_DRAW_CMD:"):
+            payload = line[17:].strip()
+            if "=" in payload:
+                dname, cmd_str = payload.split("=", 1)
+                display_draw_commands.setdefault(dname.strip(), []).append(cmd_str.strip())
         elif line.startswith("BOUND_UNIT:"):
             uval = line[11:].strip()
             bound_unit = uval if uval != "null" else None
@@ -435,6 +454,8 @@ def _parse_run_output(lines: list[str]) -> RunResult:
         markers=markers,
         halted=halted,
         memory=memory,
+        draw_buffer_commands=draw_buffer_commands,
+        display_draw_commands=display_draw_commands,
     )
 
 
@@ -732,6 +753,43 @@ class _MindustryDaemonClient:
                 self._stop()
                 return None
 
+    def run_ex(
+        self,
+        mlog_text: str,
+        *,
+        max_ticks: int = 100,
+        max_steps: int = 10000,
+        ipt: int | None = None,
+        processor: str = "logic",
+        trace: bool = False,
+        timeout_sec: float = 30.0,
+    ) -> tuple[RunResult, list[tuple[int, int, int, int]], list[tuple[int, int, int, RunResult]]] | None:
+        with self._lock:
+            if not self._ensure_started() or self._proc is None or self._proc.stdin is None:
+                return None
+            try:
+                b64 = base64.b64encode(mlog_text.encode("utf-8")).decode("ascii")
+                ipt_arg = ipt if ipt is not None and ipt > 0 else -1
+                trace_flag = 1 if trace else 0
+                cmd = f"RUN_EX {max_ticks} {max_steps} {ipt_arg} {processor} {trace_flag} {b64}\n".encode()
+                self._proc.stdin.write(cmd)
+                self._proc.stdin.flush()
+                lines, timed_out = self._read_response(timeout_sec)
+                if timed_out:
+                    return (
+                        RunResult(False, {}, f"Execution timed out after {timeout_sec}s", text_buffer="", messages={}),
+                        [],
+                        [],
+                    )
+                if lines is None:
+                    return None
+                if trace:
+                    return _parse_trace_output(lines)
+                return _parse_run_output(lines), [], []
+            except Exception:  # noqa: BLE001 - stop failed daemon and fall back to one-shot subprocess
+                self._stop()
+                return None
+
 
 _DAEMON = _MindustryDaemonClient()
 atexit.register(_DAEMON._stop)
@@ -878,6 +936,84 @@ def trace_with_mindustry(
 
     if proc.returncode == 0:
         return _parse_trace_output(proc.stdout.splitlines())
+    err = proc.stderr.strip() or proc.stdout.strip()
+    return (
+        RunResult(False, {}, err or f"Exited with return code {proc.returncode}", text_buffer="", messages={}),
+        [],
+        [],
+    )
+
+
+def run_with_mindustry_ex(
+    mlog_text: str,
+    *,
+    max_ticks: int = 100,
+    max_steps: int = 10000,
+    ipt: int | None = None,
+    processor: str = "logic",
+    trace: bool = False,
+    timeout_sec: float = 30.0,
+) -> tuple[RunResult, list[tuple[int, int, int, int]], list[tuple[int, int, int, RunResult]]]:
+    """Execute mlog text on real Mindustry LExecutor with tick, IPT, processor, and trace controls."""
+    reason = get_mindustry_unavailable_reason()
+    if reason:
+        return RunResult(False, {}, reason, text_buffer="", messages={}), [], []
+
+    cp = get_classpath()
+    java_bin = shutil.which("java")
+    if not cp or not java_bin:
+        return (
+            RunResult(False, {}, "Mindustry runtime classpath not available", text_buffer="", messages={}),
+            [],
+            [],
+        )
+
+    res = _DAEMON.run_ex(
+        mlog_text,
+        max_ticks=max_ticks,
+        max_steps=max_steps,
+        ipt=ipt,
+        processor=processor,
+        trace=trace,
+        timeout_sec=timeout_sec,
+    )
+    if res is not None:
+        return res
+
+    cli_args = [
+        "--trace" if trace else "--run",
+        str(max_steps),
+        "--ticks",
+        str(max_ticks),
+        "--processor",
+        processor,
+    ]
+    if ipt is not None and ipt > 0:
+        cli_args.extend(["--ipt", str(ipt)])
+
+    try:
+        proc = subprocess.run(
+            _java_command(java_bin, cp, *cli_args),
+            input=mlog_text,
+            text=True,
+            capture_output=True,
+            timeout=timeout_sec,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return (
+            RunResult(False, {}, f"Execution timed out after {timeout_sec}s", text_buffer="", messages={}),
+            [],
+            [],
+        )
+    except Exception as e:  # noqa: BLE001 - preserve error contract for one-shot fallback
+        return RunResult(False, {}, f"Subprocess error: {e}", text_buffer="", messages={}), [], []
+
+    if proc.returncode == 0:
+        lines = proc.stdout.splitlines()
+        if trace:
+            return _parse_trace_output(lines)
+        return _parse_run_output(lines), [], []
     err = proc.stderr.strip() or proc.stdout.strip()
     return (
         RunResult(False, {}, err or f"Exited with return code {proc.returncode}", text_buffer="", messages={}),

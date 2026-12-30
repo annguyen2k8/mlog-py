@@ -48,6 +48,7 @@ _SUBMODULES = (
     "mlog_registry_data",
     "optimizer",
     "parser",
+    "runner",
     "validator",
 )
 

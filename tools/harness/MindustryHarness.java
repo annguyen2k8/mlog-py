@@ -258,6 +258,8 @@ public class MindustryHarness {
         boolean runMode = false;
         boolean traceMode = false;
         int maxSteps = 10000;
+        int maxTicks = -1;
+        int customIpt = -1;
         String procType = "logic";
         for (int i = 0; i < args.length; i++) {
             if ("--daemon".equals(args[i])) {
@@ -280,6 +282,14 @@ public class MindustryHarness {
             } else if ("--steps".equals(args[i]) && i + 1 < args.length) {
                 try {
                     maxSteps = Integer.parseInt(args[++i]);
+                } catch (NumberFormatException ignored) {}
+            } else if ("--ticks".equals(args[i]) && i + 1 < args.length) {
+                try {
+                    maxTicks = Integer.parseInt(args[++i]);
+                } catch (NumberFormatException ignored) {}
+            } else if ("--ipt".equals(args[i]) && i + 1 < args.length) {
+                try {
+                    customIpt = Integer.parseInt(args[++i]);
                 } catch (NumberFormatException ignored) {}
             } else if ("--processor".equals(args[i]) && i + 1 < args.length) {
                 procType = args[++i].toLowerCase();
@@ -332,6 +342,16 @@ public class MindustryHarness {
                             String b64 = parts.length > 3 ? parts[3] : "";
                             String mlog = new String(java.util.Base64.getDecoder().decode(b64), StandardCharsets.UTF_8);
                             processRequest(mlog, true, steps, pType, System.out, true, true);
+                        } else if (line.startsWith("RUN_EX ")) {
+                            String[] parts = line.split(" ", 7);
+                            int reqTicks = parts.length > 1 ? Integer.parseInt(parts[1]) : 1000;
+                            int reqSteps = parts.length > 2 ? Integer.parseInt(parts[2]) : 10000;
+                            int reqIpt = parts.length > 3 ? Integer.parseInt(parts[3]) : -1;
+                            String pType = parts.length > 4 ? parts[4] : "logic";
+                            boolean reqTrace = parts.length > 5 && "1".equals(parts[5]);
+                            String b64 = parts.length > 6 ? parts[6] : "";
+                            String mlog = new String(java.util.Base64.getDecoder().decode(b64), StandardCharsets.UTF_8);
+                            processRequest(mlog, true, reqSteps, reqTicks, reqIpt, pType, System.out, true, reqTrace);
                         } else {
                             System.out.println("ERR:Unknown command: " + line);
                         }
@@ -359,7 +379,7 @@ public class MindustryHarness {
             }
 
             try {
-                boolean ok = processRequest(sb.toString(), runMode, maxSteps, procType, System.out, false, traceMode);
+                boolean ok = processRequest(sb.toString(), runMode, maxSteps, maxTicks > 0 ? maxTicks : maxSteps, customIpt, procType, System.out, false, traceMode);
                 System.exit(ok ? 0 : 1);
             } catch (Throwable t) {
                 System.err.println("ERROR: " + t.getMessage());
@@ -445,7 +465,43 @@ public class MindustryHarness {
         appendObservableVars(exec, sb, true);
     }
 
+    private static int unpackDrawSign(int value) {
+        return (value & 0b0111111111) * ((value & 0b1000000000) != 0 ? -1 : 1);
+    }
+
+    private static String formatDrawCommand(long c) {
+        int type = mindustry.gen.DisplayCmd.type(c);
+        int x = unpackDrawSign(mindustry.gen.DisplayCmd.x(c));
+        int y = unpackDrawSign(mindustry.gen.DisplayCmd.y(c));
+        int p1 = unpackDrawSign(mindustry.gen.DisplayCmd.p1(c));
+        int p2 = unpackDrawSign(mindustry.gen.DisplayCmd.p2(c));
+        int p3 = unpackDrawSign(mindustry.gen.DisplayCmd.p3(c));
+        int p4 = unpackDrawSign(mindustry.gen.DisplayCmd.p4(c));
+        return switch (type) {
+            case LogicDisplay.commandClear -> "clear(" + x + ", " + y + ", " + p1 + ")";
+            case LogicDisplay.commandColor -> "color(" + x + ", " + y + ", " + p1 + ", " + p2 + ")";
+            case LogicDisplay.commandStroke -> "stroke(" + x + ")";
+            case LogicDisplay.commandLine -> "line(" + x + ", " + y + ", " + p1 + ", " + p2 + ")";
+            case LogicDisplay.commandRect -> "rect(" + x + ", " + y + ", " + p1 + ", " + p2 + ")";
+            case LogicDisplay.commandLineRect -> "lineRect(" + x + ", " + y + ", " + p1 + ", " + p2 + ")";
+            case LogicDisplay.commandPoly -> "poly(" + x + ", " + y + ", " + p1 + ", " + p2 + ", " + p3 + ")";
+            case LogicDisplay.commandLinePoly -> "linePoly(" + x + ", " + y + ", " + p1 + ", " + p2 + ", " + p3 + ")";
+            case LogicDisplay.commandTriangle -> "triangle(" + x + ", " + y + ", " + p1 + ", " + p2 + ", " + p3 + ", " + p4 + ")";
+            case LogicDisplay.commandImage -> "image(" + x + ", " + y + ", size=" + p2 + ", rot=" + p3 + ")";
+            case LogicDisplay.commandPrint -> "print(" + x + ", " + y + ", char=" + p1 + ")";
+            case LogicDisplay.commandTranslate -> "translate(" + x + ", " + y + ")";
+            case LogicDisplay.commandScale -> "scale(" + x + ", " + y + ")";
+            case LogicDisplay.commandRotate -> "rotate(" + p1 + ")";
+            case LogicDisplay.commandResetTransform -> "resetTransform()";
+            default -> "cmd" + type + "(" + x + ", " + y + ", " + p1 + ", " + p2 + ", " + p3 + ", " + p4 + ")";
+        };
+    }
+
     public static boolean processRequest(String mlog, boolean runMode, int maxSteps, String procType, java.io.PrintStream out, boolean isDaemon, boolean traceMode) throws Exception {
+        return processRequest(mlog, runMode, maxSteps, maxSteps, -1, procType, out, isDaemon, traceMode);
+    }
+
+    public static boolean processRequest(String mlog, boolean runMode, int maxSteps, int maxTicks, int customIpt, String procType, java.io.PrintStream out, boolean isDaemon, boolean traceMode) throws Exception {
         if ("logic".equals(procType)) {
             if (mlog.contains("#processor: hyper") || mlog.contains("#processor:hyper")) {
                 procType = "hyper";
@@ -529,7 +585,7 @@ public class MindustryHarness {
                 procBuild.team = Team.sharded;
                 procBuild.block = procBlock;
                 procBuild.health = procBuild.maxHealth;
-                procBuild.ipt = procBlock.instructionsPerTick;
+                procBuild.ipt = customIpt > 0 ? customIpt : procBlock.instructionsPerTick;
                 if (Team.sharded.data().buildingTree == null) {
                     Team.sharded.data().buildingTree = new arc.math.geom.QuadTree<>(Vars.world.getQuadBounds(new arc.math.geom.Rect()));
                 }
@@ -965,7 +1021,7 @@ public class MindustryHarness {
                 LVar traceMemOut = new LVar("__trace_mem_out");
                 String prevTraceState = null;
 
-                while (exec.counter.numval < exec.instructions.length && exec.counter.numval >= 0 && !exec.stop && steps < maxSteps && ticks < maxSteps) {
+                while (exec.counter.numval < exec.instructions.length && exec.counter.numval >= 0 && !exec.stop && steps < maxSteps && ticks < maxTicks) {
                     if (accumulator > procBlock.maxInstructionScale * procBuild.ipt) {
                         accumulator = procBlock.maxInstructionScale * procBuild.ipt;
                     }
@@ -1035,6 +1091,17 @@ public class MindustryHarness {
                 StringBuilder finalNonVarBuf = new StringBuilder();
                 appendObservableNonVarState(exec, memPos, memOut, finalNonVarBuf);
                 System.out.print(finalNonVarBuf);
+
+                for (int gi = 0; gi < exec.graphicsBuffer.size; gi++) {
+                    System.out.println("DRAW_BUFFER_CMD:" + formatDrawCommand(exec.graphicsBuffer.items[gi]));
+                }
+                for (LVar v : exec.vars) {
+                    if (v != null && v.isobj && v.objval instanceof LogicDisplay.LogicDisplayBuild dbld) {
+                        for (int ci = 0; ci < dbld.commands.size; ci++) {
+                            System.out.println("DISPLAY_DRAW_CMD:" + v.name + "=" + formatDrawCommand(dbld.commands.get(ci)));
+                        }
+                    }
+                }
 
                 if (Vars.ui instanceof SafeUI sui) {
                     if (sui.lastAnnounceText != null) {
