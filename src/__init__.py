@@ -24,6 +24,7 @@ _SUBMODULES = (
     "allocator",
     "arrays",
     "beta",
+    "checker",
     "clipboard",
     "comments",
     "compiler",

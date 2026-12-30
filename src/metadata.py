@@ -3277,6 +3277,12 @@ MLOG_EXPORTS: set[str] = (
         "CacheStats",
         "CallEdge",
         "CallGraph",
+        "check_project",
+        "check_source",
+        "CheckCacheStats",
+        "CheckDiagnostic",
+        "CheckOptions",
+        "CheckReport",
         "compile_py",
         "CompileResult",
         "ColorChannels",
@@ -3294,6 +3300,7 @@ MLOG_EXPORTS: set[str] = (
         "explain_diagnostic",
         "explain_inference",
         "ExplanationStep",
+        "FileBudgetStats",
         "InferenceExplanation",
         "InferenceStatus",
         "InterproceduralStats",
@@ -3359,6 +3366,16 @@ def generate_pyi() -> str:
     lines.append("from typing import Any, Dict, List, Literal, NamedTuple, Optional, Tuple, Union, overload")
     lines.append("from . import beta as beta")
     lines.append("from . import content as content")
+    lines.append(
+        "from mlog.checker import ("
+        "CheckCacheStats as CheckCacheStats, "
+        "CheckDiagnostic as CheckDiagnostic, "
+        "CheckOptions as CheckOptions, "
+        "CheckReport as CheckReport, "
+        "FileBudgetStats as FileBudgetStats, "
+        "check_project as check_project, "
+        "check_source as check_source)"
+    )
     lines.append(
         "from mlog.content_analyzer import ("
         "AnalysisOptions as AnalysisOptions, "

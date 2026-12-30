@@ -8,6 +8,7 @@ from enum import Enum, IntEnum as IntEnum, IntFlag as IntFlag, auto as auto
 from typing import Any, Dict, List, Literal, NamedTuple, Optional, Tuple, Union, overload
 from . import beta as beta
 from . import content as content
+from mlog.checker import (CheckCacheStats as CheckCacheStats, CheckDiagnostic as CheckDiagnostic, CheckOptions as CheckOptions, CheckReport as CheckReport, FileBudgetStats as FileBudgetStats, check_project as check_project, check_source as check_source)
 from mlog.content_analyzer import (AnalysisOptions as AnalysisOptions, CallEdge as CallEdge, CallGraph as CallGraph, ContentDependency as ContentDependency, ContentDependencyReport as ContentDependencyReport, ContentInferenceRecord as ContentInferenceRecord, ContentReferenceLocation as ContentReferenceLocation, ExplanationStep as ExplanationStep, InferenceStatus as InferenceStatus, InterproceduralStats as InterproceduralStats, ProjectContentDependency as ProjectContentDependency, ProjectContentReport as ProjectContentReport, ProjectDependencyGraph as ProjectDependencyGraph, ProvenanceKind as ProvenanceKind, SkippedFile as SkippedFile, UnknownContentReference as UnknownContentReference, analyze_content as analyze_content, analyze_project as analyze_project, build_call_graph as build_call_graph, build_project_call_graph as build_project_call_graph)
 from mlog.content_cache import (AnalysisCache as AnalysisCache, CacheOptions as CacheOptions, CacheStats as CacheStats)
 from mlog.content_explain import (AnalysisTrace as AnalysisTrace, DiagnosticExplanation as DiagnosticExplanation, InferenceExplanation as InferenceExplanation, build_analysis_trace as build_analysis_trace, explain_diagnostic as explain_diagnostic, explain_inference as explain_inference)
@@ -2017,6 +2018,10 @@ __all__ = [
     "CacheStats",
     "CallEdge",
     "CallGraph",
+    "CheckCacheStats",
+    "CheckDiagnostic",
+    "CheckOptions",
+    "CheckReport",
     "Color",
     "ColorChannels",
     "CompileResult",
@@ -2034,6 +2039,7 @@ __all__ = [
     "DrawType",
     "ExplanationStep",
     "FetchType",
+    "FileBudgetStats",
     "Fx",
     "InferenceExplanation",
     "InferenceStatus",
@@ -2100,6 +2106,8 @@ __all__ = [
     "build_call_graph",
     "build_project_call_graph",
     "bullet",
+    "check_project",
+    "check_source",
     "clientdata",
     "compile_py",
     "content",

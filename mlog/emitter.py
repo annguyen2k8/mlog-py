@@ -49,7 +49,7 @@ class Emitter:
                 address += 1
         return self.label_table
 
-    def pass2_emit(self) -> list[str]:
+    def pass2_emit(self, *, enforce_limits: bool = True) -> list[str]:
         """Pass 2: Resolve labels and emit canonical vanilla mlog lines."""
         self.emitted_lines.clear()
         emitted = self.emitted_lines
@@ -112,22 +112,23 @@ class Emitter:
                 emit_append(instr.emit_vanilla())
 
         # Enforce Mindustry processor limits
-        if len(self.emitted_lines) > MAX_INSTRUCTIONS:
-            raise CompileError(
-                f"generated program contains {len(self.emitted_lines)} instructions; Mindustry limit is {MAX_INSTRUCTIONS}"
-            )
-        if jump_count > MAX_JUMPS:
-            raise CompileError(
-                f"generated program contains {jump_count} jump instructions; Mindustry limit is {MAX_JUMPS}"
-            )
+        if enforce_limits:
+            if len(self.emitted_lines) > MAX_INSTRUCTIONS:
+                raise CompileError(
+                    f"generated program contains {len(self.emitted_lines)} instructions; Mindustry limit is {MAX_INSTRUCTIONS}"
+                )
+            if jump_count > MAX_JUMPS:
+                raise CompileError(
+                    f"generated program contains {jump_count} jump instructions; Mindustry limit is {MAX_JUMPS}"
+                )
 
         return self.emitted_lines
 
 
-    def emit(self) -> tuple[str, dict[str, int]]:
+    def emit(self, *, enforce_limits: bool = True) -> tuple[str, dict[str, int]]:
         """Run both passes and return (mlog_text, label_table)."""
         self.pass1_build_labels()
-        lines = self.pass2_emit()
+        lines = self.pass2_emit(enforce_limits=enforce_limits)
         mlog_text = "\n".join(lines)
         if mlog_text:
             mlog_text += "\n"

@@ -29,6 +29,16 @@ from .arrays import (
     UnitType,
     Weather,
 )
+from .checker import (
+    CheckCacheStats,
+    CheckDiagnostic,
+    CheckOptions,
+    CheckReport,
+    FileBudgetStats,
+    check_project,
+    check_source,
+    clear_check_cache,
+)
 from .comments import transform_comments_to_print
 from .compiler import Compiler
 from .constants import DefineValue, parse_define_arg
@@ -943,8 +953,97 @@ def _cli_validate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cli_check(args: argparse.Namespace) -> int:
+    """Handle check subcommand: unified compile, content, and processor budget checks."""
+    from pathlib import Path as _Path
+
+    raw_defines = getattr(args, "defines", None) or []
+    defines_map: dict[str, DefineValue] | None = None
+    if raw_defines:
+        defines_map = {}
+        for spec in raw_defines:
+            try:
+                dkey, dval = parse_define_arg(spec)
+            except ValueError as exc:
+                _cli_print(f"Error: {exc}", file=sys.stderr)
+                return 1
+            defines_map[dkey] = dval
+
+    try:
+        opts = CheckOptions(
+            strict=bool(args.strict),
+            optimize=bool(args.optimize),
+            allow_functions=not bool(args.no_functions),
+            fold_constants=not bool(args.no_fold_constants),
+            comments_to_print=bool(args.comments_to_print),
+            defines=defines_map,
+            dataflow=bool(args.dataflow or args.interprocedural),
+            interprocedural=bool(args.interprocedural),
+            max_instructions=int(args.max_instructions),
+            max_jumps=int(args.max_jumps),
+            max_link_bytes=int(args.max_link_bytes),
+        )
+    except ValueError as exc:
+        _cli_print(f"Check error: {exc}", file=sys.stderr)
+        return 1
+
+    if getattr(args, "clear_cache", False):
+        target_p = _Path(args.target)
+        default_root = target_p if target_p.is_dir() else (target_p.parent if target_p.exists() else _Path.cwd())
+        clear_check_cache(getattr(args, "cache_dir", None), default_root=default_root)
+
+    cache_obj = _prepare_cli_cache(args)
+    try:
+        report = check_project(
+            args.target,
+            recursive=not args.no_recursive,
+            options=opts,
+            cache=cache_obj,
+        )
+    except (FileNotFoundError, OSError) as exc:
+        _cli_print(f"Check error: {exc}", file=sys.stderr)
+        return 1
+
+    if args.format == "json":
+        output_text = report.to_json()
+    elif args.format == "sarif":
+        output_text = report.to_sarif()
+    else:
+        output_text = report.to_text()
+
+    if args.output_file:
+        try:
+            parent_dir = os.path.dirname(args.output_file)
+            if parent_dir and not os.path.exists(parent_dir):
+                os.makedirs(parent_dir, exist_ok=True)
+            with open(args.output_file, "w", encoding="utf-8") as f:
+                f.write(output_text)
+                if not output_text.endswith("\n"):
+                    f.write("\n")
+        except OSError as exc:
+            _cli_print(f"Error writing output file '{args.output_file}': {exc}", file=sys.stderr)
+            return 1
+    else:
+        sys.stdout.write(output_text)
+        if not output_text.endswith("\n"):
+            sys.stdout.write("\n")
+        sys.stdout.flush()
+
+    if getattr(args, "cache_stats", False) and report.cache_stats is not None:
+        _cli_print(
+            (
+                f"Check compile cache: hits={report.cache_stats.compile_hits} "
+                f"misses={report.cache_stats.compile_misses}"
+            ),
+            file=sys.stderr,
+        )
+        _print_cli_cache_stats(report.cache_stats.content_cache_stats)
+
+    return report.exit_code
+
+
 def _build_cli_parser() -> argparse.ArgumentParser:
-    """Build the argument parser supporting compile, decompile, analyze, and validate subcommands."""
+    """Build the argument parser supporting compile, decompile, analyze, validate, and check subcommands."""
     prog = "mlog"
     if sys.argv and os.path.basename(sys.argv[0]) in ("mlog", "mlog-py"):
         prog = os.path.basename(sys.argv[0])
@@ -962,8 +1061,8 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(
         dest="command",
         title="subcommands",
-        metavar="{compile, decompile, analyze, validate}",
-        help="Subcommands (compile, decompile, analyze, validate)",
+        metavar="{compile, decompile, analyze, validate, check}",
+        help="Subcommands (compile, decompile, analyze, validate, check)",
     )
 
     # Subcommand: compile (Python DSL -> MLog)
@@ -1256,6 +1355,133 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         help="Print cache hit/miss and file-change statistics to stderr",
     )
 
+    check_p = subparsers.add_parser(
+        "check",
+        help="Run unified compilation, content validation, and processor budget checks",
+        description=(
+            "Validate Python DSL and .mlog files across compilation, Mindustry content "
+            "rules, and processor resource budgets (1,000 instructions, 500 jumps, "
+            "64-byte UTF-8 link names). Exit codes: 0 = pass, 1 = invocation/IO error, "
+            "2 = check failure."
+        ),
+    )
+    check_p.add_argument(
+        "target",
+        nargs="?",
+        default=".",
+        help="File or project directory to check (default: '.')",
+    )
+    check_p.add_argument(
+        "--no-recursive",
+        action="store_true",
+        help="Do not scan subdirectories recursively",
+    )
+    check_p.add_argument(
+        "--strict",
+        action="store_true",
+        help="Treat warnings (including 64-byte link name and modded content warnings) as failures (exit 2)",
+    )
+    check_p.add_argument(
+        "--format",
+        choices=("text", "json", "sarif"),
+        default="text",
+        help="Output format: text (default), json, or sarif (SARIF 2.1.0)",
+    )
+    check_p.add_argument(
+        "-o", "--output", dest="output_file", help="Write report to output file path"
+    )
+    check_p.add_argument(
+        "-O",
+        "--optimize",
+        dest="optimize",
+        action="store_true",
+        help="Compile Python files with IR optimizer enabled before budget checks",
+    )
+    check_p.add_argument(
+        "--no-functions",
+        action="store_true",
+        help="Reject 'def' function definitions and 'return' statements",
+    )
+    check_p.add_argument(
+        "--no-fold-constants",
+        action="store_true",
+        help="Disable compile-time constant folding",
+    )
+    check_p.add_argument(
+        "--comments-to-print",
+        dest="comments_to_print",
+        action="store_true",
+        help="Convert Python comments into Mindustry 'print' instructions",
+    )
+    check_p.add_argument(
+        "-D",
+        "--define",
+        dest="defines",
+        action="append",
+        default=None,
+        metavar="KEY=VAL",
+        help="Define a compile-time constant (e.g. -D DEBUG=0)",
+    )
+    check_p.add_argument(
+        "--dataflow",
+        action="store_true",
+        help="Enable flow-sensitive content dataflow analysis",
+    )
+    check_p.add_argument(
+        "--interprocedural",
+        action="store_true",
+        help="Enable interprocedural content analysis across function calls",
+    )
+    check_p.add_argument(
+        "--max-instructions",
+        type=int,
+        default=1000,
+        help="Maximum allowed processor instructions per file (default: 1000)",
+    )
+    check_p.add_argument(
+        "--max-jumps",
+        type=int,
+        default=500,
+        help="Maximum allowed jump instructions per file (default: 500)",
+    )
+    check_p.add_argument(
+        "--max-link-bytes",
+        type=int,
+        default=64,
+        help="Maximum allowed UTF-8 byte length for link names (default: 64)",
+    )
+    check_p.add_argument(
+        "--cache",
+        action="store_true",
+        help="Enable incremental persistent cache for unchanged files",
+    )
+    check_p.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Disable caching even if --cache or --cache-dir is set",
+    )
+    check_p.add_argument(
+        "--clear-cache",
+        action="store_true",
+        help="Clear existing persistent cache before running",
+    )
+    check_p.add_argument(
+        "--cache-dir",
+        default=None,
+        help="Directory path for persistent check cache (default: <target>/.mlog_cache)",
+    )
+    check_p.add_argument(
+        "--cache-backend",
+        choices=("json", "sqlite"),
+        default="json",
+        help="Persistent content cache backend: json (default) or sqlite",
+    )
+    check_p.add_argument(
+        "--cache-stats",
+        action="store_true",
+        help="Print cache hit/miss statistics to stderr",
+    )
+
     return parser
 
 
@@ -1275,7 +1501,7 @@ def main(argv: list[str] | None = None) -> int:
     # Backward compatibility:
     # If first argument is not a known subcommand ('compile', 'decompile', '-h', '--help', empty),
     # default to the 'compile' command (e.g. `mlog-py script.py -o script.mlog` or `mlog -`).
-    if raw_args and raw_args[0] not in ("compile", "decompile", "analyze", "validate", "-h", "--help", "-V", "--version"):
+    if raw_args and raw_args[0] not in ("compile", "decompile", "analyze", "validate", "check", "-h", "--help", "-V", "--version"):
         raw_args = ["compile"] + raw_args
 
     args = parser.parse_args(raw_args)
@@ -1288,6 +1514,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cli_analyze(args)
     elif args.command == "validate":
         return _cli_validate(args)
+    elif args.command == "check":
+        return _cli_check(args)
     else:
         parser.print_help(sys.stderr)
         return 1
