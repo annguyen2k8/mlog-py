@@ -3,7 +3,7 @@
 import unittest
 from typing import Any
 
-from mlog import Array as LegacyArray
+from mlog import Array as TopLevelArray, Item
 from mlog.beta import Array, BlockArray, LocalArray
 from src.errors import CompileError
 from src.mlog import compile_py
@@ -99,9 +99,9 @@ class TestUnifiedArrayDispatcher(unittest.TestCase):
         self.assertIsInstance(arr1, BlockArray)
         self.assertEqual(arr1.dtype, float)
 
-        arr2 = Array("bank1", 64, dtype="unit")
+        arr2 = Array("bank1", 64, dtype="unit_type")
         self.assertIsInstance(arr2, BlockArray)
-        self.assertEqual(arr2.dtype, "unit")
+        self.assertEqual(arr2.dtype, "unit_type")
 
         arr3 = Array(block="cell1", size=8, dtype=int)
         self.assertIsInstance(arr3, BlockArray)
@@ -124,13 +124,16 @@ class TestUnifiedArrayDispatcher(unittest.TestCase):
 
     def test_generic_subscript_block_array(self):
         """Array[T](block, size) returns BlockArray with dtype T."""
-        arr1 = Array[str]("cell1", 10)
+        arr1 = Array[Item]("cell1", 10)
         self.assertIsInstance(arr1, BlockArray)
-        self.assertEqual(arr1.dtype, str)
+        self.assertEqual(arr1.dtype, Item)
 
         arr2 = Array[int](block="bank1", size=100)
         self.assertIsInstance(arr2, BlockArray)
         self.assertEqual(arr2.dtype, int)
+
+        with self.assertRaises(ValueError):
+            Array[str]("cell1", 10)
 
     # -----------------------------------------------------------------------
     # 4. Input Validation and Error Handling Tests
@@ -261,14 +264,20 @@ class TestUnifiedArrayDispatcher(unittest.TestCase):
             Array(4, dtype=123)
         with self.assertRaises(TypeError):
             Array("cell1", 10, dtype=123)
-        # Unit and block are valid for BlockArray, but invalid for LocalArray
+        # In-game types on LocalArray vs hardware-honest rejection on BlockArray (ADR-007)
+        arr_local_unit = Array(4, dtype="unit")
+        self.assertEqual(arr_local_unit.dtype, "unit")
+        arr_local_block = Array(4, dtype="block")
+        self.assertEqual(arr_local_block.dtype, "block")
         with self.assertRaises(ValueError):
-            Array(4, dtype="unit")
+            Array("cell1", 10, dtype="unit")
         with self.assertRaises(ValueError):
-            Array(4, dtype="block")
-        # Valid unit, block, and Any for BlockArray
-        arr_unit = Array("cell1", 10, dtype="unit")
-        self.assertEqual(arr_unit.dtype, "unit")
+            Array("cell1", 10, dtype="building")
+        with self.assertRaises(ValueError):
+            Array("cell1", 10, dtype=str)
+        # Valid logic_id content and Any for BlockArray
+        arr_unit_type = Array("cell1", 10, dtype="unit_type")
+        self.assertEqual(arr_unit_type.dtype, "unit_type")
         arr_block = Array("cell1", 10, dtype="block")
         self.assertEqual(arr_block.dtype, "block")
         arr_any_local = Array(4, dtype=Any)
@@ -277,15 +286,15 @@ class TestUnifiedArrayDispatcher(unittest.TestCase):
         self.assertEqual(arr_any_block.dtype, Any)
 
     # -----------------------------------------------------------------------
-    # 5. Legacy Array Independence Tests
+    # 5. Top-Level Promotion & mlog.beta Alias Parity (ADR-007)
     # -----------------------------------------------------------------------
 
-    def test_legacy_array_independence(self):
-        """Ensure from mlog import Array is completely independent and preserved."""
-        self.assertIsNot(LegacyArray, Array)
-        self.assertNotEqual(LegacyArray.__module__, Array.__module__)
-        self.assertEqual(LegacyArray.__module__, "mlog.metadata")
-        self.assertEqual(Array.__module__, "mlog.beta")
+    def test_top_level_and_beta_alias_parity(self):
+        """Ensure mlog.Array is promoted to unified factory with mlog.beta as compatibility alias."""
+        self.assertIs(TopLevelArray, Array)
+        self.assertEqual(Array.__module__, "mlog.arrays")
+        self.assertIsInstance(TopLevelArray("cell1", 10), BlockArray)
+        self.assertIsInstance(TopLevelArray(4), LocalArray)
 
 
 class TestUnifiedArrayCompiler(unittest.TestCase):
@@ -568,7 +577,7 @@ a = Array(4, dtype=complex)
 """
         with self.assertRaises(CompileError) as ctx1:
             compile_py(code1, filename="test.py")
-        self.assertIn("expected int, float, bool, str, or any", str(ctx1.exception))
+        self.assertIn("unsupported Array dtype 'complex'", str(ctx1.exception))
 
         code1_non_type = """
 from mlog.beta import Array
@@ -576,15 +585,16 @@ a = Array(4, dtype=3.14)
 """
         with self.assertRaises(CompileError) as ctx1b:
             compile_py(code1_non_type, filename="test.py")
-        self.assertIn("dtype must be int, float, bool, str, or any", str(ctx1b.exception))
+        self.assertIn("dtype must be a supported type name or string", str(ctx1b.exception))
 
         code2 = """
 from mlog.beta import Array
-a = Array(4, dtype="unit")
+a = Array("cell1", 10, dtype="unit")
 """
         with self.assertRaises(CompileError) as ctx2:
             compile_py(code2, filename="test.py")
         self.assertIn("unsupported Array dtype 'unit'", str(ctx2.exception))
+        self.assertIn("LocalArray[Unit]", str(ctx2.exception))
 
         code3 = """
 from mlog.beta import Array
@@ -592,7 +602,7 @@ a = Array("cell1", 10, dtype=complex)
 """
         with self.assertRaises(CompileError) as ctx3:
             compile_py(code3, filename="test.py")
-        self.assertIn("expected one of int, float, bool, str, unit, block, any", str(ctx3.exception))
+        self.assertIn("unsupported Array dtype 'complex'", str(ctx3.exception))
 
         code3_non_type = """
 from mlog.beta import Array
@@ -600,7 +610,7 @@ a = Array("cell1", 10, dtype=3.14)
 """
         with self.assertRaises(CompileError) as ctx3b:
             compile_py(code3_non_type, filename="test.py")
-        self.assertIn("dtype must be int, float, bool, str, unit, block, or any", str(ctx3b.exception))
+        self.assertIn("dtype must be a supported type name or string", str(ctx3b.exception))
 
         code4 = """
 from mlog.beta import Array
@@ -642,24 +652,19 @@ loc[0] = 10
         mlog = self.check_compile(code)
         self.assertIn("set loc_0 10", mlog)
 
-    def test_compile_import_shadowing_legacy_over_beta(self):
-        """When mlog import comes after mlog.beta import, legacy Array takes precedence."""
-        code_leg = """
+    def test_compile_top_level_array_unified_after_beta_import(self):
+        """Top-level mlog.Array is promoted to the unified factory (ADR-007)."""
+        code = """
 from mlog.beta import Array
 from mlog import Array
 blk = Array("cell1", 10)
 blk[0] = 20
-"""
-        mlog = self.check_compile(code_leg)
-        self.assertIn("write 20 cell1 0", mlog)
-
-        code_beta_rejected = """
-from mlog.beta import Array
-from mlog import Array
 loc = Array(4)
+loc[0] = 10
 """
-        with self.assertRaises(CompileError):
-            compile_py(code_beta_rejected, filename="test.py")
+        mlog = self.check_compile(code)
+        self.assertIn("write 20 cell1 0", mlog)
+        self.assertIn("set loc_0 10", mlog)
 
     def test_compile_qualified_module_isolation(self):
         """Qualified access mlog.Array and beta.Array operate independently."""

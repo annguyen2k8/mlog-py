@@ -260,33 +260,34 @@ arr[1] = False
             compile_py('from mlog.beta import BlockArray\narr = BlockArray("cell1", 4, dtype=bool)\narr[0] = 1\n')
         self.assertIn("only stores booleans", str(ctx.exception))
 
-    def test_dtype_str(self):
+    def test_dtype_str_rejected_on_block_array(self):
         code = """
 from mlog.beta import BlockArray
 arr = BlockArray("cell1", 4, dtype=str)
-arr[0] = "hello"
-arr[1] = "world"
 """
-        res = compile_py(code)
-        self.assertIn('write "hello" cell1 0', res.mlog)
-        self.assertIn('write "world" cell1 1', res.mlog)
-
-        # Rejects numeric literal to str array
         with self.assertRaises(CompileError) as ctx:
-            compile_py('from mlog.beta import BlockArray\narr = BlockArray("cell1", 4, dtype=str)\narr[0] = 123\n')
-        self.assertIn("only stores strings", str(ctx.exception))
+            compile_py(code)
+        self.assertIn("LocalArray[str]", str(ctx.exception))
 
-    def test_dtype_unit_and_block(self):
+    def test_dtype_unit_rejected_and_content_types_supported(self):
+        # Live Unit references are rejected on BlockArray (ADR-007)
+        with self.assertRaises(CompileError) as ctx:
+            compile_py('from mlog.beta import BlockArray\nunits = BlockArray("cell1", 4, dtype="unit")\n')
+        self.assertIn("LocalArray[Unit]", str(ctx.exception))
+        self.assertIn("BlockArray[UnitType]", str(ctx.exception))
+
+        # UnitType and Block content types encode via native logic_id
         code = """
-from mlog.beta import BlockArray
-units = BlockArray("cell1", 4, dtype="unit")
-units[0] = "@flare"
-blocks = BlockArray("cell1", 4, dtype="block")
-blocks[0] = "@router"
+from mlog import BlockArray, UnitType, Block
+from mlog.content import units, blocks
+u_arr = BlockArray[UnitType]("cell1", 4)
+u_arr[0] = units.dagger
+b_arr = BlockArray[Block]("cell1", 4)
+b_arr[0] = blocks.duo
 """
         res = compile_py(code)
-        self.assertIn('write "@flare" cell1 0', res.mlog)
-        self.assertIn('write "@router" cell1 4', res.mlog)
+        self.assertIn("write 0 cell1 0", res.mlog)
+        self.assertIn("write 96 cell1 4", res.mlog)
 
     def test_dtype_any(self):
         code = """

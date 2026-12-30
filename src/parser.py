@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass, field
 from typing import NoReturn
 
+from .arrays import IN_GAME_TYPE_TOKEN_NAMES
 from .content import ContentDef, content as _mlog_content
 from .errors import CompileError, SourceLocation
 from .metadata import ALLOWED_INTRINSICS, MLOG_EXPORTS
@@ -409,11 +410,17 @@ def scan_module_imports(
                     imported = alias.name
                     target = alias.asname or alias.name
                     if imported == "Array":
-                        legacy_array_symbols.add(target)
-                        beta_array_symbols.discard(target)
+                        beta_array_symbols.add(target)
+                        legacy_array_symbols.discard(target)
+                    elif imported == "LocalArray":
+                        beta_local_array_symbols.add(target)
+                    elif imported == "BlockArray":
+                        beta_block_array_symbols.add(target)
                     elif imported == "*":
-                        legacy_array_symbols.add("Array")
-                        beta_array_symbols.discard("Array")
+                        beta_array_symbols.add("Array")
+                        legacy_array_symbols.discard("Array")
+                        beta_local_array_symbols.add("LocalArray")
+                        beta_block_array_symbols.add("BlockArray")
                         content_module_aliases.add("content")
                     elif imported == "content":
                         content_module_aliases.add(target)
@@ -743,6 +750,14 @@ class ASTValidator(ast.NodeVisitor):
                     self.error(f"import aliasing ('as {alias.asname}') is not supported", node)
             return
 
+        if node.module == "typing":
+            for alias in node.names:
+                if alias.name != "Any":
+                    self.error(f"cannot import name '{alias.name}' from 'typing': only 'Any' is supported", node)
+                if alias.asname is not None and alias.asname != alias.name:
+                    self.error(f"import aliasing ('as {alias.asname}') is not supported", node)
+            return
+
         if node.module in ("mlog.content", "src.mlog.content", "content"):
             for alias in node.names:
                 if alias.name == "*":
@@ -772,7 +787,7 @@ class ASTValidator(ast.NodeVisitor):
             if (
                 alias.asname is not None
                 and alias.asname != alias.name
-                and alias.name != "Array"
+                and alias.name not in ("Array", "LocalArray", "BlockArray")
             ):
                 self.error(f"import aliasing ('as {alias.asname}') is not supported", node)
             if node.module in ("mlog", "src.mlog"):
@@ -808,7 +823,10 @@ class ASTValidator(ast.NodeVisitor):
                 if node.attr not in _BETA_EXPORTS:
                     self.error(f"unknown beta feature: 'beta.{node.attr}'", node)
                 return
-            if ns_name in ("mlog", "src.mlog") and node.attr == "beta":
+            if ns_name in ("mlog", "src.mlog") and (
+                node.attr in ("beta", "Array", "LocalArray", "BlockArray")
+                or node.attr in IN_GAME_TYPE_TOKEN_NAMES
+            ):
                 return
             if node.attr in _ARRAY_MEMBER_ATTRS:
                 return
@@ -1106,28 +1124,24 @@ class ASTValidator(ast.NodeVisitor):
                 self._validate_expr(kw.value)
             return
 
-        is_beta_array = (
-            (isinstance(func_node, ast.Name) and func_node.id in self.beta_array_symbols)
-            or (isinstance(func_node, ast.Attribute) and func_node.attr == "Array" and isinstance(func_node.value, ast.Name) and (func_node.value.id in self.beta_module_aliases or func_node.value.id == "beta"))
-            or (isinstance(func_node, ast.Attribute) and func_node.attr == "Array" and isinstance(func_node.value, ast.Attribute) and func_node.value.attr == "beta")
+        is_unified_array = (
+            (isinstance(func_node, ast.Name) and (func_node.id in self.beta_array_symbols or func_node.id in self.legacy_array_symbols or func_node.id == "Array"))
+            or (
+                isinstance(func_node, ast.Attribute)
+                and func_node.attr == "Array"
+                and isinstance(func_node.value, ast.Name)
+                and (func_node.value.id in self.beta_module_aliases or func_node.value.id in ("beta", "mlog", "src.mlog"))
+            )
+            or (
+                isinstance(func_node, ast.Attribute)
+                and func_node.attr == "Array"
+                and isinstance(func_node.value, ast.Attribute)
+                and func_node.value.attr == "beta"
+            )
         )
-        if is_beta_array:
+        if is_unified_array:
             for kw in node.keywords:
                 if kw.arg not in ("block", "size", "dtype", "default"):
-                    self.error(f"unexpected keyword argument '{kw.arg}' in Array()", kw)
-            for arg in node.args:
-                self._validate_expr(arg)
-            for kw in node.keywords:
-                self._validate_expr(kw.value)
-            return
-
-        is_legacy_array = (
-            (isinstance(func_node, ast.Name) and (func_node.id in self.legacy_array_symbols or (func_node.id == "Array" and not is_beta_array)))
-            or (isinstance(func_node, ast.Attribute) and func_node.attr == "Array" and isinstance(func_node.value, ast.Name) and func_node.value.id in ("mlog", "src.mlog"))
-        )
-        if is_legacy_array:
-            for kw in node.keywords:
-                if kw.arg not in ("block", "size", "dtype"):
                     self.error(f"unexpected keyword argument '{kw.arg}' in Array()", kw)
             for arg in node.args:
                 self._validate_expr(arg)

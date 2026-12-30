@@ -1,38 +1,32 @@
 # Task handoff
 
-- **Updated**: 2026-12-29
+- **Updated**: 2026-12-30
 - **Agent**: Antigravity / Gemini 4 Neon (High)
-- **Status**: done
-- **Goal**: Execute `v0.13.0` Beat 1 (`M1` -> `M3`) sequentially per `docs/ROADMAP.md` with full verification, handoff updates, and direct commits/pushes to `origin/main` after each milestone passes 100%.
+- **Status**: in-progress
+- **Goal**: Execute `v0.13.0` Beat 2 (`M4` -> `M5`) sequentially per `docs/ROADMAP.md` with full verification, handoff updates, and direct commits/pushes to `origin/main` after each milestone passes 100%.
 
 ## Done
 
-- **Completed M1 (`8effb14`, Wave 2C — Mirror Sync Automation & PEP 604 Typing Modernization)**:
-  - Added [`tools/sync_src_mirror.py`](tools/sync_src_mirror.py) (`--check` and `--write`) and [`tests/test_sync_src_mirror.py`](tests/test_sync_src_mirror.py), wired `python tools/sync_src_mirror.py --check` into `.github/workflows/ci.yml`, removed `UP007`/`UP045` ignores from `pyproject.toml`, and modernized annotations across the repo to PEP 604 (`X | Y`, `X | None`).
-- **Completed M2 (`0f566ab`, Wave 2A.2+ — Modularize Remaining High-LOC Modules)**:
-  - Split `mlog/content_dataflow.py` (`7,869` -> `614` LOC) into 6 cohesive internal modules (`_content_dataflow_{lattice,expr,project,interproc,walker,mlog}.py`) with 100% top-level import compatibility.
-  - Split `mlog/decompiler/structurer.py` (`1,882` -> `272` LOC) into 2 cohesive internal modules (`_structurer_{analysis,regions}.py`) with 100% top-level import compatibility.
-  - Synchronized all `src/` mirrors and `src/__init__.py` shim tuples via `tools/sync_src_mirror.py --write`.
-- **Completed M3 (Wave 2B — Package-Wide `mypy` Cleanup & CI Typing Gate)**:
-  - Resolved all `1,052` static typing errors across `21` files in `mlog/` (`59/59` source files clean) and verified hand-maintained `.pyi` stubs (`mlog/beta/__init__.pyi`, `mlog/decompiler/__init__.pyi`):
-    - Added `if TYPE_CHECKING:` attribute/method declarations on `_InterproceduralDataflowMixin`, `_StructurerAnalysisMixin`, and `_StructurerRegionsMixin`.
-    - Annotated `ASTValidator.error` and `Compiler.error` (and mixin stubs) with `-> NoReturn`.
-    - Replaced aliased `t = type(x); if t is Cls:` checks with direct `if type(x) is Cls:` narrowing across `compiler.py`, `optimizer.py`, `parser.py`, `validator.py`, `emitter.py`, `_compiler_constfold.py`, and `_compiler_intrinsics.py` while preserving exact-type runtime semantics and synthetic AST `AttributeError` fallbacks.
-    - Fixed narrowings, overloads, and annotations in `comments.py`, `metadata.py`, `mindustry_validator.py`, `decompiler/{dataflow,dsl_symbols,function_analyzer,function_ir,naming}.py`.
-  - Wired mandatory `mypy mlog` check into the `lint` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) and added CI policy assertion in [`tests/test_sync_src_mirror.py`](tests/test_sync_src_mirror.py).
-  - Synchronized all `src/` mirrors via `python tools/sync_src_mirror.py --write`.
+- **Completed Beat 1 (`M1` `8effb14`, `M2` `0f566ab`, `M3` `79401c3`)**: Mirror sync automation, PEP 604 typing, modularization of `content_dataflow` & `structurer`, and package-wide `mypy` CI gate.
+- **Completed M4 (ADR-007 — Hardware-Honest In-Game Typed Arrays & `mlog.beta` Stabilization)**:
+  - Authored [`docs/adr/0007-hardware-honest-in-game-typed-arrays.md`](docs/adr/0007-hardware-honest-in-game-typed-arrays.md) (amending ADR-005) and registered it in [`docs/adr/README.md`](docs/adr/README.md).
+  - Created canonical [`mlog/arrays.py`](mlog/arrays.py) and [`mlog/arrays.pyi`](mlog/arrays.pyi) defining 10 first-class Mindustry element type tokens (`Item`, `Liquid`, `Block`, `UnitType`, `StatusEffect`, `Team`, `Weather`, `Building`, `Unit`, `Color`) and the unified `Array`, `LocalArray`, `BlockArray` hierarchy.
+  - Promoted `LocalArray`, `BlockArray`, unified `Array`, and all 10 in-game type tokens to top-level `mlog` (`mlog/__init__.py`, `mlog/metadata.py`); preserved `mlog.beta` (`mlog/beta/__init__.py`, `mlog/beta/__init__.pyi`) as an exact compatibility alias (`mlog.beta.Array is mlog.Array`, etc.) and 100% backward compatibility for legacy `from mlog import Array("cell1", N)`.
+  - Implemented hardware-honest compiler validation and lowering (`mlog/_compiler_arrays.py`, `mlog/allocator.py`, `mlog/parser.py`, `mlog/compiler.py`, `mlog/_compiler_intrinsics.py`):
+    - `LocalArray[T]` natively stores all 15 types with zero runtime overhead and compile-time type validation on element assignments, `default=...`, and `.fill(...)`.
+    - `BlockArray[T]` stores `int`, `float`, `bool`, `Color`, and `Any` directly as 64-bit IEEE-754 doubles (`read`/`write`); automatically encodes/decodes `logic_id`-backed content types (`Item`, `Liquid`, `Block`, `UnitType`) via direct `<const_id>` writes for static literals, `sensor __tmp val @id` + `write` for runtime variables, and `read` + `lookup <cat>` on reads; rejects non-`logic_id` content entries (e.g. `blocks.air`) and non-storable types (`Unit`, `Building`, `str`, `StatusEffect`, `Team`, `Weather`) at compile time with actionable `LocalArray` diagnostics.
+  - Regenerated stubs (`python -m mlog.metadata`) and synchronized all `src/` mirrors (`python tools/sync_src_mirror.py --write`).
+  - Added [`tests/test_typed_arrays.py`](tests/test_typed_arrays.py) and [`tests/test_typed_arrays_jvm.py`](tests/test_typed_arrays_jvm.py) (registered in `run_tests.py` `JVM_TEST_MODULES`) and updated superseded pre-ADR-007 beta expectations in `tests/test_block_array.py` and `tests/test_unified_array.py`.
 
 ## Next
 
-Proceed to **`v0.13.0` Beat 2 (`M4` -> `M5`)** per `docs/ROADMAP.md`:
+Proceed to **M5 (Lightweight Zero-Overhead DSL Ergonomics)** per `docs/ROADMAP.md`:
 
-1. **M4 (ADR-007 — Hardware-Honest In-Game Typed Arrays & `mlog.beta` Stabilization)**:
-   - Author `docs/adr/0007-*.md` (amending ADR-005) and register it in `docs/adr/README.md`.
-   - Promote `LocalArray` and `BlockArray` to top-level `mlog`, upgrade `mlog.Array` into a 100% backward-compatible unified factory while keeping `mlog.beta` as an alias.
-   - Implement hardware-honest in-game element types (`Item`, `Liquid`, `Block`, `UnitType`, `StatusEffect`, `Team`, `Weather`, `Building`, `Unit`, `Color`) with native `logic_id` encode/decode for `BlockArray` and compile-time rejection of non-storable live references (`Unit`, `Building`, `str`).
-   - Regenerate stubs (`python -m mlog.metadata`), sync mirrors (`python tools/sync_src_mirror.py --write`), and verify on real Mindustry `v160.9` JVM.
-2. **M5**: Lightweight zero-overhead DSL ergonomics (`IntFlag`, constant `tuple` unrolling/indexing, `abs()` + `math.*` built-ins, `-D KEY=VAL` compile-time flags & `static_assert`).
-3. **Beat 3 (`M6` -> `M8`)**: `mlog check`, `mlog run`, and pure-Python `.msch` / Base64 schematic exporter.
+1. **`IntFlag` (`from enum import IntFlag`)**: compile-time bitmask flags supporting bitwise composition (`|`, `&`, `~`, `^`) and `auto()` powers of two, constant-folded with zero runtime overhead.
+2. **Compile-Time Constant `tuple` (`ConstTable`)**: read-only module/local constant tuples (e.g., `ORES = (items.copper, items.lead, items.titanium)`) supporting unrolled `for ore in ORES:` loops and constant-folded indexing `ORES[k]` with zero register initialization cost.
+3. **Python Math Built-ins**: lower built-in `abs(x)` and a verified `math.*` subset (`floor`, `ceil`, `sqrt`, `sin`, `cos`, `atan2`, `hypot`, `log`, `log10`) directly to native Mindustry `op` instructions with clearly documented degree/radian conventions.
+4. **Compile-Time Flags (`-D KEY=VAL` / `--define`) & `static_assert(cond, msg)`**: inject compile-time constants into constant folding and dead-branch pruning (`if DEBUG: ...` stripped with 0 runtime instructions) plus zero-cost compile-time invariant checks.
+5. Regenerate stubs, sync `src/` mirrors, verify 100% (`ruff`, `isort`, `mypy`, `--fast`, `--jvm`), update handoff, commit, and push.
 
 ## Blocked
 
@@ -40,15 +34,12 @@ Proceed to **`v0.13.0` Beat 2 (`M4` -> `M5`)** per `docs/ROADMAP.md`:
 
 ## Verification
 
-- **M1 (`8effb14`, Wave 2C)**: `sync_src_mirror.py --check` (`0`), `ruff check .` (`0`), `isort --check-only .` (`0`), 100% hash parity, `--fast -v` + hygiene (`1,609/1,609`, `0` skips), `--jvm` (`751/751`, `0` skips) -> **`2,360/2,360` PASSED**.
-- **M2 (`0f566ab`, Wave 2A.2+)**: `sync_src_mirror.py --check` (`0`, `63` targets + shim), `ruff check .` (`0`), `isort --check-only .` (`0`), 100% hash parity (`40` benchmarks, `48` compiler examples, `24` decompiler outputs), `--fast -v` + hygiene (`1,609/1,609`, `0` skips), `--jvm` (`751/751`, `0` skips) -> **`2,360/2,360` PASSED**.
-- **M3 (`Wave 2B`)**:
-  - `python tools/sync_src_mirror.py --check`: exit `0` (`63 mirrored targets + src/__init__.py shim`).
+- **M4 (ADR-007)**:
+  - `python tools/sync_src_mirror.py --check`: exit `0` (`65 mirrored targets + src/__init__.py shim`).
   - `ruff check .`: exit `0`.
   - `isort --check-only .`: exit `0`.
-  - `mypy --no-native-parser --python-version 3.13 mlog`: exit `0` (`Success: no issues found in 59 source files`).
-  - `mypy --no-native-parser --python-version 3.11 mlog`: exit `0` (`Success: no issues found in 59 source files`).
-  - `mypy --no-native-parser mlog/beta/__init__.pyi mlog/decompiler/__init__.pyi`: exit `0` (`Success: no issues found in 2 source files`).
-  - Byte-identical MLOG/decompiler hash parity: `40/40` benchmarks, `48/48` compiler examples, `24/24` decompiler outputs identical to `v0.12.0` baseline.
-  - `python run_tests.py --fast -v` + `verify_ci_fast_hygiene.py`: **`1,609/1,609` passed**, `0` skips (`5/5` mirror parity).
-  - `python run_tests.py --jvm`: **`751/751` passed**, `0` skips (Mindustry `v160.9` JVM) -> **`2,360/2,360` PASSED**.
+  - `mypy --no-native-parser --python-version 3.13 mlog`: exit `0` (`Success: no issues found in 60 source files`).
+  - `mypy --no-native-parser --python-version 3.11 mlog`: exit `0` (`Success: no issues found in 60 source files`).
+  - `mypy --no-native-parser mlog/beta/__init__.pyi mlog/decompiler/__init__.pyi`: exit `0`.
+  - `python run_tests.py --fast`: **`1,624/1,624` passed**, `0` skips.
+  - `python run_tests.py --jvm`: **`754/754` passed**, `0` skips (real Mindustry `v160.9` JVM) -> **`2,378/2,378` PASSED**.

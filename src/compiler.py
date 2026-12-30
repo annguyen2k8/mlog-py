@@ -13,6 +13,7 @@ from ._compiler_arrays import (
     _parse_beta_array_call,
     _parse_block_array_call,
     _parse_local_array_call,
+    _validate_array_value,
 )
 from ._compiler_constfold import (
     _BASE_ARRAY_CTOR_NAMES,
@@ -48,6 +49,10 @@ from ._compiler_constfold import (
 from ._compiler_intrinsics import _CompilerIntrinsicsMixin
 from ._compiler_namespaces import _NAMESPACE_METHOD_MAP, _CompilerNamespacesMixin
 from .allocator import MemoryBlockAllocator
+from .arrays import (
+    BLOCK_ARRAY_LOGIC_ID_LOOKUP,
+    NON_NUMERIC_AUGASSIGN_DTYPES,
+)
 from .constants import NamedConstantRegistry
 from .content import ContentDef, ContentType
 from .errors import CompileError, SourceLocation
@@ -135,7 +140,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
         self.content_collection_aliases: dict = {}
 
     def _array_constructor_kind(self, func_node: ast.AST) -> str | None:
-        """Return 'beta', 'legacy', 'local', 'block', or None if func_node is not an Array constructor."""
+        """Return 'beta' (unified Array), 'local', 'block', or None if func_node is not an Array constructor."""
         if type(func_node) is ast.Subscript:
             func_node = func_node.value
         if type(func_node) is ast.Name:
@@ -148,12 +153,8 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                 and fid not in self.legacy_array_symbols
             ):
                 return None
-            if fid in self.beta_array_symbols:
+            if fid in self.beta_array_symbols or fid in self.legacy_array_symbols or fid == "Array":
                 return "beta"
-            if fid in self.legacy_array_symbols or (
-                fid == "Array" and fid not in self.beta_array_symbols
-            ):
-                return "legacy"
             if fid == "LocalArray" or fid in self.beta_local_array_symbols:
                 return "local"
             if fid == "BlockArray" or fid in self.beta_block_array_symbols:
@@ -167,10 +168,8 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
             if attr == "Array":
                 if type(val) is ast.Name:
                     vid = val.id
-                    if vid in self.beta_module_aliases or vid == "beta":
+                    if vid in self.beta_module_aliases or vid in ("beta", "mlog", "src.mlog"):
                         return "beta"
-                    if vid in ("mlog", "src.mlog"):
-                        return "legacy"
                 elif type(val) is ast.Attribute and val.attr == "beta":
                     return "beta"
                 return None
@@ -185,8 +184,18 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
         return self._array_constructor_kind(func_node) == "beta"
 
     def _is_legacy_array_constructor(self, func_node: ast.AST) -> bool:
-        """Check if an AST node represents a legacy from mlog import Array constructor call."""
-        return self._array_constructor_kind(func_node) == "legacy"
+        """Backward-compatible predicate for bare or mlog-qualified Array constructor references."""
+        if type(func_node) is ast.Subscript:
+            func_node = func_node.value
+        if type(func_node) is ast.Name:
+            fid = func_node.id
+            return fid in self.legacy_array_symbols or (
+                fid == "Array" and fid not in self.beta_array_symbols
+            )
+        if type(func_node) is ast.Attribute and func_node.attr == "Array":
+            val = func_node.value
+            return type(val) is ast.Name and val.id in ("mlog", "src.mlog")
+        return False
 
     def _is_local_array_constructor(self, func_node: ast.AST) -> bool:
         """Check if an AST node represents a LocalArray constructor call."""
@@ -715,12 +724,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                         f"array index out of bounds: index {literal_idx} is outside valid range [0, {block_arr.size}) for {arr_type_name} '{arr_name}'",
                         expr.slice,
                     )
-                abs_addr = str(block_arr.base_offset + literal_idx)
-                dest = target_dest if target_dest is not None else self.new_temp(loc)
-                self.instructions.append(
-                    IRRaw(opcode="read", args=[dest, block_arr.block, abs_addr], loc=loc)
-                )
-                return dest
+                addr = str(block_arr.base_offset + literal_idx)
             else:
                 idx_expr = self.compile_expr(expr.slice)
                 if block_arr.base_offset == 0:
@@ -730,11 +734,21 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                     self.instructions.append(
                         IROp(op="add", dest=addr, a=idx_expr, b=str(block_arr.base_offset), loc=loc)
                     )
-                dest = target_dest if target_dest is not None else self.new_temp(loc)
+            dest = target_dest if target_dest is not None else self.new_temp(loc)
+            lookup_cat = BLOCK_ARRAY_LOGIC_ID_LOOKUP.get(block_arr.dtype)
+            if lookup_cat is not None:
+                id_tmp = self.new_temp(loc)
+                self.instructions.append(
+                    IRRaw(opcode="read", args=[id_tmp, block_arr.block, addr], loc=loc)
+                )
+                self.instructions.append(
+                    IRRaw(opcode="lookup", args=[lookup_cat, dest, id_tmp], loc=loc)
+                )
+            else:
                 self.instructions.append(
                     IRRaw(opcode="read", args=[dest, block_arr.block, addr], loc=loc)
                 )
-                return dest
+            return dest
 
         elif type(expr) is ast.Attribute:
             val_str = self.compile_attribute(expr)
@@ -1266,25 +1280,13 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                     )
 
                 # Type checking on assigned value based on array dtype
-                if local_arr.dtype == "int":
-                    if _is_literal_float(node.value):
-                        self.error("LocalArray only stores integers; float literal is not supported", node.value)
-                    if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
-                        self.error("LocalArray only stores integers; string literal is not supported", node.value)
-                    if isinstance(node.value, ast.Constant) and isinstance(node.value.value, bool):
-                        self.error("LocalArray only stores integers; boolean literal is not supported", node.value)
-                elif local_arr.dtype == "float":
-                    if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
-                        self.error("LocalArray of type 'float' only stores numbers; string literal is not supported", node.value)
-                    if isinstance(node.value, ast.Constant) and isinstance(node.value.value, bool):
-                        self.error("LocalArray of type 'float' only stores numbers; boolean literal is not supported", node.value)
-                elif local_arr.dtype == "bool":
-                    if _get_literal_int(node.value) is not None:
-                        self.error("LocalArray of type 'bool' only stores booleans; integer literal is not supported", node.value)
-                    if _is_literal_float(node.value):
-                        self.error("LocalArray of type 'bool' only stores booleans; float literal is not supported", node.value)
-                    if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
-                        self.error("LocalArray of type 'bool' only stores booleans; string literal is not supported", node.value)
+                _validate_array_value(
+                    self,
+                    "LocalArray",
+                    local_arr.dtype,
+                    node.value,
+                    is_block_array=False,
+                )
 
                 reg_name = f"{arr_name}_{literal_idx}"
                 self.compile_expr(node.value, target_dest=reg_name)
@@ -1296,45 +1298,40 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
 
             arr_type_name = "BlockArray" if arr.is_block_array else "Array"
             # Type checking on assigned value based on array dtype
-            if arr.dtype == "int":
-                if _is_literal_float(node.value):
-                    self.error(f"{arr_type_name} only stores integers; float literal is not supported", node.value)
-                if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
-                    self.error(f"{arr_type_name} only stores integers; string literal is not supported", node.value)
-                if isinstance(node.value, ast.Constant) and isinstance(node.value.value, bool):
-                    self.error(f"{arr_type_name} only stores integers; boolean literal is not supported", node.value)
-            elif arr.dtype == "float":
-                if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
-                    self.error(f"{arr_type_name} of type 'float' only stores numbers; string literal is not supported", node.value)
-                if isinstance(node.value, ast.Constant) and isinstance(node.value.value, bool):
-                    self.error(f"{arr_type_name} of type 'float' only stores numbers; boolean literal is not supported", node.value)
-            elif arr.dtype == "bool":
-                if _get_literal_int(node.value) is not None:
-                    self.error(f"{arr_type_name} of type 'bool' only stores booleans; integer literal is not supported", node.value)
-                if _is_literal_float(node.value):
-                    self.error(f"{arr_type_name} of type 'bool' only stores booleans; float literal is not supported", node.value)
-                if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
-                    self.error(f"{arr_type_name} of type 'bool' only stores booleans; string literal is not supported", node.value)
-            elif arr.dtype == "str":
-                if _is_literal_float(node.value) or _get_literal_int(node.value) is not None:
-                    self.error(f"{arr_type_name} of type 'str' only stores strings; numeric literal is not supported", node.value)
-                if isinstance(node.value, ast.Constant) and isinstance(node.value.value, bool):
-                    self.error(f"{arr_type_name} of type 'str' only stores strings; boolean literal is not supported", node.value)
+            static_logic_id = _validate_array_value(
+                self,
+                arr_type_name,
+                arr.dtype,
+                node.value,
+                is_block_array=True,
+            )
 
-            target_tmp = self.new_temp(loc) if isinstance(node.value, ast.Call) else None
-            val = self.compile_expr(node.value, target_dest=target_tmp)
+            if arr.dtype in BLOCK_ARRAY_LOGIC_ID_LOOKUP:
+                if static_logic_id is not None:
+                    val = str(static_logic_id)
+                else:
+                    target_tmp = self.new_temp(loc) if isinstance(node.value, ast.Call) else None
+                    raw_val = self.compile_expr(node.value, target_dest=target_tmp)
+                    id_tmp = self.new_temp(loc)
+                    self.instructions.append(
+                        IRRaw(opcode="sensor", args=[id_tmp, raw_val, "@id"], loc=loc)
+                    )
+                    val = id_tmp
+            else:
+                target_tmp = self.new_temp(loc) if isinstance(node.value, ast.Call) else None
+                val = self.compile_expr(node.value, target_dest=target_tmp)
 
-            if arr.dtype == "bool" and not (
-                (isinstance(node.value, ast.Constant) and isinstance(node.value.value, bool))
-                or isinstance(node.value, ast.Compare)
-                or (isinstance(node.value, ast.UnaryOp) and isinstance(node.value.op, ast.Not))
-            ):
-                # Normalize dynamic expressions to boolean (0 or 1) unless syntactically known to be boolean
-                bool_norm = self.new_temp(loc)
-                self.instructions.append(
-                    IROp(op="notEqual", dest=bool_norm, a=val, b="0", loc=loc)
-                )
-                val = bool_norm
+                if arr.dtype == "bool" and not (
+                    (isinstance(node.value, ast.Constant) and isinstance(node.value.value, bool))
+                    or isinstance(node.value, ast.Compare)
+                    or (isinstance(node.value, ast.UnaryOp) and isinstance(node.value.op, ast.Not))
+                ):
+                    # Normalize dynamic expressions to boolean (0 or 1) unless syntactically known to be boolean
+                    bool_norm = self.new_temp(loc)
+                    self.instructions.append(
+                        IROp(op="notEqual", dest=bool_norm, a=val, b="0", loc=loc)
+                    )
+                    val = bool_norm
 
             # Check index type
             if _is_literal_float(target.slice):
@@ -1407,15 +1404,30 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                             sym = self.allocator.get_local_array(target_name)
                             default_node = sym.default if sym else None
                             size_val = sym.size if sym else 0
+                            dtype_val = sym.dtype if sym else dtype_val
 
                         if default_node is not None:
+                            _validate_array_value(
+                                self,
+                                "LocalArray",
+                                dtype_val,
+                                default_node,
+                                is_block_array=False,
+                            )
                             for i in range(size_val):
                                 reg = f"{target_name}_{i}"
                                 self.compile_expr(default_node, target_dest=reg)
                     else:
                         if target_name not in self._pre_allocated_arrays:
                             block_name, size_val, dtype_val = params
-                            self.allocator.allocate_block(name=target_name, block=block_name, size=size_val, dtype=dtype_val, loc=loc)
+                            self.allocator.allocate_block(
+                                name=target_name,
+                                block=block_name,
+                                size=size_val,
+                                dtype=dtype_val,
+                                loc=loc,
+                                is_block_array=False,
+                            )
                     return
 
                 if ctor_kind == "local":
@@ -1431,9 +1443,17 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                         sym = self.allocator.get_local_array(target_name)
                         default_node = sym.default if sym else None
                         size_val = sym.size if sym else 0
+                        dtype_val = sym.dtype if sym else "int"
 
-                    # If default value was specified, initialize each element
+                    # If default value was specified, validate and initialize each element
                     if default_node is not None:
+                        _validate_array_value(
+                            self,
+                            "LocalArray",
+                            dtype_val,
+                            default_node,
+                            is_block_array=False,
+                        )
                         for i in range(size_val):
                             reg = f"{target_name}_{i}"
                             self.compile_expr(default_node, target_dest=reg)
@@ -1449,17 +1469,6 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                     block_name, size_val, dtype_val = _parse_block_array_call(self, val_node, loc)
                     self.allocator.allocate_block(name=target_name, block=block_name, size=size_val, dtype=dtype_val, loc=loc)
                     return
-
-                # ctor_kind == "legacy"
-                if self._current_function is not None:
-                    self.error("Array declaration is not allowed inside functions; declare arrays at the module level", node)
-                if self._loop_stack:
-                    self.error("Array declaration is not allowed inside loops; declare arrays at the module level", node)
-                if target_name in self._pre_allocated_arrays:
-                    return
-                block_name, size_val, dtype_val = _parse_array_call(self, val_node, loc)
-                self.allocator.allocate(name=target_name, block=block_name, size=size_val, dtype=dtype_val, loc=loc)
-                return
 
         # Cannot reassign an existing Array or LocalArray variable
         if target_name in self.allocator.arrays or target_name in self.allocator.local_arrays:
@@ -1543,6 +1552,12 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                         target.slice,
                     )
 
+                if local_arr.dtype in NON_NUMERIC_AUGASSIGN_DTYPES:
+                    self.error(
+                        f"unsupported augmented assignment operator '{op_sym}' for LocalArray of type '{local_arr.dtype}'",
+                        node,
+                    )
+
                 reg_name = f"{arr_name}_{literal_idx}"
                 rhs_val = self.compile_expr(node.value)
                 self.instructions.append(
@@ -1571,6 +1586,11 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                 )
 
             # Type checking and semantic validation based on array dtype and operator
+            if arr.dtype in NON_NUMERIC_AUGASSIGN_DTYPES:
+                self.error(
+                    f"unsupported augmented assignment operator '{op_sym}' for {arr_type_name} of type '{arr.dtype}'",
+                    node,
+                )
             if arr.dtype == "int":
                 if _is_literal_float(node.value):
                     self.error(f"{arr_type_name} only stores integers; float literal is not supported", node.value)
@@ -2920,10 +2940,14 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                                 self.allocator.allocate_local(name=target_name, size=size_val, dtype=dtype_val, default=default_node, loc=loc)
                             else:
                                 block_name, size_val, dtype_val = params
-                                self.allocator.allocate_block(name=target_name, block=block_name, size=size_val, dtype=dtype_val, loc=loc)
-                        elif ctor_kind == "legacy":
-                            block_name, size_val, dtype_val = _parse_array_call(self, val, loc)
-                            self.allocator.allocate(name=target_name, block=block_name, size=size_val, dtype=dtype_val, loc=loc)
+                                self.allocator.allocate_block(
+                                    name=target_name,
+                                    block=block_name,
+                                    size=size_val,
+                                    dtype=dtype_val,
+                                    loc=loc,
+                                    is_block_array=False,
+                                )
                         elif ctor_kind == "local":
                             size_val, dtype_val, default_node = _parse_local_array_call(self, val, loc)
                             self.allocator.allocate_local(name=target_name, size=size_val, dtype=dtype_val, default=default_node, loc=loc)

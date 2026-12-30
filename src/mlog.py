@@ -14,6 +14,21 @@ from typing import Optional
 _cli_print = builtins.print
 
 from . import beta, content
+from .arrays import (
+    Array,
+    Block,
+    BlockArray,
+    Building,
+    Color,
+    Item,
+    Liquid,
+    LocalArray,
+    StatusEffect,
+    Team,
+    Unit,
+    UnitType,
+    Weather,
+)
 from .comments import transform_comments_to_print
 from .compiler import Compiler
 from .content_analyzer import (
@@ -65,7 +80,6 @@ from .errors import CompileError
 from .ir import IRNode
 from .metadata import (
     MLOG_EXPORTS,
-    Array,
     ColorChannels,
     LocateResult,
     OreLocateResult,

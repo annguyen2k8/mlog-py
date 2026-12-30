@@ -1994,18 +1994,10 @@ class _MarkerCallable:
 marker: _MarkerCallable
 
 # ---------------------------------------------------------------------------
-# Array Class (Memory Cell / Bank Allocator)
+# Hybrid Typed Arrays & Mindustry In-Game Type Tokens (ADR-007)
 # ---------------------------------------------------------------------------
 
-class Array:
-    """Fixed-size memory array backed by a Mindustry Memory Cell (max 64) or Memory Bank (max 512)."""
-    block: str
-    size: int
-    dtype: type
-    def __init__(self, block: str, size: int, dtype: Union[type, str] = int) -> None: ...
-    def __getitem__(self, index: int) -> Any: ...
-    def __setitem__(self, index: int, value: Any) -> None: ...
-    def __len__(self) -> int: ...
+from mlog.arrays import (Array as Array, Block as Block, BlockArray as BlockArray, Building as Building, Color as Color, Item as Item, Liquid as Liquid, LocalArray as LocalArray, StatusEffect as StatusEffect, Team as Team, Unit as Unit, UnitType as UnitType, Weather as Weather)
 
 __all__ = [
     "Align",
@@ -2013,11 +2005,15 @@ __all__ = [
     "AnalysisOptions",
     "AnalysisTrace",
     "Array",
+    "Block",
+    "BlockArray",
+    "Building",
     "BuiltinVarToken",
     "CacheOptions",
     "CacheStats",
     "CallEdge",
     "CallGraph",
+    "Color",
     "ColorChannels",
     "CompileResult",
     "Condition",
@@ -2039,8 +2035,11 @@ __all__ = [
     "InferenceStatus",
     "IntEnum",
     "InterproceduralStats",
+    "Item",
     "Items",
+    "Liquid",
     "Liquids",
+    "LocalArray",
     "LocateResult",
     "LogicOp",
     "LogicRules",
@@ -2060,13 +2059,18 @@ __all__ = [
     "RadarTarget",
     "SensorProperty",
     "SkippedFile",
+    "StatusEffect",
     "StatusEffects",
+    "Team",
     "Teams",
     "TileLayer",
+    "Unit",
     "UnitControl",
+    "UnitType",
     "Units",
     "UnknownContentReference",
     "Vars",
+    "Weather",
     "Weathers",
     "_ControlCallable",
     "_CutsceneCallable",

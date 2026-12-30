@@ -4,6 +4,12 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from .arrays import (
+    BLOCK_ARRAY_DTYPES,
+    LOCAL_ARRAY_DTYPES,
+    format_block_array_dtype_error,
+    format_local_array_dtype_error,
+)
 from .errors import CompileError, SourceLocation
 
 
@@ -39,7 +45,8 @@ class MemoryBlockAllocator:
 
     CELL_CAPACITY = 64
     BANK_CAPACITY = 512
-    BLOCK_ARRAY_DTYPES = ("int", "float", "bool", "str", "unit", "block", "any")
+    BLOCK_ARRAY_DTYPES = BLOCK_ARRAY_DTYPES
+    LOCAL_ARRAY_DTYPES = LOCAL_ARRAY_DTYPES
 
     def __init__(self):
         # canonical_block_name -> next available offset on this block
@@ -68,51 +75,14 @@ class MemoryBlockAllocator:
         loc: SourceLocation | None = None,
     ) -> ArraySymbol:
         """Statically allocate a contiguous array region on the given memory block."""
-        if name in self.arrays:
-            raise CompileError(f"Array '{name}' is already declared", loc)
-
-        if dtype not in ("int", "float", "bool"):
-            raise CompileError(
-                f"unsupported Array dtype '{dtype}': expected int, float, or bool",
-                loc,
-            )
-
-        canonical_block = block.lower()
-        capacity = self.get_block_capacity(canonical_block)
-        if capacity is None:
-            raise CompileError(
-                f"invalid memory block '{block}': Array only supports memory cells (e.g. 'cell', 'cell1', capacity {self.CELL_CAPACITY}) "
-                f"or memory banks (e.g. 'bank', 'bank1', capacity {self.BANK_CAPACITY})",
-                loc,
-            )
-
-        if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
-            raise CompileError(
-                f"invalid Array size: size must be a positive integer, got {size!r}",
-                loc,
-            )
-
-        current_offset = self.block_offsets.get(canonical_block, 0)
-        if current_offset + size > capacity:
-            available = max(0, capacity - current_offset)
-            raise CompileError(
-                f"out of memory on block '{canonical_block}': requested {size} slots (starting at offset {current_offset}), "
-                f"but capacity is {capacity} (available: {available})",
-                loc,
-            )
-
-        base_offset = current_offset
-        self.block_offsets[canonical_block] = current_offset + size
-        symbol = ArraySymbol(
+        return self.allocate_block(
             name=name,
-            block=canonical_block,
-            base_offset=base_offset,
+            block=block,
             size=size,
-            capacity=capacity,
             dtype=dtype,
+            loc=loc,
+            is_block_array=False,
         )
-        self.arrays[name] = symbol
-        return symbol
 
     def allocate_block(
         self,
@@ -121,14 +91,17 @@ class MemoryBlockAllocator:
         size: int,
         dtype: str = "int",
         loc: SourceLocation | None = None,
+        *,
+        is_block_array: bool = True,
     ) -> ArraySymbol:
-        """Statically allocate a contiguous array region for a beta.BlockArray on the given memory block."""
+        """Statically allocate a contiguous array region for a BlockArray / Array on the given memory block."""
+        caller_name = "BlockArray" if is_block_array else "Array"
         if name in self.arrays or name in self.local_arrays:
             raise CompileError(f"Array '{name}' is already declared", loc)
 
         if dtype not in self.BLOCK_ARRAY_DTYPES:
             raise CompileError(
-                f"unsupported BlockArray dtype '{dtype}': expected one of {', '.join(self.BLOCK_ARRAY_DTYPES)}",
+                format_block_array_dtype_error(caller_name, dtype, dtype),
                 loc,
             )
 
@@ -136,14 +109,14 @@ class MemoryBlockAllocator:
         capacity = self.get_block_capacity(canonical_block)
         if capacity is None:
             raise CompileError(
-                f"invalid memory block '{block}': BlockArray only supports memory cells (e.g. 'cell', 'cell1', capacity {self.CELL_CAPACITY}) "
+                f"invalid memory block '{block}': {caller_name} only supports memory cells (e.g. 'cell', 'cell1', capacity {self.CELL_CAPACITY}) "
                 f"or memory banks (e.g. 'bank', 'bank1', capacity {self.BANK_CAPACITY})",
                 loc,
             )
 
         if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
             raise CompileError(
-                f"invalid BlockArray size: size must be a positive integer, got {size!r}",
+                f"invalid {caller_name} size: size must be a positive integer, got {size!r}",
                 loc,
             )
 
@@ -165,7 +138,7 @@ class MemoryBlockAllocator:
             size=size,
             capacity=capacity,
             dtype=dtype,
-            is_block_array=True,
+            is_block_array=is_block_array,
         )
         self.arrays[name] = symbol
         return symbol
@@ -190,9 +163,9 @@ class MemoryBlockAllocator:
         if name in self.arrays or name in self.local_arrays:
             raise CompileError(f"Array '{name}' is already declared", loc)
 
-        if dtype not in ("int", "float", "bool", "str", "any"):
+        if dtype not in self.LOCAL_ARRAY_DTYPES:
             raise CompileError(
-                f"unsupported LocalArray dtype '{dtype}': expected int, float, bool, str, or any",
+                format_local_array_dtype_error("LocalArray", dtype),
                 loc,
             )
 

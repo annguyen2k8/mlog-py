@@ -3214,14 +3214,26 @@ DSL_SYMBOLS: set[str] = (
     | {
         "Array",
         "beta",
+        "Block",
+        "BlockArray",
+        "Building",
+        "Color",
         "content",
         "cutscene",
+        "Item",
+        "Liquid",
+        "LocalArray",
         "marker",
         "music",
         "null",
         "raw",
         "sound",
+        "StatusEffect",
+        "Team",
+        "Unit",
+        "UnitType",
         "Vars",
+        "Weather",
     }
 )
 
@@ -3234,7 +3246,19 @@ MLOG_EXPORTS: set[str] = (
     | {
         "Array",
         "beta",
+        "Block",
+        "BlockArray",
+        "Building",
         "BuiltinVarToken",
+        "Color",
+        "Item",
+        "Liquid",
+        "LocalArray",
+        "StatusEffect",
+        "Team",
+        "Unit",
+        "UnitType",
+        "Weather",
         "AnalysisCache",
         "AnalysisOptions",
         "AnalysisTrace",
@@ -4090,20 +4114,27 @@ def generate_pyi() -> str:
     lines.append("marker: _MarkerCallable")
     lines.append("")
 
-    # Emit Array Class
+    # Emit Hybrid Arrays & In-Game Type Tokens (ADR-007)
     lines.append("# " + "-" * 75)
-    lines.append("# Array Class (Memory Cell / Bank Allocator)")
+    lines.append("# Hybrid Typed Arrays & Mindustry In-Game Type Tokens (ADR-007)")
     lines.append("# " + "-" * 75)
     lines.append("")
-    lines.append("class Array:")
-    lines.append('    """Fixed-size memory array backed by a Mindustry Memory Cell (max 64) or Memory Bank (max 512)."""')
-    lines.append("    block: str")
-    lines.append("    size: int")
-    lines.append("    dtype: type")
-    lines.append("    def __init__(self, block: str, size: int, dtype: Union[type, str] = int) -> None: ...")
-    lines.append("    def __getitem__(self, index: int) -> Any: ...")
-    lines.append("    def __setitem__(self, index: int, value: Any) -> None: ...")
-    lines.append("    def __len__(self) -> int: ...")
+    lines.append(
+        "from mlog.arrays import ("
+        "Array as Array, "
+        "Block as Block, "
+        "BlockArray as BlockArray, "
+        "Building as Building, "
+        "Color as Color, "
+        "Item as Item, "
+        "Liquid as Liquid, "
+        "LocalArray as LocalArray, "
+        "StatusEffect as StatusEffect, "
+        "Team as Team, "
+        "Unit as Unit, "
+        "UnitType as UnitType, "
+        "Weather as Weather)"
+    )
     lines.append("")
 
     # Emit __all__

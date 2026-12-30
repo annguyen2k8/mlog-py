@@ -22,6 +22,7 @@ _SUBMODULES = (
     "_content_dataflow_project",
     "_content_dataflow_walker",
     "allocator",
+    "arrays",
     "beta",
     "clipboard",
     "comments",

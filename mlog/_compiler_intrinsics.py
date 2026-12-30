@@ -4,6 +4,7 @@ import ast
 import difflib
 from typing import TYPE_CHECKING, Any, NoReturn
 
+from ._compiler_arrays import _validate_array_value
 from ._compiler_constfold import (
     _INVALID_CONST_UNARY,
     _STR_NEEDS_ESCAPE_SEARCH,
@@ -553,13 +554,50 @@ class _CompilerIntrinsicsMixin:
                 loc = self.loc(call)
                 larr = self.allocator.get_local_array(arr_name)
                 if larr is not None:
+                    _validate_array_value(
+                        self,
+                        "LocalArray",
+                        larr.dtype,
+                        fill_arg,
+                        is_block_array=False,
+                    )
                     val = self.compile_expr(fill_arg)
                     for i in range(larr.size):
                         self.instructions.append(IRSet(to=f"{arr_name}_{i}", from_=val, loc=loc))
                     return "0"
                 arr = self.allocator.get_array(arr_name)
                 if arr is not None:
-                    val = self.compile_expr(fill_arg)
+                    from .arrays import BLOCK_ARRAY_LOGIC_ID_LOOKUP
+
+                    arr_type_name = "BlockArray" if arr.is_block_array else "Array"
+                    static_logic_id = _validate_array_value(
+                        self,
+                        arr_type_name,
+                        arr.dtype,
+                        fill_arg,
+                        is_block_array=True,
+                    )
+                    if arr.dtype in BLOCK_ARRAY_LOGIC_ID_LOOKUP:
+                        if static_logic_id is not None:
+                            val = str(static_logic_id)
+                        else:
+                            raw_val = self.compile_expr(fill_arg)
+                            val = self.new_temp(loc)
+                            self.instructions.append(
+                                IRRaw(opcode="sensor", args=[val, raw_val, "@id"], loc=loc)
+                            )
+                    else:
+                        val = self.compile_expr(fill_arg)
+                        if arr.dtype == "bool" and not (
+                            (isinstance(fill_arg, ast.Constant) and isinstance(fill_arg.value, bool))
+                            or isinstance(fill_arg, ast.Compare)
+                            or (isinstance(fill_arg, ast.UnaryOp) and isinstance(fill_arg.op, ast.Not))
+                        ):
+                            bool_norm = self.new_temp(loc)
+                            self.instructions.append(
+                                IROp(op="notEqual", dest=bool_norm, a=val, b="0", loc=loc)
+                            )
+                            val = bool_norm
                     if arr.size <= 4:
                         for i in range(arr.size):
                             phys_addr = str(arr.base_offset + i)
