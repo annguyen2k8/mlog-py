@@ -62,6 +62,7 @@ JVM_TEST_MODULES = {
     "test_chained_comparisons_jvm",
     "test_beta_arrays_jvm",
     "test_typed_arrays_jvm",
+    "test_m5_dsl_ergonomics_jvm",
     "test_misc_mindustry_jvm",
 }
 

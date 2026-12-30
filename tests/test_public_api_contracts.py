@@ -112,6 +112,7 @@ class TestSignaturesAndDefaults(unittest.TestCase):
                 "allow_functions": False,
                 "fold_constants": True,
                 "comments_to_print": False,
+                "defines": None,
             },
         )
         self.assertEqual(

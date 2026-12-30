@@ -439,6 +439,9 @@ def _classify_array_value(
 
     if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name):
         arr_name = node.value.id
+        const_elem = compiler._resolve_const_tuple_subscript(node)
+        if const_elem is not None:
+            return _classify_array_value(compiler, const_elem)
         larr = compiler.allocator.get_local_array(arr_name)
         if larr is not None:
             return (None if larr.dtype == "any" else larr.dtype, None)

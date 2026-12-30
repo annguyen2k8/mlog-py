@@ -146,7 +146,7 @@ class State(Enum):
 """
         with self.assertRaises(CompileError) as ctx:
             compile_py(code)
-        self.assertIn("only 'IntEnum' is supported in MVP", str(ctx.exception))
+        self.assertIn("only 'IntEnum' and 'IntFlag' are supported", str(ctx.exception))
 
     def test_reject_unsupported_base_flag(self):
         code = """
@@ -160,7 +160,7 @@ class State(Flag):
         # Should be rejected at import or class base
         msg = str(ctx.exception)
         self.assertTrue(
-            "only 'IntEnum' is supported in MVP" in msg or "cannot import name 'Flag'" in msg,
+            "only 'IntEnum' and 'IntFlag' are supported" in msg or "cannot import name 'Flag'" in msg,
             f"Unexpected error: {msg}",
         )
 
@@ -173,7 +173,7 @@ class State(StrEnum):
 """
         with self.assertRaises(CompileError) as ctx:
             compile_py(code)
-        self.assertIn("only 'IntEnum' is supported in MVP", str(ctx.exception))
+        self.assertIn("only 'IntEnum' and 'IntFlag' are supported", str(ctx.exception))
 
     def test_reject_class_without_base(self):
         code = """

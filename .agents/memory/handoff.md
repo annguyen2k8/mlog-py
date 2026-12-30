@@ -2,31 +2,31 @@
 
 - **Updated**: 2026-12-30
 - **Agent**: Antigravity / Gemini 4 Neon (High)
-- **Status**: in-progress
+- **Status**: done
 - **Goal**: Execute `v0.13.0` Beat 2 (`M4` -> `M5`) sequentially per `docs/ROADMAP.md` with full verification, handoff updates, and direct commits/pushes to `origin/main` after each milestone passes 100%.
 
 ## Done
 
 - **Completed Beat 1 (`M1` `8effb14`, `M2` `0f566ab`, `M3` `79401c3`)**: Mirror sync automation, PEP 604 typing, modularization of `content_dataflow` & `structurer`, and package-wide `mypy` CI gate.
-- **Completed M4 (ADR-007 — Hardware-Honest In-Game Typed Arrays & `mlog.beta` Stabilization)**:
+- **Completed M4 (`31560da`, ADR-007 — Hardware-Honest In-Game Typed Arrays & `mlog.beta` Stabilization)**:
   - Authored [`docs/adr/0007-hardware-honest-in-game-typed-arrays.md`](docs/adr/0007-hardware-honest-in-game-typed-arrays.md) (amending ADR-005) and registered it in [`docs/adr/README.md`](docs/adr/README.md).
-  - Created canonical [`mlog/arrays.py`](mlog/arrays.py) and [`mlog/arrays.pyi`](mlog/arrays.pyi) defining 10 first-class Mindustry element type tokens (`Item`, `Liquid`, `Block`, `UnitType`, `StatusEffect`, `Team`, `Weather`, `Building`, `Unit`, `Color`) and the unified `Array`, `LocalArray`, `BlockArray` hierarchy.
-  - Promoted `LocalArray`, `BlockArray`, unified `Array`, and all 10 in-game type tokens to top-level `mlog` (`mlog/__init__.py`, `mlog/metadata.py`); preserved `mlog.beta` (`mlog/beta/__init__.py`, `mlog/beta/__init__.pyi`) as an exact compatibility alias (`mlog.beta.Array is mlog.Array`, etc.) and 100% backward compatibility for legacy `from mlog import Array("cell1", N)`.
-  - Implemented hardware-honest compiler validation and lowering (`mlog/_compiler_arrays.py`, `mlog/allocator.py`, `mlog/parser.py`, `mlog/compiler.py`, `mlog/_compiler_intrinsics.py`):
-    - `LocalArray[T]` natively stores all 15 types with zero runtime overhead and compile-time type validation on element assignments, `default=...`, and `.fill(...)`.
-    - `BlockArray[T]` stores `int`, `float`, `bool`, `Color`, and `Any` directly as 64-bit IEEE-754 doubles (`read`/`write`); automatically encodes/decodes `logic_id`-backed content types (`Item`, `Liquid`, `Block`, `UnitType`) via direct `<const_id>` writes for static literals, `sensor __tmp val @id` + `write` for runtime variables, and `read` + `lookup <cat>` on reads; rejects non-`logic_id` content entries (e.g. `blocks.air`) and non-storable types (`Unit`, `Building`, `str`, `StatusEffect`, `Team`, `Weather`) at compile time with actionable `LocalArray` diagnostics.
-  - Regenerated stubs (`python -m mlog.metadata`) and synchronized all `src/` mirrors (`python tools/sync_src_mirror.py --write`).
-  - Added [`tests/test_typed_arrays.py`](tests/test_typed_arrays.py) and [`tests/test_typed_arrays_jvm.py`](tests/test_typed_arrays_jvm.py) (registered in `run_tests.py` `JVM_TEST_MODULES`) and updated superseded pre-ADR-007 beta expectations in `tests/test_block_array.py` and `tests/test_unified_array.py`.
+  - Promoted `LocalArray`, `BlockArray`, unified `Array`, and 10 first-class Mindustry element type tokens (`Item`, `Liquid`, `Block`, `UnitType`, `StatusEffect`, `Team`, `Weather`, `Building`, `Unit`, `Color`) to top-level `mlog` via [`mlog/arrays.py`](mlog/arrays.py) / [`mlog/arrays.pyi`](mlog/arrays.pyi) while preserving `mlog.beta` as an exact compatibility alias.
+  - Implemented hardware-honest `LocalArray` (all 15 types, compile-time type checks on assignment/`default`/`.fill`) and `BlockArray` (direct IEEE-754 double storage for `int`/`float`/`bool`/`Color`/`Any`, native 0-based `logic_id` encode/decode for `Item`/`Liquid`/`Block`/`UnitType`, compile-time rejection of non-`logic_id` entries and live references/strings).
+  - Verified on pure-Python (`1,624/1,624`) and real Mindustry `v160.9` JVM (`754/754`) -> `2,378/2,378` passed, `0` skips.
+- **Completed M5 (Lightweight Zero-Overhead DSL Ergonomics)**:
+  - **`IntFlag` (`from enum import IntFlag, auto`)**: extended [`mlog/constants.py`](mlog/constants.py), [`mlog/parser.py`](mlog/parser.py), and [`mlog/_compiler_constfold.py`](mlog/_compiler_constfold.py) to support `IntFlag` / `enum.IntFlag` with powers-of-two `auto()` and zero-overhead compile-time bitwise composition (`|`, `&`, `~`, `^`) while preserving native `op not` lowering for plain integer `~x`.
+  - **Compile-Time Constant `tuple` (`ConstTable`)**: added module/local read-only constant tuples in [`mlog/compiler.py`](mlog/compiler.py), [`mlog/parser.py`](mlog/parser.py), [`mlog/_compiler_intrinsics.py`](mlog/_compiler_intrinsics.py), and [`mlog/_compiler_arrays.py`](mlog/_compiler_arrays.py) supporting `len(T)`, negative/positive constant indexing `T[k]`, zero-register-init unrolled `for x in T:` (and inline `for x in (...):`) loops with full `break`/`continue`/`else` support, and seamless integration with typed `LocalArray`/`BlockArray` static `logic_id` lowering.
+  - **Python Math Built-ins**: added built-in `abs(x)` and verified `math.*` subset (`floor`, `ceil`, `sqrt`, `sin`, `cos`, `atan2`, `hypot`, `log` 1/2-arg, `log10`, plus `pi`/`e`/`tau`) lowering directly to native Mindustry `op` instructions (`op abs`, `op floor`, `op ceil`, `op sqrt`, `op sin`, `op cos`, `op angle` with `(y, x)` -> `(dx, dy)` swap, `op len`, `op log`/`op logn`, `op log10`) with Mindustry native degree trig conventions documented clearly.
+  - **Compile-Time Flags (`-D KEY=VAL` / `--define`) & `static_assert(cond[, msg])`**: added `defines` parameter to `compile_py()` / `Compiler`, `-D`/`--define` CLI flags in [`mlog/__init__.py`](mlog/__init__.py), `parse_define_arg` / `validate_defines` in `mlog/constants.py`, top-level default override & dead-branch pruning (`if DEBUG:` stripped with 0 instructions), and zero-cost `static_assert(cond[, msg])` with compile-time expression reduction (`len`, array attrs, constant tuples, `content` properties, enums, defines).
+  - Regenerated stubs (`python -m mlog.metadata`), synchronized all `src/` mirrors (`python tools/sync_src_mirror.py --write`), and added [`tests/test_m5_dsl_ergonomics.py`](tests/test_m5_dsl_ergonomics.py) and [`tests/test_m5_dsl_ergonomics_jvm.py`](tests/test_m5_dsl_ergonomics_jvm.py) (registered in `run_tests.py` `JVM_TEST_MODULES`).
 
 ## Next
 
-Proceed to **M5 (Lightweight Zero-Overhead DSL Ergonomics)** per `docs/ROADMAP.md`:
+Proceed to **`v0.13.0` Beat 3 (`M6` -> `M8`)** per `docs/ROADMAP.md`:
 
-1. **`IntFlag` (`from enum import IntFlag`)**: compile-time bitmask flags supporting bitwise composition (`|`, `&`, `~`, `^`) and `auto()` powers of two, constant-folded with zero runtime overhead.
-2. **Compile-Time Constant `tuple` (`ConstTable`)**: read-only module/local constant tuples (e.g., `ORES = (items.copper, items.lead, items.titanium)`) supporting unrolled `for ore in ORES:` loops and constant-folded indexing `ORES[k]` with zero register initialization cost.
-3. **Python Math Built-ins**: lower built-in `abs(x)` and a verified `math.*` subset (`floor`, `ceil`, `sqrt`, `sin`, `cos`, `atan2`, `hypot`, `log`, `log10`) directly to native Mindustry `op` instructions with clearly documented degree/radian conventions.
-4. **Compile-Time Flags (`-D KEY=VAL` / `--define`) & `static_assert(cond, msg)`**: inject compile-time constants into constant folding and dead-branch pruning (`if DEBUG: ...` stripped with 0 runtime instructions) plus zero-cost compile-time invariant checks.
-5. Regenerate stubs, sync `src/` mirrors, verify 100% (`ruff`, `isort`, `mypy`, `--fast`, `--jvm`), update handoff, commit, and push.
+1. **M6 (Unified `mlog check` Command)**: combine compilation validation, `validate_content` / `validate_project`, and Mindustry processor resource budgets (`1,000` instructions, `500` jumps, `64-byte` UTF-8 link names) with `--strict`, `--cache`, and `--format text|json|sarif` (SARIF 2.1.0).
+2. **M7 (`mlog run` — Real JVM Execution & Debug CLI)**: add `mlog run <file.py|file.mlog>` powered by `tools/harness` + `mindustry_discovery.py` with `--ticks`, `--ipt`, `--watch-vars`, `--dump-vars`, `textBuffer`/`draw` output, and `--format json`.
+3. **M8 (Pure-Python `.msch` & Base64 Schematic Exporter)**: add stdlib-only `mlog/schematic.py` (`zlib`, `struct`, `base64`) with `SchematicBuilder`, `mlog schematic` / `mlog compile --msch`, verified against real Mindustry `Schematics.read()` in the `v160.9` JVM harness.
 
 ## Blocked
 
@@ -34,12 +34,18 @@ Proceed to **M5 (Lightweight Zero-Overhead DSL Ergonomics)** per `docs/ROADMAP.m
 
 ## Verification
 
-- **M4 (ADR-007)**:
+- **M4 (`31560da`, ADR-007)**:
+  - `python tools/sync_src_mirror.py --check`: exit `0` (`65 mirrored targets + src/__init__.py shim`).
+  - `ruff check .`: exit `0`; `isort --check-only .`: exit `0`.
+  - `mypy --no-native-parser --python-version 3.13 mlog` & `3.11` & stubs: exit `0` (`60` source files + `2` stubs).
+  - `python run_tests.py --fast`: **`1,624/1,624` passed**, `0` skips.
+  - `python run_tests.py --jvm`: **`754/754` passed**, `0` skips (real Mindustry `v160.9` JVM) -> **`2,378/2,378` PASSED**.
+- **M5 (Lightweight Zero-Overhead DSL Ergonomics)**:
   - `python tools/sync_src_mirror.py --check`: exit `0` (`65 mirrored targets + src/__init__.py shim`).
   - `ruff check .`: exit `0`.
   - `isort --check-only .`: exit `0`.
   - `mypy --no-native-parser --python-version 3.13 mlog`: exit `0` (`Success: no issues found in 60 source files`).
   - `mypy --no-native-parser --python-version 3.11 mlog`: exit `0` (`Success: no issues found in 60 source files`).
-  - `mypy --no-native-parser mlog/beta/__init__.pyi mlog/decompiler/__init__.pyi`: exit `0`.
-  - `python run_tests.py --fast`: **`1,624/1,624` passed**, `0` skips.
-  - `python run_tests.py --jvm`: **`754/754` passed**, `0` skips (real Mindustry `v160.9` JVM) -> **`2,378/2,378` PASSED**.
+  - `mypy --no-native-parser mlog/beta/__init__.pyi mlog/decompiler/__init__.pyi`: exit `0` (`Success: no issues found in 2 source files`).
+  - `python run_tests.py --fast`: **`1,641/1,641` passed**, `0` skips.
+  - `python run_tests.py --jvm`: **`758/758` passed**, `0` skips (real Mindustry `v160.9` JVM) -> **`2,399/2,399` PASSED**.

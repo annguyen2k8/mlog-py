@@ -136,7 +136,7 @@ class TestImportsAndIdeStub(unittest.TestCase):
         bad_imports = [
             "import os\n",
             "import sys\n",
-            "from math import sin\n",
+            "from json import loads\n",
             "from subprocess import Popen\n",
         ]
         for src in bad_imports:

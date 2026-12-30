@@ -4,7 +4,7 @@ Do not edit directly; regenerated and verified via test suite.
 """
 
 from dataclasses import dataclass
-from enum import Enum, IntEnum as IntEnum
+from enum import Enum, IntEnum as IntEnum, IntFlag as IntFlag, auto as auto
 from typing import Any, Dict, List, Literal, NamedTuple, Optional, Tuple, Union, overload
 from . import beta as beta
 from . import content as content
@@ -21,6 +21,10 @@ __version__: str
 
 # Null constant representing null in Mindustry Logic
 null: Any = None
+
+def static_assert(cond: Any, msg: str = '') -> None:
+    """Zero-cost compile-time invariant assertion."""
+    ...
 
 # ---------------------------------------------------------------------------
 # Mindustry Logic Built-in Variables Namespace (Vars API)
@@ -802,7 +806,7 @@ class CompileResult:
     ir: List[IRNode]
     label_table: Dict[str, int]
 
-def compile_py(source: str, filename: str = '<stdin>', optimize: bool = False, validate: bool = True, allow_functions: bool = False, fold_constants: bool = True, comments_to_print: bool = False) -> CompileResult:
+def compile_py(source: str, filename: str = '<stdin>', optimize: bool = False, validate: bool = True, allow_functions: bool = False, fold_constants: bool = True, comments_to_print: bool = False, defines: Optional[Dict[str, Union[int, float, bool, str, None]]] = None) -> CompileResult:
     """Compile Python subset source code into canonical vanilla mlog."""
     ...
 
@@ -2034,6 +2038,7 @@ __all__ = [
     "InferenceExplanation",
     "InferenceStatus",
     "IntEnum",
+    "IntFlag",
     "InterproceduralStats",
     "Item",
     "Items",
@@ -2089,6 +2094,7 @@ __all__ = [
     "__version__",
     "analyze_content",
     "analyze_project",
+    "auto",
     "beta",
     "build_analysis_trace",
     "build_call_graph",
@@ -2148,6 +2154,7 @@ __all__ = [
     "sound",
     "spawn",
     "spawnwave",
+    "static_assert",
     "status",
     "stop",
     "sync",

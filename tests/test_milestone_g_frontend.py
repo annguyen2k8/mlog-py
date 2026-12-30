@@ -19,7 +19,7 @@ class TestG1ASTValidatorParity(unittest.TestCase):
             ("x = [1, 2]\n", False, "list literal", 1, 5),
             ("d = {'a': 1}\n", False, "dict literal", 1, 5),
             ("s = {1, 2}\n", False, "set literal", 1, 5),
-            ("t = (1, 2)\n", False, "tuple literal", 1, 5),
+            ("x = 1 + (1, 2)\n", False, "tuple literal", 1, 9),
             ("f = lambda x: x + 1\n", False, "lambda expression", 1, 5),
             ("x = a @ b\n", False, "MatMult", 1, 1),
             ("x = a in b\n", False, "In", 1, 1),

@@ -3213,6 +3213,7 @@ DSL_SYMBOLS: set[str] = (
     | BUILTIN_VARIABLES
     | {
         "Array",
+        "auto",
         "beta",
         "Block",
         "BlockArray",
@@ -3220,6 +3221,8 @@ DSL_SYMBOLS: set[str] = (
         "Color",
         "content",
         "cutscene",
+        "IntEnum",
+        "IntFlag",
         "Item",
         "Liquid",
         "LocalArray",
@@ -3228,6 +3231,7 @@ DSL_SYMBOLS: set[str] = (
         "null",
         "raw",
         "sound",
+        "static_assert",
         "StatusEffect",
         "Team",
         "Unit",
@@ -3245,6 +3249,7 @@ MLOG_EXPORTS: set[str] = (
     | BUILTIN_VARIABLES
     | {
         "Array",
+        "auto",
         "beta",
         "Block",
         "BlockArray",
@@ -3254,6 +3259,7 @@ MLOG_EXPORTS: set[str] = (
         "Item",
         "Liquid",
         "LocalArray",
+        "static_assert",
         "StatusEffect",
         "Team",
         "Unit",
@@ -3292,6 +3298,7 @@ MLOG_EXPORTS: set[str] = (
         "InferenceStatus",
         "InterproceduralStats",
         "IntEnum",
+        "IntFlag",
         "LocateResult",
         "OreLocateResult",
         "main",
@@ -3348,7 +3355,7 @@ def generate_pyi() -> str:
     lines.append('"""')
     lines.append("")
     lines.append("from dataclasses import dataclass")
-    lines.append("from enum import Enum, IntEnum as IntEnum")
+    lines.append("from enum import Enum, IntEnum as IntEnum, IntFlag as IntFlag, auto as auto")
     lines.append("from typing import Any, Dict, List, Literal, NamedTuple, Optional, Tuple, Union, overload")
     lines.append("from . import beta as beta")
     lines.append("from . import content as content")
@@ -3408,6 +3415,10 @@ def generate_pyi() -> str:
     lines.append("")
     lines.append("# Null constant representing null in Mindustry Logic")
     lines.append("null: Any = None")
+    lines.append("")
+    lines.append("def static_assert(cond: Any, msg: str = '') -> None:")
+    lines.append('    """Zero-cost compile-time invariant assertion."""')
+    lines.append("    ...")
     lines.append("")
 
 
@@ -3473,7 +3484,7 @@ def generate_pyi() -> str:
     lines.append("    label_table: Dict[str, int]")
     lines.append("")
     lines.append(
-        "def compile_py(source: str, filename: str = '<stdin>', optimize: bool = False, validate: bool = True, allow_functions: bool = False, fold_constants: bool = True, comments_to_print: bool = False) -> CompileResult:"
+        "def compile_py(source: str, filename: str = '<stdin>', optimize: bool = False, validate: bool = True, allow_functions: bool = False, fold_constants: bool = True, comments_to_print: bool = False, defines: Optional[Dict[str, Union[int, float, bool, str, None]]] = None) -> CompileResult:"
     )
     lines.append('    """Compile Python subset source code into canonical vanilla mlog."""')
     lines.append("    ...")

@@ -5,9 +5,9 @@ import math
 import re
 from typing import Any
 
-from .constants import NamedConstantRegistry
+from .constants import DefineValue, NamedConstantRegistry
 from .errors import CompileError
-from .parser import get_loc
+from .parser import MATH_CONSTANTS, get_loc
 
 BIN_OP_MAP = {
     ast.Add: "add",
@@ -382,10 +382,21 @@ class ConstantFolder(ast.NodeTransformer):
     - Never modifies control flow or performs dead code elimination.
     """
 
-    def __init__(self, filename: str = "<stdin>", constant_registry: NamedConstantRegistry | None = None):
+    def __init__(
+        self,
+        filename: str = "<stdin>",
+        constant_registry: NamedConstantRegistry | None = None,
+        defines: dict[str, DefineValue] | None = None,
+        math_module_aliases: set[str] | None = None,
+        math_const_aliases: dict[str, str] | None = None,
+    ):
         super().__init__()
         self.filename = filename
         self.constant_registry = constant_registry
+        self.defines: dict[str, DefineValue] = dict(defines) if defines else {}
+        self.math_module_aliases: set[str] = set(math_module_aliases) if math_module_aliases else set()
+        self.math_const_aliases: dict[str, str] = dict(math_const_aliases) if math_const_aliases else {}
+        self._shadowed_names: set[str] = set()
 
     def _fold_stmts(self, stmts: list[ast.stmt]) -> None:
         for i, stmt in enumerate(stmts):
@@ -435,13 +446,32 @@ class ConstantFolder(ast.NodeTransformer):
                 stmt.value = self._fold_expr(stmt.value)  # type: ignore[attr-defined]
             return stmt
         if t is ast.FunctionDef:
-            self._fold_stmts(stmt.body)  # type: ignore[attr-defined]
+            prev_shadowed = self._shadowed_names
+            param_names = {arg.arg for arg in stmt.args.args}  # type: ignore[attr-defined]
+            self._shadowed_names = prev_shadowed | param_names
+            try:
+                self._fold_stmts(stmt.body)  # type: ignore[attr-defined]
+            finally:
+                self._shadowed_names = prev_shadowed
             return stmt
         return self.generic_visit(stmt)  # type: ignore[return-value]
 
     def _fold_expr(self, node: ast.expr) -> ast.expr:
         t = type(node)
-        if t is ast.Constant or t is ast.Name:
+        if t is ast.Constant:
+            return node
+        if t is ast.Name:
+            nid = node.id  # type: ignore[attr-defined]
+            if nid not in self._shadowed_names:
+                if self.defines and nid in self.defines:
+                    return _make_const_node(self.defines[nid], node)
+                if self.math_const_aliases and nid in self.math_const_aliases:
+                    return _make_const_node(MATH_CONSTANTS[self.math_const_aliases[nid]], node)
+            return node
+        if t is ast.Tuple:
+            elts = node.elts  # type: ignore[attr-defined]
+            for i, elt in enumerate(elts):
+                elts[i] = self._fold_expr(elt)
             return node
         if t is ast.BinOp:
             node.left = self._fold_expr(node.left)  # type: ignore[attr-defined]
@@ -478,6 +508,18 @@ class ConstantFolder(ast.NodeTransformer):
                 args[i] = self._fold_expr(a)
             for kw in node.keywords:  # type: ignore[attr-defined]
                 kw.value = self._fold_expr(kw.value)
+            if (
+                type(node.func) is ast.Name  # type: ignore[attr-defined]
+                and node.func.id == "abs"  # type: ignore[attr-defined]
+                and len(args) == 1
+                and not node.keywords  # type: ignore[attr-defined]
+            ):
+                ok_abs, abs_v = _extract_const_val(args[0])
+                if ok_abs and isinstance(abs_v, (int, float)) and not isinstance(abs_v, bool):
+                    if isinstance(abs_v, int) and abs_v != MIN_INT64 and MIN_SAFE_INT <= abs_v <= MAX_SAFE_INT:
+                        return _make_const_node(abs(abs_v), node)
+                    if isinstance(abs_v, float) and not (math.isnan(abs_v) or math.isinf(abs_v)):
+                        return _make_const_node(abs(abs_v), node)
             return node
         if t is ast.Subscript:
             if type(node.value) is not ast.Name:  # type: ignore[attr-defined]
@@ -501,14 +543,20 @@ class ConstantFolder(ast.NodeTransformer):
         return node
 
     def _fold_attribute(self, node: ast.Attribute) -> ast.expr:
-        if (
-            type(node.value) is ast.Name
-            and self.constant_registry is not None
-            and self.constant_registry.has_namespace(node.value.id)
-        ):
-                val = self.constant_registry.get_value(node.value.id, node.attr)
+        if type(node.value) is ast.Name:
+            ns = node.value.id
+            if (
+                self.constant_registry is not None
+                and self.constant_registry.has_namespace(ns)
+            ):
+                val = self.constant_registry.get_value(ns, node.attr)
                 if val is not None:
-                    return _make_const_node(val, node)
+                    const_node = _make_const_node(val, node)
+                    if self.constant_registry.is_intflag(ns):
+                        const_node._from_intflag = True  # type: ignore[attr-defined]
+                    return const_node
+            if self.math_module_aliases and ns in self.math_module_aliases and node.attr in MATH_CONSTANTS:
+                return _make_const_node(MATH_CONSTANTS[node.attr], node)
         return node
 
     def visit_Attribute(self, node: ast.Attribute):
@@ -535,6 +583,17 @@ class ConstantFolder(ast.NodeTransformer):
                             return _make_const_node(-val, node)
                     elif not (math.isnan(val) or math.isinf(val)):
                         return _make_const_node(-val, node)
+        elif op_t is ast.Invert:
+            if (
+                type(node.operand) is ast.Constant
+                and type(node.operand.value) is int
+                and getattr(node.operand, "_from_intflag", False)
+            ):
+                inv_val = ~node.operand.value
+                if MIN_SAFE_INT <= inv_val <= MAX_SAFE_INT:
+                    const_node = _make_const_node(inv_val, node)
+                    const_node._from_intflag = True  # type: ignore[attr-defined]
+                    return const_node
         elif op_t is ast.Not:
             ok, not_val = _extract_const_val(node.operand)
             # Mindustry strings are non-null objects and always truthy when compared with 0.
@@ -700,7 +759,16 @@ class ConstantFolder(ast.NodeTransformer):
                 return node
             if isinstance(res, float) and (math.isnan(res) or math.isinf(res)):
                 return node
-            return _make_const_node(res, node)
+            const_node = _make_const_node(res, node)
+            if (
+                op_t in (ast.BitOr, ast.BitAnd, ast.BitXor)
+                and (
+                    getattr(node.left, "_from_intflag", False)
+                    or getattr(node.right, "_from_intflag", False)
+                )
+            ):
+                const_node._from_intflag = True  # type: ignore[attr-defined]
+            return const_node
         return node
 
     def visit_BinOp(self, node: ast.BinOp):
@@ -808,6 +876,15 @@ def fold_constants(
     tree: ast.AST,
     filename: str = "<stdin>",
     constant_registry: NamedConstantRegistry | None = None,
+    defines: dict[str, DefineValue] | None = None,
+    math_module_aliases: set[str] | None = None,
+    math_const_aliases: dict[str, str] | None = None,
 ) -> ast.AST:
     """Fold pure compile-time constant expressions in an AST."""
-    return ConstantFolder(filename, constant_registry=constant_registry).visit(tree)
+    return ConstantFolder(
+        filename,
+        constant_registry=constant_registry,
+        defines=defines,
+        math_module_aliases=math_module_aliases,
+        math_const_aliases=math_const_aliases,
+    ).visit(tree)

@@ -2,6 +2,7 @@
 
 import ast
 import difflib
+import math
 import re
 from dataclasses import dataclass, field
 from typing import NoReturn
@@ -11,6 +12,28 @@ from .content import ContentDef, content as _mlog_content
 from .errors import CompileError, SourceLocation
 from .metadata import ALLOWED_INTRINSICS, MLOG_EXPORTS
 from .mlog_registry import BUILTIN_VARIABLES_DATA, ENUM_CLASS_TO_REGISTRY
+
+# Verified Python math.* subset lowered directly to native Mindustry op instructions (M5).
+# Note: Mindustry trig ops (sin, cos, angle) operate in DEGREES natively.
+MATH_FUNC_ARITIES: dict[str, tuple[int, ...]] = {
+    "floor": (1,),
+    "ceil": (1,),
+    "sqrt": (1,),
+    "sin": (1,),
+    "cos": (1,),
+    "atan2": (2,),
+    "hypot": (2,),
+    "log": (1, 2),
+    "log10": (1,),
+}
+
+MATH_SUPPORTED_FUNCS: frozenset[str] = frozenset(MATH_FUNC_ARITIES.keys())
+
+MATH_CONSTANTS: dict[str, float] = {
+    "pi": math.pi,
+    "e": math.e,
+    "tau": math.tau,
+}
 
 CONTENT_COLLECTION_NAMES: tuple[str, ...] = (
     "items",
@@ -343,6 +366,9 @@ class ValidatedModuleMetadata:
     beta_module_aliases: set[str] = field(default_factory=lambda: {"beta"})
     content_module_aliases: set[str] = field(default_factory=set)
     content_collection_aliases: dict[str, str] = field(default_factory=dict)
+    math_module_aliases: set[str] = field(default_factory=set)
+    math_func_aliases: dict[str, str] = field(default_factory=dict)
+    math_const_aliases: dict[str, str] = field(default_factory=dict)
 
 
 def scan_module_imports(
@@ -355,11 +381,14 @@ def scan_module_imports(
     beta_module_aliases: set[str],
     content_module_aliases: set[str],
     content_collection_aliases: dict[str, str],
+    math_module_aliases: set[str] | None = None,
+    math_func_aliases: dict[str, str] | None = None,
+    math_const_aliases: dict[str, str] | None = None,
     module_classes: set[ast.ClassDef] | None = None,
     module_functions: set[ast.FunctionDef] | None = None,
     defined_functions: set[str] | None = None,
 ) -> None:
-    """Scan top-level module statements for Array/content imports and optional class/func definitions."""
+    """Scan top-level module statements for Array/content/math imports and optional class/func definitions."""
     for stmt in body:
         stmt_type = type(stmt)
         if stmt_type is ast.ClassDef:
@@ -376,8 +405,25 @@ def scan_module_imports(
                     beta_module_aliases.add(alias.asname or "beta")
                 elif alias.name in ("mlog.content", "src.mlog.content"):
                     content_module_aliases.add(alias.asname or "content")
+                elif alias.name == "math" and math_module_aliases is not None:
+                    math_module_aliases.add(alias.asname or "math")
         elif stmt_type is ast.ImportFrom:
-            if stmt.module in ("mlog.content", "src.mlog.content", "content"):
+            if stmt.module == "math":
+                for alias in stmt.names:
+                    imported = alias.name
+                    target = alias.asname or alias.name
+                    if imported == "*":
+                        if math_func_aliases is not None:
+                            for fname in MATH_SUPPORTED_FUNCS:
+                                math_func_aliases[fname] = fname
+                        if math_const_aliases is not None:
+                            for cname in MATH_CONSTANTS:
+                                math_const_aliases[cname] = cname
+                    elif imported in MATH_SUPPORTED_FUNCS and math_func_aliases is not None:
+                        math_func_aliases[target] = imported
+                    elif imported in MATH_CONSTANTS and math_const_aliases is not None:
+                        math_const_aliases[target] = imported
+            elif stmt.module in ("mlog.content", "src.mlog.content", "content"):
                 for alias in stmt.names:
                     imported = alias.name
                     target = alias.asname or alias.name
@@ -476,6 +522,9 @@ class ASTValidator(ast.NodeVisitor):
         self.beta_module_aliases: set[str] = {"beta"}
         self.content_module_aliases: set[str] = set()
         self.content_collection_aliases: dict[str, str] = {}
+        self.math_module_aliases: set[str] = set()
+        self.math_func_aliases: dict[str, str] = {}
+        self.math_const_aliases: dict[str, str] = {}
 
     def error(self, msg: str, node: ast.AST) -> NoReturn:
         loc = get_loc(node, self.filename)
@@ -493,6 +542,9 @@ class ASTValidator(ast.NodeVisitor):
             beta_module_aliases=self.beta_module_aliases,
             content_module_aliases=self.content_module_aliases,
             content_collection_aliases=self.content_collection_aliases,
+            math_module_aliases=self.math_module_aliases,
+            math_func_aliases=self.math_func_aliases,
+            math_const_aliases=self.math_const_aliases,
             module_classes=self._module_classes,
             module_functions=self._module_functions,
             defined_functions=self.defined_functions if self.allow_functions else None,
@@ -730,6 +782,8 @@ class ASTValidator(ast.NodeVisitor):
                 if alias.asname is not None and alias.asname != alias.name:
                     self.error(f"import aliasing ('as {alias.asname}') is not supported", node)
                 continue
+            if alias.name == "math":
+                continue
             if alias.name in ("mlog.beta", "src.mlog.beta"):
                 if alias.asname is not None and alias.asname not in ("beta", alias.name):
                     self.error(f"import aliasing ('as {alias.asname}') is not supported; use 'as beta' or direct import", node)
@@ -744,10 +798,25 @@ class ASTValidator(ast.NodeVisitor):
     def visit_ImportFrom(self, node: ast.ImportFrom):
         if node.module == "enum":
             for alias in node.names:
-                if alias.name not in ("IntEnum", "*"):
-                    self.error(f"cannot import name '{alias.name}' from 'enum': only 'IntEnum' is supported in MVP", node)
+                if alias.name not in ("IntEnum", "IntFlag", "auto", "*"):
+                    self.error(
+                        f"cannot import name '{alias.name}' from 'enum': only 'IntEnum', 'IntFlag', and 'auto' are supported",
+                        node,
+                    )
                 if alias.asname is not None and alias.asname != alias.name:
                     self.error(f"import aliasing ('as {alias.asname}') is not supported", node)
+            return
+
+        if node.module == "math":
+            allowed_math = MATH_SUPPORTED_FUNCS | set(MATH_CONSTANTS.keys())
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                if alias.name not in allowed_math:
+                    self.error(
+                        f"cannot import name '{alias.name}' from 'math': supported functions are {', '.join(sorted(MATH_SUPPORTED_FUNCS))}",
+                        node,
+                    )
             return
 
         if node.module == "typing":
@@ -822,6 +891,16 @@ class ASTValidator(ast.NodeVisitor):
             if ns_name in self.beta_module_aliases or ns_name == "beta":
                 if node.attr not in _BETA_EXPORTS:
                     self.error(f"unknown beta feature: 'beta.{node.attr}'", node)
+                return
+            if ns_name in self.math_module_aliases:
+                if node.attr not in MATH_SUPPORTED_FUNCS and node.attr not in MATH_CONSTANTS:
+                    matches = difflib.get_close_matches(node.attr, sorted(MATH_SUPPORTED_FUNCS | set(MATH_CONSTANTS.keys())), n=1)
+                    hint = f". Did you mean 'math.{matches[0]}'?" if matches else ""
+                    self.error(
+                        f"unsupported math attribute '{ns_name}.{node.attr}'{hint}: "
+                        f"supported functions are {', '.join(sorted(MATH_SUPPORTED_FUNCS))}",
+                        node,
+                    )
                 return
             if ns_name in ("mlog", "src.mlog") and (
                 node.attr in ("beta", "Array", "LocalArray", "BlockArray")
@@ -1042,6 +1121,10 @@ class ASTValidator(ast.NodeVisitor):
             self.error("assignment target must be a simple variable name, array index, or ulocate unpacking tuple", target)
         if isinstance(node.value, ast.JoinedStr):
             self.error("f-strings cannot be assigned to variables (Mindustry Logic only supports string formatting via the print buffer)", node.value)
+        if isinstance(target, ast.Name) and isinstance(node.value, ast.Tuple):
+            for elt in node.value.elts:
+                self._validate_expr(elt)
+            return
         self._validate_expr(node.value)
 
     def visit_AugAssign(self, node: ast.AugAssign):
@@ -1080,14 +1163,20 @@ class ASTValidator(ast.NodeVisitor):
     def visit_For(self, node: ast.For):
         if not isinstance(node.target, ast.Name):
             self.error("for loop target must be a simple variable name", node.target)
-        if not isinstance(node.iter, ast.Call) or not isinstance(node.iter.func, ast.Name) or node.iter.func.id != "range":
-            self.error("for loop only supports 'range(...)' as iterator", node.iter)
-        if len(node.iter.args) not in (1, 2, 3):
-            self.error("range() expects 1 to 3 arguments in for loop", node.iter)
-        if node.iter.keywords:
-            self.error("range() does not support keyword arguments", node.iter)
-        for arg in node.iter.args:
-            self._validate_expr(arg)
+        if isinstance(node.iter, ast.Call) and isinstance(node.iter.func, ast.Name) and node.iter.func.id == "range":
+            if len(node.iter.args) not in (1, 2, 3):
+                self.error("range() expects 1 to 3 arguments in for loop", node.iter)
+            if node.iter.keywords:
+                self.error("range() does not support keyword arguments", node.iter)
+            for arg in node.iter.args:
+                self._validate_expr(arg)
+        elif isinstance(node.iter, ast.Name):
+            self.visit_Name(node.iter)
+        elif isinstance(node.iter, ast.Tuple):
+            for elt in node.iter.elts:
+                self._validate_expr(elt)
+        else:
+            self.error("for loop only supports 'range(...)' or a constant tuple as iterator", node.iter)
         self._validate_stmts(node.body)
         if node.orelse:
             self._validate_stmts(node.orelse)
@@ -1157,6 +1246,22 @@ class ASTValidator(ast.NodeVisitor):
             return
 
         if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
+            if node.func.value.id in self.math_module_aliases:
+                self.visit_Attribute(node.func)
+                m_fn = node.func.attr
+                if m_fn not in MATH_FUNC_ARITIES:
+                    self.error(f"math.{m_fn} is a constant, not a callable function", node)
+                if node.keywords:
+                    self.error(f"keyword arguments are not supported in math.{m_fn}()", node.keywords[0])
+                allowed_arities = MATH_FUNC_ARITIES[m_fn]
+                if len(node.args) not in allowed_arities:
+                    expected = " or ".join(str(a) for a in allowed_arities)
+                    self.error(f"math.{m_fn}() expects {expected} argument(s), got {len(node.args)}", node)
+                for arg in node.args:
+                    if isinstance(arg, ast.JoinedStr):
+                        self.error(f"f-strings are not supported in 'math.{m_fn}()'; use print(f\"...\") instead", arg)
+                    self._validate_expr(arg)
+                return
             if node.func.value.id in _CALLABLE_NAMESPACES:
                 self.visit_Attribute(node.func)
                 for arg in node.args:
@@ -1205,6 +1310,37 @@ class ASTValidator(ast.NodeVisitor):
             if len(node.args) != 1 or node.keywords:
                 self.error("len() expects exactly 1 argument and no keyword arguments", node)
             self._validate_expr(node.args[0])
+            return
+        if func_name == "abs":
+            if len(node.args) != 1 or node.keywords:
+                self.error("abs() expects exactly 1 argument and no keyword arguments", node)
+            if isinstance(node.args[0], ast.JoinedStr):
+                self.error('f-strings are not supported in \'abs()\'; use print(f"...") instead', node.args[0])
+            self._validate_expr(node.args[0])
+            return
+        if func_name == "static_assert":
+            if len(node.args) not in (1, 2):
+                if not (len(node.args) == 1 and len(node.keywords) == 1 and node.keywords[0].arg == "msg"):
+                    self.error("static_assert() expects 1 or 2 arguments: static_assert(cond[, msg])", node)
+            elif node.keywords and not (len(node.args) == 1 and len(node.keywords) == 1 and node.keywords[0].arg == "msg"):
+                self.error("static_assert() only accepts optional keyword argument 'msg'", node.keywords[0])
+            for arg in node.args:
+                self._validate_expr(arg)
+            for kw in node.keywords:
+                self._validate_expr(kw.value)
+            return
+        if func_name in self.math_func_aliases:
+            m_fn = self.math_func_aliases[func_name]
+            if node.keywords:
+                self.error(f"keyword arguments are not supported in {func_name}()", node.keywords[0])
+            allowed_arities = MATH_FUNC_ARITIES[m_fn]
+            if len(node.args) not in allowed_arities:
+                expected = " or ".join(str(a) for a in allowed_arities)
+                self.error(f"{func_name}() expects {expected} argument(s), got {len(node.args)}", node)
+            for arg in node.args:
+                if isinstance(arg, ast.JoinedStr):
+                    self.error(f"f-strings are not supported in '{func_name}()'; use print(f\"...\") instead", arg)
+                self._validate_expr(arg)
             return
         if func_name not in ALLOWED_INTRINSICS:
             if self.allow_functions and func_name in self.defined_functions:
@@ -1343,6 +1479,9 @@ def parse_and_validate(
             beta_module_aliases=validator.beta_module_aliases,
             content_module_aliases=validator.content_module_aliases,
             content_collection_aliases=validator.content_collection_aliases,
+            math_module_aliases=validator.math_module_aliases,
+            math_func_aliases=validator.math_func_aliases,
+            math_const_aliases=validator.math_const_aliases,
         ),
     )
     return tree

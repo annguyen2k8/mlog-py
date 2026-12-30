@@ -244,9 +244,8 @@ for i in range(3):
     def test_for_non_range_iter_rejected(self):
         """Only range(...) is supported as for loop iterator."""
         cases = [
-            ("for i in [1, 2, 3]: pass", "for loop only supports 'range(...)' as iterator"),
-            ("for i in (1, 2): pass", "for loop only supports 'range(...)' as iterator"),
-            ("for i in get_items(): pass", "for loop only supports 'range(...)' as iterator"),
+            ("for i in [1, 2, 3]: pass", "for loop only supports 'range(...)' or a constant tuple as iterator"),
+            ("for i in get_items(): pass", "for loop only supports 'range(...)' or a constant tuple as iterator"),
             ("for i in range(): pass", "range() expects 1 to 3 arguments in for loop"),
             ("for i in range(1, 2, 3, 4): pass", "range() expects 1 to 3 arguments in for loop"),
             ("for i in range(10, step=2): pass", "range() does not support keyword arguments"),

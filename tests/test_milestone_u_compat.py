@@ -41,6 +41,7 @@ class TestMilestoneUSignaturesAndExports(unittest.TestCase):
                 "allow_functions",
                 "fold_constants",
                 "comments_to_print",
+                "defines",
             ],
         )
         self.assertIs(sig.parameters["optimize"].default, False)
@@ -48,6 +49,7 @@ class TestMilestoneUSignaturesAndExports(unittest.TestCase):
         self.assertIs(sig.parameters["allow_functions"].default, False)
         self.assertIs(sig.parameters["fold_constants"].default, True)
         self.assertIs(sig.parameters["comments_to_print"].default, False)
+        self.assertIsNone(sig.parameters["defines"].default)
         self.assertEqual(sig.parameters["filename"].default, "<stdin>")
         self.assertNotIn("PassThrough in Phase 1", mlog.compile_py.__doc__ or "")
 

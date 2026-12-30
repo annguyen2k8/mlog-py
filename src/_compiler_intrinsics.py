@@ -366,6 +366,12 @@ class _CompilerIntrinsicsMixin:
         is_string_literal: bool = False,
     ) -> str | RawValue:
         """Format an argument to a compiler intrinsic."""
+        if type(arg) is ast.Subscript:
+            const_elem = self._resolve_const_tuple_subscript(arg)
+            if const_elem is not None:
+                return self.format_intrinsic_arg(
+                    const_elem, is_ident=is_ident, is_string_literal=is_string_literal
+                )
         if type(arg) is ast.Constant:
             val = arg.value
             if type(val) is int or type(val) is float:
@@ -526,6 +532,75 @@ class _CompilerIntrinsicsMixin:
             return target_dest
         return token
 
+    def _compile_math_call(
+        self,
+        call: ast.Call,
+        math_fn: str,
+        loc: SourceLocation,
+        *,
+        target_dest: str | None = None,
+    ) -> str:
+        """Lower a verified Python ``math.*`` call directly to a native Mindustry ``op`` instruction.
+
+        Mindustry native degree convention:
+        - ``math.sin(deg)`` -> ``op sin dest deg`` (degrees)
+        - ``math.cos(deg)`` -> ``op cos dest deg`` (degrees)
+        - ``math.atan2(y, x)`` -> ``op angle dest x y`` (swapped to Mindustry ``(dx, dy)``, returns degrees ``[0, 360)``)
+        - ``math.hypot(x, y)`` -> ``op len dest x y``
+        - ``math.floor(x)`` / ``ceil(x)`` / ``sqrt(x)`` / ``log(x)`` / ``log10(x)`` -> 1-arg ``op``
+        - ``math.log(x, base)`` -> ``op logn dest x base``
+        """
+        if call.keywords:
+            self.error(f"keyword arguments are not supported in math.{math_fn}()", call.keywords[0])
+        args = call.args
+        dest = target_dest if target_dest is not None else self.new_temp(loc)
+
+        unary_ops = {
+            "floor": "floor",
+            "ceil": "ceil",
+            "sqrt": "sqrt",
+            "sin": "sin",
+            "cos": "cos",
+            "log10": "log10",
+        }
+        if math_fn in unary_ops:
+            if len(args) != 1:
+                self.error(f"math.{math_fn}() expects 1 argument, got {len(args)}", call)
+            a = self.compile_expr(args[0])
+            self.instructions.append(IROp(op=unary_ops[math_fn], dest=dest, a=a, b="0", loc=loc))
+            return dest
+
+        if math_fn == "log":
+            if len(args) == 1:
+                a = self.compile_expr(args[0])
+                self.instructions.append(IROp(op="log", dest=dest, a=a, b="0", loc=loc))
+                return dest
+            if len(args) == 2:
+                a = self.compile_expr(args[0])
+                b = self.compile_expr(args[1])
+                self.instructions.append(IROp(op="logn", dest=dest, a=a, b=b, loc=loc))
+                return dest
+            self.error(f"math.log() expects 1 or 2 arguments, got {len(args)}", call)
+
+        if math_fn == "hypot":
+            if len(args) != 2:
+                self.error(f"math.hypot() expects 2 arguments, got {len(args)}", call)
+            x_val = self.compile_expr(args[0])
+            y_val = self.compile_expr(args[1])
+            self.instructions.append(IROp(op="len", dest=dest, a=x_val, b=y_val, loc=loc))
+            return dest
+
+        if math_fn == "atan2":
+            if len(args) != 2:
+                self.error(f"math.atan2() expects 2 arguments (y, x), got {len(args)}", call)
+            # Evaluate in Python left-to-right order (y, then x), then emit Mindustry `op angle dest dx dy`.
+            y_val = self.compile_expr(args[0])
+            x_val = self.compile_expr(args[1])
+            self.instructions.append(IROp(op="angle", dest=dest, a=x_val, b=y_val, loc=loc))
+            return dest
+
+        self.error(f"unsupported math function: 'math.{math_fn}'", call)
+
     def compile_call(
         self,
         call: ast.Call,
@@ -616,6 +691,10 @@ class _CompilerIntrinsicsMixin:
                 self.error(f"'{arr_name}' is not an Array or LocalArray", call)
             if type(func_node.value) is ast.Name:
                 ns_name = func_node.value.id
+                if ns_name in self.math_module_aliases:
+                    return self._compile_math_call(
+                        call, func_node.attr, self.loc(call), target_dest=target_dest
+                    )
                 ns_handler = _NAMESPACE_METHOD_MAP.get(ns_name)
                 if ns_handler is not None:
                     if self._current_param_names and ns_name in self._current_param_names:
@@ -703,6 +782,29 @@ class _CompilerIntrinsicsMixin:
                 return dest
             return "0"
 
+
+        if func_name == "abs":
+            self.validate_no_keywords(call, "abs")
+            if len(args) != 1:
+                self.error(f"abs() expects 1 argument, got {len(args)}", call)
+            a = self.compile_expr(args[0])
+            dest = target_dest if target_dest is not None else self.new_temp(loc)
+            self.instructions.append(IROp(op="abs", dest=dest, a=a, b="0", loc=loc))
+            return dest
+
+        if func_name == "static_assert":
+            if not is_statement or target_dest is not None:
+                self.error(
+                    "static_assert() is a compile-time statement and does not return a value",
+                    call,
+                )
+            self._compile_static_assert(call)
+            return "0"
+
+        if func_name in self.math_func_aliases:
+            return self._compile_math_call(
+                call, self.math_func_aliases[func_name], loc, target_dest=target_dest
+            )
 
         if func_name in _CORE_INTRINSIC_NAMES:
             return self._compile_core_intrinsic(

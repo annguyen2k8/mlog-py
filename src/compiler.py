@@ -1,10 +1,11 @@
 """Compiler: lowers validated Python AST to intermediate representation (IR)."""
 
 import ast
+import copy
 import difflib
 import math
 from collections.abc import Callable
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from ._compiler_arrays import (
     _is_block_array_constructor,
@@ -53,7 +54,7 @@ from .arrays import (
     BLOCK_ARRAY_LOGIC_ID_LOOKUP,
     NON_NUMERIC_AUGASSIGN_DTYPES,
 )
-from .constants import NamedConstantRegistry
+from .constants import DefineValue, NamedConstantRegistry, validate_defines
 from .content import ContentDef, ContentType
 from .errors import CompileError, SourceLocation
 from .ir import IRJump, IRLabel, IRNode, IROp, IRRaw, IRSet
@@ -62,6 +63,7 @@ from .mlog_registry import (
     ENUM_CLASS_TO_REGISTRY,
 )
 from .parser import (
+    MATH_CONSTANTS,
     get_loc,
     parse_and_validate,
     resolve_content_attr_chain,
@@ -115,21 +117,26 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
         allow_functions: bool = False,
         fold_constants: bool = True,
         comments_to_print: bool = False,
+        defines: dict[str, Any] | None = None,
     ):
         self.filename = filename
         self.allow_functions = allow_functions
         self.fold_constants = fold_constants
         self.comments_to_print = comments_to_print
+        self._defines: dict[str, DefineValue] = validate_defines(defines, filename=filename)
         self.instructions: list[IRNode] = []
 
         self._temp_counter = 0
         self._label_counter = 0
         self._loop_stack: list[tuple[str, str]] = []  # (start_label, end_label)
+        self._control_depth = 0
         self.functions: dict = {}  # name -> ast.FunctionDef
         self._current_function: str | None = None
         self._current_param_names: set[str] = set()
         self.allocator = MemoryBlockAllocator()
         self._pre_allocated_arrays: set[str] = set()
+        self._const_tuples: dict[str, tuple[ast.expr, ...]] = {}
+        self._pre_allocated_const_tuples: set[str] = set()
         self.constant_registry = NamedConstantRegistry()
         self.beta_array_symbols: set[str] = set()
         self.beta_local_array_symbols: set[str] = set()
@@ -138,6 +145,9 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
         self.beta_module_aliases: set[str] = {"beta"}
         self.content_module_aliases: set[str] = set()
         self.content_collection_aliases: dict = {}
+        self.math_module_aliases: set[str] = set()
+        self.math_func_aliases: dict[str, str] = {}
+        self.math_const_aliases: dict[str, str] = {}
 
     def _array_constructor_kind(self, func_node: ast.AST) -> str | None:
         """Return 'beta' (unified Array), 'local', 'block', or None if func_node is not an Array constructor."""
@@ -425,6 +435,24 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
             expr_id = expr.id
             if expr_id in self.allocator.arrays:
                 self.error(f"cannot use Array '{expr_id}' directly in an expression; use element indexing '{expr_id}[i]'", expr)
+            if expr_id in self._const_tuples:
+                self.error(
+                    f"cannot use constant tuple '{expr_id}' directly as a runtime value; "
+                    f"index an element '{expr_id}[k]' or iterate with 'for x in {expr_id}:'",
+                    expr,
+                )
+            if expr_id in self._defines and expr_id not in self._current_param_names:
+                val_str = self.format_constant(self._defines[expr_id], self.loc(expr), error_node=expr)
+                if target_dest is not None:
+                    self.instructions.append(IRSet(to=target_dest, from_=val_str, loc=self.loc(expr)))
+                    return target_dest
+                return val_str
+            if expr_id in self.math_const_aliases and expr_id not in self._current_param_names:
+                val_str = self.format_constant(MATH_CONSTANTS[self.math_const_aliases[expr_id]], self.loc(expr), error_node=expr)
+                if target_dest is not None:
+                    self.instructions.append(IRSet(to=target_dest, from_=val_str, loc=self.loc(expr)))
+                    return target_dest
+                return val_str
             name_str = self.format_name(expr_id, expr)
             if target_dest is not None:
                 self.instructions.append(IRSet(to=target_dest, from_=name_str, loc=self.loc(expr)))
@@ -665,7 +693,13 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                                     self.instructions.append(IRSet(to=target_dest, from_=size_str, loc=self.loc(expr)))
                                     return target_dest
                                 return size_str
-                        self.error("len() is only supported on Array objects", expr)
+                            elif arg_name in self._const_tuples:
+                                size_str = str(len(self._const_tuples[arg_name]))
+                                if target_dest is not None:
+                                    self.instructions.append(IRSet(to=target_dest, from_=size_str, loc=self.loc(expr)))
+                                    return target_dest
+                                return size_str
+                        self.error("len() is only supported on Array objects or constant tuples", expr)
             return self.compile_call(
                 expr, target_dest=target_dest, is_statement=is_statement
             )
@@ -674,6 +708,10 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
             if not isinstance(expr.value, ast.Name):
                 self.error("subscript indexing is only supported on simple array names", expr.value)
             arr_name = expr.value.id
+
+            const_elem = self._resolve_const_tuple_subscript(expr)
+            if const_elem is not None:
+                return self.compile_expr(const_elem, target_dest=target_dest, is_statement=is_statement)
 
             local_arr = self.allocator.get_local_array(arr_name)
             if local_arr is not None:
@@ -840,7 +878,12 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
         return dest
 
     def _resolve_content_def(self, node: ast.AST) -> ContentDef | None:
-        """Resolve an AST node to a static ContentDef if it is a content reference."""
+        """Resolve an AST node (including constant-tuple subscripts) to a static ContentDef."""
+        if isinstance(node, ast.Subscript):
+            elem = self._resolve_const_tuple_subscript(node)
+            if elem is not None:
+                return self._resolve_content_def(elem)
+            return None
         if not isinstance(node, ast.Attribute):
             return None
         resolved = resolve_content_attr_chain(
@@ -954,6 +997,8 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                 if cls_name in self.allocator.arrays:
                     return f'"{self.allocator.arrays[cls_name].dtype}"'
                 self.error(f"'{cls_name}' is not an Array or LocalArray", node)
+            if cls_name in self.math_module_aliases and node.attr in MATH_CONSTANTS:
+                return self.format_constant(MATH_CONSTANTS[node.attr], self.loc(node))
             if cls_name == "Vars":
                 token = BUILTIN_VARIABLES_DATA.get(node.attr)
                 if token is None:
@@ -1255,6 +1300,8 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
             if not isinstance(target.value, ast.Name):
                 self.error("subscript assignment is only supported on simple array names", target.value)
             arr_name = target.value.id
+            if arr_name in self._const_tuples:
+                self.error(f"cannot modify read-only constant tuple '{arr_name}'", target)
 
             local_arr = self.allocator.get_local_array(arr_name)
             if local_arr is not None:
@@ -1383,6 +1430,36 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
         assert type(target) is ast.Name
         target_name = target.id
         val_node = node.value
+
+        # Compile-time -D/--define flag override handling
+        if target_name in self._defines and target_name not in self._current_param_names:
+            if (
+                self._current_function is None
+                and not self._loop_stack
+                and self._control_depth == 0
+                and _extract_const_val(val_node)[0]
+            ):
+                # Module-level constant default overridden by -D KEY=VAL (0 runtime instructions)
+                return
+            self.error(
+                f"cannot reassign compile-time flag '{target_name}' defined via -D/--define",
+                target,
+            )
+
+        # Constant tuple (ConstTable) declaration: NAME = (e0, e1, ...)
+        if isinstance(val_node, ast.Tuple):
+            if target_name in self.allocator.arrays or target_name in self.allocator.local_arrays:
+                self.error(f"cannot reassign Array variable '{target_name}'", target)
+            if target_name in self._const_tuples:
+                if target_name in self._pre_allocated_const_tuples and self._current_function is None:
+                    return
+                self.error(f"cannot reassign constant tuple '{target_name}'", target)
+            resolved_elts = tuple(self._validate_const_tuple_element(elt) for elt in val_node.elts)
+            self._const_tuples[target_name] = resolved_elts
+            return
+
+        if target_name in self._const_tuples:
+            self.error(f"cannot reassign constant tuple '{target_name}'", target)
 
         # Check if value is an Array / LocalArray / BlockArray declaration
         if type(val_node) is ast.Call:
@@ -1529,6 +1606,8 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
             if not isinstance(target.value, ast.Name):
                 self.error("subscript augmented assignment is only supported on simple array names", target.value)
             arr_name = target.value.id
+            if arr_name in self._const_tuples:
+                self.error(f"cannot modify read-only constant tuple '{arr_name}'", target)
 
             local_arr = self.allocator.get_local_array(arr_name)
             if local_arr is not None:
@@ -1699,8 +1778,15 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
             self.error("augmented assignment target must be a simple variable name or array index (unpacking not supported)", target)
 
         target_name = target.id
-        if target_name in self.allocator.arrays:
+        if target_name in self.allocator.arrays or target_name in self.allocator.local_arrays:
             self.error(f"cannot perform augmented assignment on Array variable '{target_name}'", target)
+        if target_name in self._const_tuples:
+            self.error(f"cannot perform augmented assignment on constant tuple '{target_name}'", target)
+        if target_name in self._defines and target_name not in self._current_param_names:
+            self.error(
+                f"cannot mutate compile-time flag '{target_name}' defined via -D/--define",
+                target,
+            )
 
         # Bitwise operator checks on literal operands
         if op_cls in BITWISE_BIN_OPS:
@@ -2189,22 +2275,26 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
 
         # Compile body
         body_start_idx = len(self.instructions)
-        for stmt in node.body:
-            self.compile_stmt(stmt)
-        body_end_idx = len(self.instructions)
-
-        if has_else:
-            # Skip the else branch upon completing body unless body always terminates
-            if not self._ir_range_always_terminates(body_start_idx, body_end_idx):
-                self.instructions.append(
-                    IRJump(target=end_label, cond="always", a="0", b="0", loc=loc)
-                )
-            self.instructions.append(IRLabel(name=else_label, loc=loc))
-            for stmt in node.orelse:
+        self._control_depth += 1
+        try:
+            for stmt in node.body:
                 self.compile_stmt(stmt)
-            self.instructions.append(IRLabel(name=end_label, loc=loc))
-        else:
-            self.instructions.append(IRLabel(name=else_label, loc=loc))
+            body_end_idx = len(self.instructions)
+
+            if has_else:
+                # Skip the else branch upon completing body unless body always terminates
+                if not self._ir_range_always_terminates(body_start_idx, body_end_idx):
+                    self.instructions.append(
+                        IRJump(target=end_label, cond="always", a="0", b="0", loc=loc)
+                    )
+                self.instructions.append(IRLabel(name=else_label, loc=loc))
+                for stmt in node.orelse:
+                    self.compile_stmt(stmt)
+                self.instructions.append(IRLabel(name=end_label, loc=loc))
+            else:
+                self.instructions.append(IRLabel(name=else_label, loc=loc))
+        finally:
+            self._control_depth -= 1
 
     def _pure_expr_cost(self, node: ast.expr) -> int | None:
         """Estimate instruction count of a pure, side-effect-free expression.
@@ -2444,18 +2534,349 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
             guaranteed_entry=False,
         )
 
-    def compile_for(self, node: ast.For):
-        """Compile a for loop (e.g. for i in range(...): ...).
+    def _validate_const_tuple_element(self, elt: ast.expr) -> ast.expr:
+        """Validate and resolve a single element of a compile-time constant tuple."""
+        if isinstance(elt, ast.Subscript):
+            resolved = self._resolve_const_tuple_subscript(elt)
+            if resolved is not None:
+                return resolved
+            self.error(
+                "constant tuple elements must be compile-time constants (literals, content tokens, enums, or Vars)",
+                elt,
+            )
+        if _extract_const_val(elt)[0]:
+            return elt
+        if isinstance(elt, ast.Name):
+            if elt.id == "null":
+                return ast.Constant(value=None)
+            if elt.id in self._defines and elt.id not in self._current_param_names:
+                return _make_const_node(self._defines[elt.id], elt)
+            if elt.id in self.math_const_aliases and elt.id not in self._current_param_names:
+                return _make_const_node(MATH_CONSTANTS[self.math_const_aliases[elt.id]], elt)
+            self.error(
+                f"constant tuple element '{elt.id}' must be a compile-time constant "
+                "(literals, content tokens, enums, or Vars)",
+                elt,
+            )
+        if isinstance(elt, ast.Attribute):
+            resolved_content = resolve_content_attr_chain(
+                elt,
+                self.content_module_aliases,
+                self.content_collection_aliases,
+                self.filename,
+            )
+            if resolved_content is not None:
+                rkind, _cname, cdef, prop_name = resolved_content
+                if rkind == "def" and cdef is not None:
+                    if cdef.mlog_token is None:
+                        self.error(
+                            f"content '{cdef.name}' ({cdef.content_type.value}) has no mlog_token and cannot be used in a constant tuple",
+                            elt,
+                        )
+                    return elt
+                if rkind == "prop" and cdef is not None and prop_name is not None:
+                    val = getattr(cdef, prop_name)
+                    return _make_const_node(val, elt)
+            if isinstance(elt.value, ast.Name):
+                ns = elt.value.id
+                if ns == "Vars" and elt.attr in BUILTIN_VARIABLES_DATA:
+                    return elt
+                if ns in ENUM_CLASS_TO_REGISTRY:
+                    return elt
+                if self.constant_registry.has_namespace(ns):
+                    eval_v = self.constant_registry.get_value(ns, elt.attr)
+                    if eval_v is not None:
+                        return _make_const_node(eval_v, elt)
+                if ns in self.math_module_aliases and elt.attr in MATH_CONSTANTS:
+                    return _make_const_node(MATH_CONSTANTS[elt.attr], elt)
+            self.error(
+                "constant tuple elements must be compile-time constants (literals, content tokens, enums, or Vars)",
+                elt,
+            )
+        if (
+            isinstance(elt, ast.Call)
+            and isinstance(elt.func, ast.Name)
+            and elt.func.id == "raw"
+            and len(elt.args) == 1
+            and not elt.keywords
+            and isinstance(elt.args[0], ast.Constant)
+            and isinstance(elt.args[0].value, str)
+        ):
+            return elt
+        self.error(
+            "constant tuple elements must be compile-time constants (literals, content tokens, enums, or Vars)",
+            elt,
+        )
 
-        Supports range(stop), range(start, stop), range(start, stop, step).
-        Step can be positive, negative, or a dynamic expression.
-        Uses pure post-test codegen when static bounds guarantee >= 1 iteration,
-        and guarded post-test rotation otherwise to eliminate the unconditional
-        backward jump. Continue statements target the latch so the step update
-        always runs before the next condition check.
-        """
+    def _resolve_const_tuple_subscript(self, node: ast.Subscript) -> ast.expr | None:
+        """If ``node`` indexes a declared constant tuple, resolve and return its element AST."""
+        if not isinstance(node.value, ast.Name):
+            return None
+        tname = node.value.id
+        if tname not in self._const_tuples:
+            return None
+        elts = self._const_tuples[tname]
+        if _is_literal_float(node.slice):
+            self.error("constant tuple index must be an integer, got float literal", node.slice)
+        if isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str):
+            self.error("constant tuple index must be an integer, got string literal", node.slice)
+        if isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, bool):
+            self.error("constant tuple index must be an integer, got boolean literal", node.slice)
+        idx = _get_literal_int(node.slice)
+        if idx is None:
+            self.error(
+                f"constant tuple '{tname}' only supports compile-time constant indexing "
+                "(use BlockArray for dynamic indexing)",
+                node.slice,
+            )
+        norm_idx = idx + len(elts) if idx < 0 else idx
+        if norm_idx < 0 or norm_idx >= len(elts):
+            self.error(
+                f"constant tuple index out of bounds: index {idx} is outside valid range [0, {len(elts)}) for '{tname}'",
+                node.slice,
+            )
+        return copy.deepcopy(elts[norm_idx])
+
+    def _stmts_assign_to(self, stmts: list[ast.stmt], var_name: str) -> bool:
+        """Return True if any statement in ``stmts`` writes directly to ``var_name``."""
+        for stmt in stmts:
+            for sub in ast.walk(stmt):
+                if isinstance(sub, ast.Assign):
+                    for tgt in sub.targets:
+                        if isinstance(tgt, ast.Name) and tgt.id == var_name:
+                            return True
+                        if isinstance(tgt, (ast.Tuple, ast.List)):
+                            for e in tgt.elts:
+                                if isinstance(e, ast.Name) and e.id == var_name:
+                                    return True
+                elif isinstance(sub, ast.AugAssign) and isinstance(sub.target, ast.Name) and sub.target.id == var_name:
+                    return True
+        return False
+
+    def _substitute_unrolled_var(
+        self,
+        stmts: list[ast.stmt],
+        var_name: str,
+        replacement: ast.expr,
+    ) -> list[ast.stmt]:
+        """Clone ``stmts`` substituting reads of ``var_name`` with ``replacement``."""
+
+        class _Sub(ast.NodeTransformer):
+            def visit_Name(self, n: ast.Name) -> ast.AST:
+                if n.id == var_name and isinstance(n.ctx, ast.Load):
+                    rep = copy.deepcopy(replacement)
+                    ast.copy_location(rep, n)
+                    return rep
+                return n
+
+            def visit_For(self, n: ast.For) -> ast.AST:
+                n.iter = self.visit(n.iter)  # type: ignore[assignment]
+                if isinstance(n.target, ast.Name) and n.target.id == var_name:
+                    return n
+                n.body = [self.visit(s) for s in n.body]  # type: ignore[misc]
+                n.orelse = [self.visit(s) for s in n.orelse]  # type: ignore[misc]
+                return n
+
+        cloned = [copy.deepcopy(s) for s in stmts]
+        substituted: list[ast.stmt] = [_Sub().visit(s) for s in cloned]  # type: ignore[misc]
+        if self.fold_constants:
+            folder = ConstantFolder(
+                self.filename,
+                constant_registry=self.constant_registry,
+                defines=self._defines,
+                math_module_aliases=self.math_module_aliases,
+                math_const_aliases=self.math_const_aliases,
+            )
+            folder._fold_stmts(substituted)
+        return substituted
+
+    def _eval_static_expr_node(self, expr: ast.expr) -> ast.expr:
+        """Reduce compile-time metadata (len, array attrs, const tuple indexing, content props) for static_assert."""
+
+        class _StaticReducer(ast.NodeTransformer):
+            def __init__(self, comp: "Compiler") -> None:
+                self.comp = comp
+
+            def visit_Call(self, node: ast.Call) -> ast.AST:
+                self.generic_visit(node)
+                if (
+                    isinstance(node.func, ast.Name)
+                    and node.func.id == "len"
+                    and len(node.args) == 1
+                    and not node.keywords
+                    and isinstance(node.args[0], ast.Name)
+                ):
+                    aname = node.args[0].id
+                    if aname in self.comp.allocator.arrays:
+                        return _make_const_node(self.comp.allocator.arrays[aname].size, node)
+                    if aname in self.comp.allocator.local_arrays:
+                        return _make_const_node(self.comp.allocator.local_arrays[aname].size, node)
+                    if aname in self.comp._const_tuples:
+                        return _make_const_node(len(self.comp._const_tuples[aname]), node)
+                return node
+
+            def visit_Subscript(self, node: ast.Subscript) -> ast.AST:
+                self.generic_visit(node)
+                elem = self.comp._resolve_const_tuple_subscript(node)
+                if elem is not None:
+                    return self.visit(elem)
+                return node
+
+            def visit_Attribute(self, node: ast.Attribute) -> ast.AST:
+                resolved = resolve_content_attr_chain(
+                    node,
+                    self.comp.content_module_aliases,
+                    self.comp.content_collection_aliases,
+                    self.comp.filename,
+                )
+                if resolved is not None:
+                    rkind, _cname, cdef, prop_name = resolved
+                    if rkind == "prop" and cdef is not None and prop_name is not None:
+                        return _make_const_node(getattr(cdef, prop_name), node)
+                    if rkind == "def" and cdef is not None and cdef.mlog_token is not None:
+                        return _make_const_node(cdef.mlog_token, node)
+                if isinstance(node.value, ast.Name):
+                    cls_name = node.value.id
+                    if node.attr == "size":
+                        if cls_name in self.comp.allocator.local_arrays:
+                            return _make_const_node(self.comp.allocator.local_arrays[cls_name].size, node)
+                        if cls_name in self.comp.allocator.arrays:
+                            return _make_const_node(self.comp.allocator.arrays[cls_name].size, node)
+                    elif node.attr == "capacity":
+                        if cls_name in self.comp.allocator.local_arrays:
+                            return _make_const_node(self.comp.allocator.local_arrays[cls_name].size, node)
+                        if cls_name in self.comp.allocator.arrays:
+                            return _make_const_node(self.comp.allocator.arrays[cls_name].capacity, node)
+                    elif node.attr == "dtype":
+                        if cls_name in self.comp.allocator.local_arrays:
+                            return _make_const_node(self.comp.allocator.local_arrays[cls_name].dtype, node)
+                        if cls_name in self.comp.allocator.arrays:
+                            return _make_const_node(self.comp.allocator.arrays[cls_name].dtype, node)
+                    elif node.attr == "block" and cls_name in self.comp.allocator.arrays:
+                        return _make_const_node(self.comp.allocator.arrays[cls_name].block, node)
+                    elif cls_name in ENUM_CLASS_TO_REGISTRY:
+                        reg = ENUM_CLASS_TO_REGISTRY[cls_name]
+                        entry = reg.by_source_name.get(node.attr.upper())
+                        if entry is not None:
+                            return _make_const_node(entry.mlog_token, node)
+                self.generic_visit(node)
+                return node
+
+        reduced = _StaticReducer(self).visit(copy.deepcopy(expr))
+        folder = ConstantFolder(
+            self.filename,
+            constant_registry=self.constant_registry,
+            defines=self._defines,
+            math_module_aliases=self.math_module_aliases,
+            math_const_aliases=self.math_const_aliases,
+        )
+        return folder._fold_expr(reduced)  # type: ignore[arg-type]
+
+    def _compile_static_assert(self, call: ast.Call) -> None:
+        """Evaluate ``static_assert(cond[, msg])`` at compile time with zero runtime instructions."""
+        args = call.args
+        msg_node: ast.expr | None = None
+        if len(args) == 1 and not call.keywords:
+            cond_node = args[0]
+        elif len(args) == 2 and not call.keywords:
+            cond_node = args[0]
+            msg_node = args[1]
+        elif len(args) == 1 and len(call.keywords) == 1 and call.keywords[0].arg == "msg":
+            cond_node = args[0]
+            msg_node = call.keywords[0].value
+        else:
+            self.error("static_assert() expects 1 or 2 arguments: static_assert(cond[, msg])", call)
+
+        msg_text = ""
+        if msg_node is not None:
+            reduced_msg = self._eval_static_expr_node(msg_node)
+            ok_msg, msg_val = _extract_const_val(reduced_msg)
+            if not (ok_msg and isinstance(msg_val, str)):
+                self.error("static_assert() message must be a compile-time string constant", msg_node)
+            msg_text = msg_val
+
+        reduced_cond = self._eval_static_expr_node(cond_node)
+        ok_cond, cond_val = _extract_const_val(reduced_cond)
+        if not ok_cond:
+            self.error(
+                "static_assert() condition must be a compile-time constant expression",
+                cond_node,
+            )
+        if not bool(cond_val):
+            detail = f"static assertion failed: {msg_text}" if msg_text else "static assertion failed"
+            self.error(detail, call)
+
+    def _compile_unrolled_const_tuple_for(
+        self,
+        node: ast.For,
+        elements: tuple[ast.expr, ...],
+    ) -> None:
+        """Unroll ``for var in CONST_TUPLE:`` at compile time with zero register init cost."""
         loc = self.loc(node)
         assert isinstance(node.target, ast.Name)
+        raw_target = node.target.id
+
+        if not elements:
+            for stmt in node.orelse:
+                self.compile_stmt(stmt)
+            return
+
+        mutated = self._stmts_assign_to(node.body, raw_target)
+        formatted_target = self.format_name(raw_target, node.target) if mutated else raw_target
+
+        has_orelse = bool(node.orelse)
+        else_label = self.new_label("unroll_else") if has_orelse else ""
+        end_label = self.new_label("unroll_end")
+
+        last_idx = len(elements) - 1
+        for idx, elem_ast in enumerate(elements):
+            next_label = (
+                self.new_label("unroll_next")
+                if idx < last_idx
+                else (else_label if has_orelse else end_label)
+            )
+            if mutated:
+                self.compile_expr(elem_ast, target_dest=formatted_target)
+                iter_body = node.body
+            else:
+                iter_body = self._substitute_unrolled_var(node.body, raw_target, elem_ast)
+
+            self._loop_stack.append((next_label, end_label))
+            try:
+                for stmt in iter_body:
+                    self.compile_stmt(stmt)
+            finally:
+                self._loop_stack.pop()
+
+            if idx < last_idx:
+                self.instructions.append(IRLabel(name=next_label, loc=loc))
+
+        if has_orelse:
+            self.instructions.append(IRLabel(name=else_label, loc=loc))
+            for stmt in node.orelse:
+                self.compile_stmt(stmt)
+        self.instructions.append(IRLabel(name=end_label, loc=loc))
+
+    def compile_for(self, node: ast.For):
+        """Compile a for loop (either ``range(...)`` or unrolled constant tuple)."""
+        loc = self.loc(node)
+        assert isinstance(node.target, ast.Name)
+
+        if isinstance(node.iter, ast.Tuple):
+            elements = tuple(self._validate_const_tuple_element(elt) for elt in node.iter.elts)
+            self._compile_unrolled_const_tuple_for(node, elements)
+            return
+
+        if isinstance(node.iter, ast.Name):
+            if node.iter.id not in self._const_tuples:
+                self.error(
+                    f"for loop iterator '{node.iter.id}' is not a constant tuple "
+                    "(for loop only supports 'range(...)' or a constant tuple as iterator)",
+                    node.iter,
+                )
+            self._compile_unrolled_const_tuple_for(node, self._const_tuples[node.iter.id])
+            return
+
         target_name = self.format_name(node.target.id, node.target)
 
         # Parse range arguments
@@ -2613,6 +3034,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
         fn_name = node.name
         self._current_function = fn_name
         self._current_param_names = {arg.arg for arg in node.args.args}
+        saved_const_tuples = dict(self._const_tuples)
         fn_lbl = f"__fn_{fn_name}"
         self.instructions.append(IRLabel(name=fn_lbl, loc=self.loc(node)))
 
@@ -2629,6 +3051,7 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                     IRSet(to="@counter", from_=ret_var, loc=self.loc(node))
                 )
         finally:
+            self._const_tuples = saved_const_tuples
             self._current_function = None
             self._current_param_names = set()
 
@@ -2877,20 +3300,26 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
         self._temp_counter = 0
         self._label_counter = 0
         self._loop_stack.clear()
+        self._control_depth = 0
         self.functions.clear()
         self._current_function = None
         self._current_param_names.clear()
         self.allocator = MemoryBlockAllocator()
         self._pre_allocated_arrays.clear()
+        self._const_tuples.clear()
+        self._pre_allocated_const_tuples.clear()
 
         validated_meta = getattr(tree, "_validated_module_meta", None)
         if validated_meta is not None:
-            # Reuse ASTValidator's already-validated IntEnum registry and module import maps
+            # Reuse ASTValidator's already-validated IntEnum/IntFlag registry and module import maps
             self.constant_registry = NamedConstantRegistry()
             self.constant_registry._namespaces = {
                 k: dict(v) for k, v in validated_meta.constant_registry._namespaces.items()
             }
             self.constant_registry._locations = dict(validated_meta.constant_registry._locations)
+            self.constant_registry._intflag_namespaces = set(
+                validated_meta.constant_registry._intflag_namespaces
+            )
             self.beta_array_symbols = set(validated_meta.beta_array_symbols)
             self.beta_local_array_symbols = set(validated_meta.beta_local_array_symbols)
             self.beta_block_array_symbols = set(validated_meta.beta_block_array_symbols)
@@ -2898,6 +3327,9 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
             self.beta_module_aliases = set(validated_meta.beta_module_aliases)
             self.content_module_aliases = set(validated_meta.content_module_aliases)
             self.content_collection_aliases = dict(validated_meta.content_collection_aliases)
+            self.math_module_aliases = set(validated_meta.math_module_aliases)
+            self.math_func_aliases = dict(validated_meta.math_func_aliases)
+            self.math_const_aliases = dict(validated_meta.math_const_aliases)
         else:
             from .constants import extract_int_enums
             extract_int_enums(tree, self.filename, registry=self.constant_registry)
@@ -2908,6 +3340,9 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
             self.beta_module_aliases = {"beta"}
             self.content_module_aliases = set()
             self.content_collection_aliases = {}
+            self.math_module_aliases = set()
+            self.math_func_aliases = {}
+            self.math_const_aliases = {}
             scan_module_imports(
                 tree.body,
                 beta_array_symbols=self.beta_array_symbols,
@@ -2917,21 +3352,38 @@ class Compiler(_CompilerIntrinsicsMixin, _CompilerNamespacesMixin):
                 beta_module_aliases=self.beta_module_aliases,
                 content_module_aliases=self.content_module_aliases,
                 content_collection_aliases=self.content_collection_aliases,
+                math_module_aliases=self.math_module_aliases,
+                math_func_aliases=self.math_func_aliases,
+                math_const_aliases=self.math_const_aliases,
             )
 
         if self.fold_constants:
-            folded = fold_constants(tree, self.filename, constant_registry=self.constant_registry)
+            folded = fold_constants(
+                tree,
+                self.filename,
+                constant_registry=self.constant_registry,
+                defines=self._defines,
+                math_module_aliases=self.math_module_aliases,
+                math_const_aliases=self.math_const_aliases,
+            )
             assert isinstance(folded, ast.Module)
             tree = folded
 
-        # Pre-register top-level Array declarations so they are visible to functions and global statements
+        # Pre-register top-level Array and constant tuple declarations so they are visible to functions and global statements
         for stmt in tree.body:
             if type(stmt) is ast.Assign and len(stmt.targets) == 1 and type(stmt.targets[0]) is ast.Name:
+                target_name = stmt.targets[0].id
                 val = stmt.value
+                if type(val) is ast.Tuple:
+                    if target_name in self._const_tuples:
+                        self.error(f"cannot reassign constant tuple '{target_name}'", stmt.targets[0])
+                    resolved_elts = tuple(self._validate_const_tuple_element(elt) for elt in val.elts)
+                    self._const_tuples[target_name] = resolved_elts
+                    self._pre_allocated_const_tuples.add(target_name)
+                    continue
                 if type(val) is ast.Call:
                     ctor_kind = self._array_constructor_kind(val.func)
                     if ctor_kind is not None:
-                        target_name = stmt.targets[0].id
                         loc = self.loc(stmt)
                         if ctor_kind == "beta":
                             backend, params = _parse_beta_array_call(self, val, loc)
@@ -2985,9 +3437,15 @@ def compile_source_to_ir(
     filename: str = "<stdin>",
     allow_functions: bool = False,
     fold_constants: bool = True,
+    defines: dict[str, Any] | None = None,
 ) -> list[IRNode]:
     """Parse, validate, and compile Python source code into IR."""
     tree = parse_and_validate(source, filename, allow_functions=allow_functions)
-    compiler = Compiler(filename, allow_functions=allow_functions, fold_constants=fold_constants)
+    compiler = Compiler(
+        filename,
+        allow_functions=allow_functions,
+        fold_constants=fold_constants,
+        defines=defines,
+    )
     return compiler.compile(tree)
 

@@ -8,8 +8,8 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from enum import IntEnum
-from typing import Optional
+from enum import IntEnum, IntFlag, auto
+from typing import Any, Optional
 
 _cli_print = builtins.print
 
@@ -31,6 +31,7 @@ from .arrays import (
 )
 from .comments import transform_comments_to_print
 from .compiler import Compiler
+from .constants import DefineValue, parse_define_arg
 from .content_analyzer import (
     AnalysisOptions,
     CallEdge,
@@ -196,6 +197,12 @@ from .validator import MlogValidator, ValidationError, check_link_name_warnings
 null = None
 
 
+def static_assert(cond: Any, msg: str = "") -> None:
+    """Compile-time assertion in mlog-py (runtime equivalent checks ``bool(cond)``)."""
+    if not cond:
+        raise AssertionError(msg or "static assertion failed")
+
+
 def _get_version() -> str:
     """Resolve package version from pyproject.toml or packaging metadata."""
     try:
@@ -243,6 +250,7 @@ def compile_py(
     allow_functions: bool = False,
     fold_constants: bool = True,
     comments_to_print: bool = False,
+    defines: dict[str, DefineValue] | None = None,
 ) -> CompileResult:
     """Compile Python subset source code into canonical vanilla mlog.
 
@@ -254,6 +262,7 @@ def compile_py(
         allow_functions: Allow user-defined function definitions and calls.
         fold_constants: Enable compile-time constant folding (default: True).
         comments_to_print: Convert Python comments into Mindustry 'print' instructions.
+        defines: Optional compile-time constant definitions (equivalent to CLI ``-D KEY=VAL``).
 
     Returns:
         CompileResult containing the emitted mlog, IR instructions, and label table.
@@ -272,6 +281,7 @@ def compile_py(
         allow_functions=allow_functions,
         fold_constants=fold_constants,
         comments_to_print=is_comments_to_print,
+        defines=defines,
     )
     ir = compiler.compile(tree)
 
@@ -358,6 +368,17 @@ def _cli_compile_once(
     optimize_flag = getattr(args, "optimize", False)
     show_source = getattr(args, "show_source", False)
     show_stats = getattr(args, "stats", False)
+    raw_defines = getattr(args, "defines", None) or []
+    defines_map: dict[str, DefineValue] | None = None
+    if raw_defines:
+        defines_map = {}
+        for spec in raw_defines:
+            try:
+                dkey, dval = parse_define_arg(spec)
+            except ValueError as exc:
+                _cli_print(f"Error: {exc}", file=sys.stderr)
+                return 1
+            defines_map[dkey] = dval
 
     try:
         result = compile_py(
@@ -368,6 +389,7 @@ def _cli_compile_once(
             allow_functions=not args.no_functions,
             fold_constants=not getattr(args, "no_fold_constants", False),
             comments_to_print=getattr(args, "comments_to_print", False),
+            defines=defines_map,
         )
     except CompileError as e:
         rendered = e.format_snippet(source) if show_source else str(e)
@@ -454,6 +476,7 @@ def _cli_compile_once(
                     allow_functions=not args.no_functions,
                     fold_constants=not getattr(args, "no_fold_constants", False),
                     comments_to_print=getattr(args, "comments_to_print", False),
+                    defines=defines_map,
                 )
                 unopt_count = sum(1 for ln in unopt_res.mlog.splitlines() if ln.strip())
             except (CompileError, ValidationError):
@@ -1018,6 +1041,15 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         "--show-source",
         action="store_true",
         help="Include source code snippet with caret pointer on CompileError",
+    )
+    compile_p.add_argument(
+        "-D",
+        "--define",
+        dest="defines",
+        action="append",
+        default=None,
+        metavar="KEY=VAL",
+        help="Define a compile-time constant for constant folding and dead-branch pruning (e.g. -D DEBUG=0, -D LIMIT=16)",
     )
     compile_p.add_argument(
         "--watch",

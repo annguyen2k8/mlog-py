@@ -353,7 +353,7 @@ class TestRegistryAndEnums(unittest.TestCase):
         self.assertIn("unsupported Python feature: import statement", str(ctx.exception))
 
     def test_non_mlog_import_from_rejected(self):
-        source = "from math import sin\nx = 1"
+        source = "from json import loads\nx = 1"
         with self.assertRaises(CompileError) as ctx:
             compile_py(source, filename="test.py")
         self.assertIn("unsupported Python feature: from ... import statement", str(ctx.exception))
