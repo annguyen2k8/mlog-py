@@ -1,8 +1,8 @@
 # mlog-py Development Roadmap (`v0.13.0` → `v1.0.0`)
 
-- **Baseline Release**: `v0.12.0` (Mindustry v8 `v160.9`, `53/53` opcodes, `2,356/2,356` verified tests)
-- **Last Updated**: 2026-12-30
-- **Planning Structure**: Two-tier roadmap — milestone-level execution plan for **`v0.13.0`**, and strategic milestone framing for **`v0.14.0` → `v1.0.0`**.
+- **Baseline Release**: `v0.13.0` (Mindustry v8 `v160.9`, `53/53` opcodes, `2,432/2,432` verified tests; M1–M8 shipped)
+- **Last Updated**: 2027-01-02
+- **Planning Structure**: Two-tier roadmap — completed execution log for **`v0.13.0`**, and strategic milestone framing for **`v0.14.0` → `v1.0.0`**.
 
 ---
 
@@ -23,7 +23,7 @@ Every milestone in this roadmap adheres strictly to these project invariants:
 
 ---
 
-## 2. `v0.13.0` — Engineering Foundation, In-Game Typed Arrays & Ecosystem
+## 2. `v0.13.0` (Shipped) — Engineering Foundation, In-Game Typed Arrays & Ecosystem
 
 `v0.13.0` follows a balanced three-beat structure: pay down the core engineering backlog first, deliver hardware-honest in-game typed arrays and lightweight zero-overhead DSL ergonomics, and ship high-leverage Mindustry CLI/ecosystem tooling.
 
@@ -121,26 +121,34 @@ Every milestone in this roadmap adheres strictly to these project invariants:
 ## 3. Strategic Framing (`v0.14.0` → `v1.0.0`)
 
 ### `v0.14.0` — Multi-File Compiler, Advanced 0-Heap Structures, Decompiler Sync & Next-Gen `-O` Optimizer
-- **Compiler ↔ Decompiler Synchronization & Round-Trip Hardening**:
-  - **Function ABI & CFG Recovery Hardening**: bound `FunctionAnalyzer` backward parameter absorption to the current CFG basic block (preventing merge-point hoisting out of `if` branches), remove the hardcoded 10-instruction lookback limit (`> 9` parameters), stop promoting write-only globals into parameters, recover direct-to-param `op` / nested call arguments (`f(a + 1)`, `f(g(a))`), and handle `-O`-propagated `__retval_<fn>` return captures without leaking internal registers.
+- **Decompiler Correctness, Symbolic Labels & Compiler ↔ Decompiler Synchronization (P0/P1)**:
+  - **Indirect `@counter` Terminator & Round-Trip Address-Shift Fix (P0)**: treat `@counter` writes (`set @counter ...`, `op ... @counter ...`) as non-fallthrough indirect terminators in `MlogInstruction` and `CFGBuilder` so subroutine returns never fall through into adjacent call sites or get misclassified as `while True:` loops whose latch jump is elided by `_ir_range_always_terminates`; extend `_has_unsafe_address_shift` guards accordingly.
+  - **Vanilla Symbolic Label Support (P0)**: add shared two-pass Mindustry label resolution (`label:` definitions occupying 0 instruction slots, `jump <label> ...`, duplicate/undefined label diagnostics) across `mlog/decompiler/parser.py`, `mlog/validator.py`, and `mlog/checker.py`.
+  - **Function ABI & CFG Recovery Hardening**: recognize Mindustry's relative-counter subroutine call idiom (`op add <ret> @counter <offset>; jump <fn> always 0 0` paired with `set @counter <ret>`), bound `FunctionAnalyzer` backward parameter absorption to the current CFG basic block (preventing merge-point hoisting out of `if` branches), remove the hardcoded 10-instruction lookback limit (`> 9` parameters), stop promoting write-only globals into parameters, recover direct-to-param `op` / nested call arguments (`f(a + 1)`, `f(g(a))`), and handle `-O`-propagated `__retval_<fn>` return captures without leaking internal registers.
   - **Semantic Argument, Bare `@`-Token & Python 3.11 Fidelity**: extend ADR-004's `raw("@...")` contract to all `is_ident=False` intrinsic value slots (`print`, `localeprint`, `write`, `draw`, `ucontrol`, `setrate`, `unpackcolor`, `setprop`, `effect`, `playmusic`, `setrule`, `playsound`, etc. — preserving `v0.13.0` `ConstTable` content tokens), scope `_PARAM_ROLE_MAP` by opcode (`ubind`, `status`, `weathersense`, `weatherset`, `spawn`, `explosion`, `getflag`, `setflag`, `ucontrol build`), guard `draw.print` alignment detection against `defined_variables`, preserve runtime variable operands in `playsound`/`clientdata`, fix `select` truthiness on `""`, and ensure `FormattedStringExpr` emits strictly Python 3.11-compatible f-strings (no PEP 701 nested quotes/backslashes).
   - **SSOT Registry & Content Resolver Parity**: update `extract_liquids()` in `mlog/extract_registry.py` to include `CellLiquid` (`@neoplasm`, fixing `content_aware=True` crashes), add `message.mission` to compiler namespace method sets, eliminate unused legacy `Items`/`Liquids`/`Units` imports under `content_aware=True`, and sync `content_resolver.py` (`localeprint`, `draw.image`, `effect`, `setrule`, `weathersense`) and `dsl_symbols.py` (`REG_ALIGN` SSOT + IR-level symbol checks).
-  - **Round-Trip Coverage & Idiomatic Sync**: add pure-Python + JVM `v160.9` round-trip tests for `v0.13.0` M4/M5 features (`LocalArray`, `BlockArray[T]`, `IntFlag`, `ConstTable`, `math.*`, `-D`) and `allow_functions=True` + `optimize=True`; evaluate idiomatic `abs(x)` recovery, `raw("@...")` purity in `select`, and non-canonical padding preservation.
+  - **Large-Program Round-Trip Corpus & Idiomatic Sync**: add pure-Python + JVM `v160.9` round-trip regression tests for `v0.13.0` M4/M5 features (`LocalArray`, `BlockArray[T]`, `IntFlag`, `ConstTable`, `math.*`, `-D`), `allow_functions=True` + `optimize=True`, and real-world 750–950-instruction programs (symbolic labels, `@counter` subroutines, non-canonical `draw clear`/`stroke` padding, tight 1,000-instruction budgets); evaluate idiomatic `abs(x)` recovery, `raw("@...")` purity in `select`, and non-canonical padding preservation.
 - **Static Module Bundler**: compile-time `from helper import fn` across local project `.py` files with deterministic name mangling (`__mod_fn`), automatic dead-function stripping, and compile-time rejection of circular/dynamic imports.
 - **Advanced 0-Heap Data Structures & DSL**:
   - **Compile-Time `Struct` / `@dataclass`**: flattened scalar registers for local instances (`p_x`, `p_y`) and strided `BlockArray[Struct]` memory layout (`base + i * stride + field_offset`) enabling type-safe Shared Memory IPC.
   - **`BitSet` / `BitArray`**: compact bit-packed boolean arrays (`32–48` flags per slot) over registers or memory blocks.
+  - **Zero-Overhead Scalar Constants & Plain Tuple Unpacking**: support module-level `typing.Final` scalar constants (`BANK_BASE: Final = 262`, 0 runtime `set` instructions, `-D` override-compatible) and plain parallel tuple assignment/unpacking (`a, b, c = 1, 2, 3`, `a, b = b, a`, `a, b = CONST_TUPLE`) alongside existing `ulocate`/`unpackcolor`/`ucontrol.get_block` unpacking.
+  - **Function Scoping Safety & Documentation**: add static caller/callee register-collision diagnostics along the call graph (and evaluate opt-in local register mangling / explicit `global` declarations), plus document flat-register scoping and no-tuple-return limits clearly in `docs/compiler.md`.
   - **Iteration & Control Flow**: `for x in arr` / `enumerate(arr)` (unrolled on `LocalArray`, indexed loop on `BlockArray`), hardware link iteration sugar `for b in links(blocks.duo)` (lowered to `getlink` + `sensor @type`), `def` default & keyword arguments, `@inline`, and `match`/`case` (dense integer jump table via `op add @counter`; sparse `if`/`elif` dispatch; preserving ADR-005's static-index rule for `LocalArray`).
   - **`mlog.std` Pure-DSL Standard Library**: composable `RingBuffer`, `Stack`, `Queue`, `clamp`, `lerp` built cleanly atop Bundler + `@inline` + `Struct`/`BlockArray` without bloating compiler internals.
+- **Compiler Diagnostics & CLI Ergonomics**:
+  - **Actionable Built-in Error Hints**: map unsupported Python built-ins (`int`, `round`, `pow`, `float`, `bool`, `str`) to hardware-honest mlog alternatives (`math.floor` / `op("floor", ...)` / `x // 1`, `a ** b`, etc.) before falling back to `difflib` fuzzy matching so `int(x)` never suggests `print`.
+  - **CI-Safe Clipboard Behavior**: skip auto-copy in `CI` environments (`CI=true`, `GITHUB_ACTIONS=true`) unless `--clipboard` is explicitly passed (preserving interactive default until `v1.0.0` evaluates unifying `--clipboard` as opt-in across all subcommands).
 - **Next-Gen `-O` Optimizer (`optimize=True`)**:
   - Modularize `mlog/optimizer.py` into `mlog/optimizer/` package.
-  - Add CFG-wide Dead Store / Dead Code Elimination (DCE), Copy & Constant Propagation, Branch Folding, Local Common Subexpression Elimination (CSE), and Small / Single-Site Function Inlining.
-  - Track instruction/jump savings across benchmarks in `tools/benchmark_compiler.py`.
+  - Add CFG-wide Dead Store / Dead Code Elimination (DCE), Copy & Constant Propagation (including immutable module-level scalar constants), Branch Folding, Local Common Subexpression Elimination (CSE), Small / Single-Site Function Inlining, unused `__retval_<fn>` elimination, and redundant call-argument copy elision.
+  - Track instruction/jump savings across both micro-benchmarks and large `def`-heavy real-world programs in `tools/benchmark_compiler.py`.
 - **JVM Differential Fuzzing Harness**:
   - Automated property-based AST/CFG fuzzer verifying `eval(unoptimized) == eval(optimized)` and `eval(mlog) == eval(compile(decompile(mlog)))` on the real Mindustry JVM engine.
 
 ### `v0.15.0` — Next-Gen Decompiler, Modularization Wave 2 & Multi-Processor Ecosystem
 - **Next-Gen Decompiler (Zero-Guessing Preserved)**:
+  - **Partial / Regional CFG Structuring**: isolate irreducible backward-jump SCCs into local `UnstructuredNode` regions while structuring surrounding reducible `if`/`while` regions (replacing the all-or-nothing whole-program bailout in `CFGStructurer.structure()` while strictly preserving raw jump target addresses).
   - Provable `for i in range(...)` loop recovery.
   - Jump-table / state-machine dispatch recognition with strict `UnstructuredNode` fallback whenever equivalence is unproven.
   - Expanded World Processor `v160.9` round-trip test corpus.
@@ -155,6 +163,7 @@ Every milestone in this roadmap adheres strictly to these project invariants:
 
 ### `v1.0.0` — Public API Stability & Strict SemVer
 - Freeze and certify public API contracts (`mlog.*`, `mlog.content.*`, `mlog.decompiler.*`, CLI subcommands, flags, and exit codes) under strict Semantic Versioning, including evaluating cleanup of legacy non-unit weapon/part tokens in `mlog_registry_data.UNITS` via `extract_units()`.
+- Evaluate unifying CLI clipboard defaults (opt-in `--clipboard` across `compile`, `schematic`, and `decompile`, or TTY-only without `-o`) via a dedicated ADR.
 - Evaluate and execute `src/` mirror retirement or thin compatibility shim via a dedicated ADR.
 - Certify Python `3.15` support once upstream toolchain and build backends stabilize, while maintaining automated weekly Mindustry upstream tracking (`.github/workflows/mindustry-upstream-latest.yml`).
 
