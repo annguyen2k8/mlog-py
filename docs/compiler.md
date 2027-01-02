@@ -13,7 +13,7 @@ The compiler targets a strict, strongly-typed subset of Python designed for Mind
 | **Assignments** | `x = 10`, `b = a` | `set x 10`, `set b a` |
 | **Arithmetic** | `+`, `-`, `*`, `/`, `//`, `%`, `**` | `op add`, `op sub`, `op mul`, `op div`, `op idiv`, `op emod`, `op pow` |
 | **Bitwise Operators** | `&`, `\|`, `^`, `~`, `<<`, `>>` | `op and`, `op or`, `op xor`, `op not`, `op shl`, `op shr` |
-| **Math Functions** | `min(a, b)`, `max(a, b)` | `op min dest a b`, `op max dest a b` |
+| **Math Functions** | `min(a, b)`, `max(a, b)`, `abs(x)`, `math.*` (`floor`, `ceil`, `sqrt`, `sin`, `cos`, `atan2`, `hypot`, `log`, `log10`) | `op min`, `op max`, `op abs`, `op floor`, `op len`, `op angle`, etc. |
 | **Comparisons** | `==`, `!=`, `<`, `<=`, `>`, `>=` | `op equal`, `op notEqual`, `op lessThan`, `op lessThanEq` |
 | **Boolean Logic** | `and`, `or`, `not` | Short-circuit conditional jumps |
 | **Ternary Operator** | `a if cond else b`, `select(...)` | `select dest op comp0 comp1 a b` or short-circuit jumps |
@@ -23,17 +23,19 @@ The compiler targets a strict, strongly-typed subset of Python designed for Mind
 | **Control Flow** | `if`, `elif`, `else`, `while`, `for ... in range(...)`, `break`, `continue` | Forward and backward numeric jumps |
 | **Built-in Registers** | `@counter`, `@time`, `@tick`, `@unit` | Runtime processor registers |
 | **Intrinsics** | `sensor()`, `control()`, `draw()`, `read()`, `write()`, etc. | Canonical Mindustry Logic instructions |
-| **Memory Arrays** | `arr = Array("cell1", size=10)`, `arr[i]`, `arr[i] = val`, `len(arr)` | Contiguous static allocation, `read`, `write` |
+| **Typed Arrays** | `Array(...)`, `LocalArray[T](N)`, `BlockArray[T](blk, N)`, `arr[i]`, `len(arr)` | Processor registers or `read`/`write` (+ `logic_id` encode/decode) |
 | **Augmented Assignments** | `x += 1`, `arr[i] += 5`, `x *= 2`, `flags[i] &= True` | In-place update `op add x x 1`, single-offset `read -> op -> write` |
-| **Named Constants (`IntEnum`)** | `from enum import IntEnum; class State(IntEnum): ...` | Compile-time constant substitution (zero runtime overhead) |
+| **Named Constants (`IntEnum`, `IntFlag`)** | `class State(IntEnum): ...`, `class Flags(IntFlag): A = auto()` | Compile-time constant & bitmask substitution (zero runtime overhead) |
+| **Constant Tuples (`ConstTable`)** | `ORES = (items.copper, items.lead)`, `for ore in ORES:`, `ORES[k]` | Zero-register-init unrolled loops & constant-folded indexing |
+| **Compile-Time Flags & Assertions** | `-D KEY=VAL` / `--define`, `if DEBUG: ...`, `static_assert(cond, msg)` | Compile-time constant overrides, dead-branch pruning & invariant checks |
 
 ### Explicitly Rejected Constructs
 
 Features incompatible with Mindustry's flat processor memory model are rejected during AST validation:
 
-- **Classes & Objects**: `class` (except `class MyEnum(IntEnum)` for compile-time integer constants), inheritance, methods
-- **Data Collections**: Lists (`[]`), Dictionaries (`{}`), Sets, Tuples (Dynamic collections are unsupported; use fixed-size `Array` mapped to hardware memory blocks instead)
-- **Container Iteration**: `for ... in <collection>` (only `range(...)` is supported), list comprehensions, generator expressions
+- **Classes & Objects**: `class` (except `IntEnum` and `IntFlag` subclasses for compile-time constants/bitmasks), inheritance, methods
+- **Dynamic Data Collections**: Lists (`[]`), Dictionaries (`{}`), Sets, and dynamic/mutable Tuples (use fixed-size `Array`/`LocalArray`/`BlockArray` or read-only compile-time constant tuples `ConstTable` instead)
+- **Dynamic Container Iteration**: `for ... in <dynamic collection>` (only `range(...)` and compile-time constant tuples are supported), list comprehensions, generator expressions
 - **Exceptions**: `try/except`, `raise`, `finally`
 - **Asynchronous Code**: `async def`, `await`
 
@@ -72,7 +74,7 @@ arr_bool[0] = True
       - In runtime Python emulation, reading an element returns `bool` (`True` or `False`). If memory contains a value other than `0` or `1` (e.g. from foreign processor memory corruption or raw `write`), runtime emulation strictly raises `ValueError`.
       - In compiled MLog, reading emits zero-overhead `read dest cell addr` without redundant normalization. If foreign data like `42` exists in the cell, MLog truthiness (`if arr[i]:` testing `!= 0`) evaluates to true, while exact equality (`if arr[i] == True:` testing `== 1`) evaluates to false.
   - Array indices (`arr[i]`): must always be integer slots (`0 <= i < size`) regardless of `dtype`.
-- **Static Allocator (`src/allocator.py`)**:
+- **Static Allocator (`mlog/allocator.py`)**:
   - Allocates non-overlapping contiguous slices in independent address spaces per block.
   - Slices are packed starting at offset `0`. Subsequent arrays on the same block advance the offset.
   - Enforces total allocated size $\le$ block capacity; raises compile-time errors if capacity is exceeded.
@@ -159,26 +161,38 @@ read item bank1 addr
 > - Calling `write(x, "bank1", 0)` without declaring a header `Array` will silently collide with any `Array` that starts at offset 0.
 > - The allocator only tracks and protects memory regions declared via `Array(...)`. Always declare memory regions with `Array` to ensure compile-time collision prevention and capacity bounds checking.
 
-### Unified Array Architecture (`mlog.beta`)
+### Unified & Hardware-Honest Typed Array Architecture (ADR-007)
 
-Starting in P9–P12 (formalized in [ADR-0005](adr/0005-p9-p12-hybrid-array-architecture.md)), `mlog-py` provides the Unified Array Architecture in `mlog.beta`. It unifies in-register variables and physical memory blocks under a single, ergonomic factory and generic typing hierarchy:
+Formalized in [ADR-005](adr/0005-p9-p12-hybrid-array-architecture.md) and promoted to top-level `mlog` in [ADR-007](adr/0007-hardware-honest-in-game-typed-arrays.md) (`v0.13.0`), `mlog-py` provides a unified, hardware-honest typed array architecture covering both processor registers and physical memory blocks (`mlog.beta` remains an exact backward-compatible alias):
 
 ```python
-from mlog.beta import Array, LocalArray, BlockArray
+from mlog import Array, BlockArray, Color, Item, LocalArray, Unit
+from mlog.content import items
 
 # 1. Register-backed LocalArray: Zero hardware memory cells required!
-# Elements are allocated to processor registers (coords_0, coords_1)
+# Natively stores primitives and all 10 in-game types in processor registers.
 coords = Array[float](2)
 coords[0] = 120.0
 coords[1] = 45.5
 coords[0] += 15.0
 
+squad = LocalArray[Unit](4)              # Live @unit handles (register-only)
+ore_slots = LocalArray[Item](2, default=items.copper)
+
 # 2. Hardware block-backed BlockArray: Single physical block (Cell/Bank)
-# Lowers to native O(1) read/write with dynamic loop indexing
+# Direct 64-bit IEEE-754 double storage for int/float/bool/Color/Any:
 buffer = Array[int]("bank1", 64)
 buffer.fill(0)
 for i in range(10):
     buffer[i] = i * 5
+
+palette = BlockArray[Color]("cell1", 8)  # Packed RGBA doubles directly
+
+# Automatic native 0-based logic_id encode/decode for Item/Liquid/Block/UnitType:
+saved_items = BlockArray[Item]("cell2", 16)
+saved_items[0] = items.copper            # Emits: write 0 cell2 0 (static logic_id)
+saved_items[i] = runtime_item            # Emits: sensor __tmp runtime_item @id -> write
+recovered = saved_items[i]               # Emits: read __tmp cell2 i -> lookup item recovered __tmp
 ```
 
 #### Dual Backend Model
@@ -188,14 +202,25 @@ for i in range(10):
 | **Register** | `LocalArray` | `Array(size)` or `Array[T](size)` | CPU Registers (`arr_0`, `arr_1`, ...) | No (Static constants only) | 64 | None (0 blocks) |
 | **Hardware** | `BlockArray` | `Array(block, size)` or `Array[T](block, size)` | Memory Cell (64) / Bank (512) | Yes (Mlog `read`/`write`) | Block capacity | Linked block |
 
+#### Hardware-Honest Element Types (ADR-007)
+
+Top-level `mlog` exports ten first-class in-game type tokens usable both as generic subscripts (`Array[Item](4)`) and string `dtype` (`dtype="item"`):
+
+- **Static Content Types**: `Item`, `Liquid`, `Block`, `UnitType`, `StatusEffect`, `Team`, `Weather`.
+- **Runtime Entity / Value Types**: `Building`, `Unit`, `Color` (64-bit packed RGBA double), alongside `int`, `float`, `bool`, `str`, `Any`.
+- **`LocalArray[T]`** natively supports all 15 element types with compile-time assignment, `default`, and `.fill()` type checking.
+- **`BlockArray[T]`**:
+  - Stores `int`, `float`, `bool`, `Color`, and `Any` directly via `read`/`write`.
+  - Encodes/decodes `Item`, `Liquid`, `Block`, and `UnitType` via native 0-based `logic_id` (`write <id>` for static literals, `sensor @id` + `write` for runtime variables, `read` + `lookup <cat>` on reads), rejecting content entries without a valid `logic_id` (such as `blocks.air`).
+  - Rejects non-storable live references and non-lookup content (`Unit`, `Building`, `str`, `StatusEffect`, `Team`, `Weather`) at compile time with an actionable diagnostic recommending `LocalArray[T]`.
+
 #### Key Invariants and Platform Constraints
 
 1. **Zero-Block Register Optimization**: `LocalArray` allows scripts to allocate fixed-size array structures (e.g. 2D/3D vectors, lookup tables, intermediate state buffers) with zero hardware memory blocks linked to the processor.
 2. **Static Indexing Constraint on `LocalArray`**: Because Mindustry processor registers are statically named in instruction text and cannot be computed via dynamic pointer indirection, expressions like `coords[i]` where `i` is a variable or runtime expression are rejected at compile time with `CompileError`. For dynamic variable indexing, developers must use `BlockArray`.
 3. **Capacity Constraints**: `LocalArray` size is restricted to $1 \le \text{size} \le 64$ to avoid exhausting the processor register pool. `BlockArray` capacity is strictly bound by the linked block type (64 for Memory Cell, 512 for Memory Bank).
-4. **Single Block Exclusivity**: Unlike the legacy allocator which packed multiple contiguous sub-arrays into one cell, each `BlockArray` instance in `mlog.beta` binds exclusively to a single physical memory block.
-5. **No `.block` Attribute on `LocalArray`**: Because `LocalArray` exists entirely within processor registers, accessing `.block` raises `AttributeError` at runtime and a compile-time error during compilation.
-6. **Backward Compatibility**: `from mlog import Array` retains the legacy packing behavior and remains 100% backward compatible without changes. Both legacy and beta APIs can coexist in the same project or compilation unit.
+4. **No `.block` Attribute on `LocalArray`**: Because `LocalArray` exists entirely within processor registers, accessing `.block` raises `AttributeError` at runtime and a compile-time error during compilation.
+5. **Backward Compatibility**: `from mlog import Array` preserves all existing `Array("cell1", size=10)` packing/slicing programs verbatim, and `from mlog.beta import Array, LocalArray, BlockArray` remains an exact alias (`mlog.beta.Array is mlog.Array`).
 
 ### Augmented Assignment & Single-Evaluation Semantics
 
@@ -226,7 +251,7 @@ flags[0] ^= True
 
 ### Modulo Semantics (`%`, `%=`) & Low-Level `op("mod", ...)`
 
-Following [ADR-001](adr/0001-modulo-semantics.md) targeting Mindustry v8 (`v160.7+`):
+Following [ADR-001](adr/0001-modulo-semantics.md) targeting Mindustry v8 (`v160.9` baseline):
 
 - **Python Floored Modulo (`%`, `%=`)**:
   - Lowered canonically to Mindustry v8 `op emod` (`%%` in processor UI).
@@ -281,7 +306,7 @@ first_block = lookup(LookupType.BLOCK, Vars.blockCount)
 
 #### Supported Variable Groups (37 Tokens)
 
-Audited directly from Mindustry source (`v160.7`, `GlobalVars.java`, `LAssembler.java`, `LExecutor.java`):
+Audited directly from Mindustry source (`v160.9`, `GlobalVars.java`, `LAssembler.java`, `LExecutor.java`):
 
 | Group | Members | Description | Read/Write |
 | :--- | :--- | :--- | :--- |
@@ -462,7 +487,7 @@ from mlog import draw
 # 1. Modern method syntax with IDE autocomplete
 draw.clear()                                # Emits: draw clear 0 0 0 0 0 0 (default black: r=0, g=0, b=0)
 draw.clear(0, 0, 0)                          # Emits: draw clear 0 0 0 0 0 0
-draw.clear(255, 0, 0)                        # Emits: draw clear 255 0 0 0 0 0 (RGB color; alpha is not supported in Mindustry v160.7)
+draw.clear(255, 0, 0)                        # Emits: draw clear 255 0 0 0 0 0 (RGB color; alpha is not supported in Mindustry v160.9)
 draw.color(255, 128, 0)                      # Emits: draw color 255 128 0 255 0 0 (default alpha=255)
 draw.color(255, 128, 0, a=128)               # Emits: draw color 255 128 0 128 0 0
 draw.stroke(2)                               # Emits: draw stroke 2 0 0 0 0
@@ -476,7 +501,7 @@ draw.image(50, 50, "@copper", size=32)       # Emits: draw image 50 50 @copper 3
 draw.print(10, 20, align=0)                  # Emits: draw print 10 20 0 0 0 0
 draw.translate(5, 10)                        # Emits: draw translate 5 10 0 0 0 0
 draw.scale(2, 2)                             # Emits: draw scale 2 2 0 0 0 0
-draw.rotate(45)                              # Emits: draw rotate 0 0 45 0 0 0 (Mindustry v160.7 p1 mapping)
+draw.rotate(45)                              # Emits: draw rotate 0 0 45 0 0 0 (Mindustry v160.9 p1 mapping)
 draw.reset()                                 # Emits: draw reset 0 0 0 0 0 0
 draw.flush("display1")                       # Emits: drawflush display1 (convenience method)
 
@@ -485,11 +510,11 @@ draw("clear", 0, 0, 0)
 draw("line", 0, 0, 80, 80)
 ```
 
-#### Mindustry v160.7 Draw Command Mapping Reference
+#### Mindustry v160.9 Draw Command Mapping Reference
 
 | Method | Parameters & Defaults | Emitted MLog Opcode | Notes |
 | :--- | :--- | :--- | :--- |
-| `draw.clear(r=0, g=0, b=0)` | `[r=0], [g=0], [b=0]` | `draw clear r g b 0 0 0` | Clears canvas. Operates strictly on RGB channels (0..3 args); Mindustry v160.7 `draw clear` does not have an alpha operand. |
+| `draw.clear(r=0, g=0, b=0)` | `[r=0], [g=0], [b=0]` | `draw clear r g b 0 0 0` | Clears canvas. Operates strictly on RGB channels (0..3 args); Mindustry v160.9 `draw clear` does not have an alpha operand. |
 | `draw.color(r, g, b, a=255)` | `r, g, b, [a=255]` | `draw color r g b a 0 0` | RGBA color (0..255) |
 | `draw.col(color)` | `color` | `draw col color 0 0 0 0` | Packed color number |
 | `draw.stroke(width)` | `width` | `draw stroke width 0 0 0 0` | Stroke line width |
@@ -560,7 +585,7 @@ ulocate.damaged(outX, outY, found, b)                                    # Emits
 
 ### Unit Radar with Ergonomic Defaults (`uradar`)
 
-The bound unit radar intrinsic `uradar` supports optional arguments matching upstream Mindustry v160.7 statement defaults (`target1='enemy'`, `target2='any'`, `target3='any'`, `sort='distance'`, `sort_order=1`):
+The bound unit radar intrinsic `uradar` supports optional arguments matching upstream Mindustry v160.9 statement defaults (`target1='enemy'`, `target2='any'`, `target3='any'`, `sort='distance'`, `sort_order=1`):
 
 ```python
 from mlog import uradar, RadarTarget, RadarSort
@@ -681,7 +706,7 @@ message(MessageType.ANNOUNCE, 3, "@wait")
 
 ### Building Control Callable Namespace Object (`control.<method>`)
 
-Mindustry v160.7 exposes exactly five building-control modes from `LAccess`: `enabled`, `shoot`, `shootp`, `config`, and `color`. The `control` symbol is both directly callable (legacy generic form) and an object with typed methods. Each method injects the trailing dummy operands required by the six-operand `control` instruction:
+Mindustry v160.9 exposes exactly five building-control modes from `LAccess`: `enabled`, `shoot`, `shootp`, `config`, and `color`. The `control` symbol is both directly callable (legacy generic form) and an object with typed methods. Each method injects the trailing dummy operands required by the six-operand `control` instruction:
 
 ```python
 from mlog import control, Items, packcolor, raw
@@ -703,7 +728,7 @@ control("enabled", reactor1, 1)             # Emits: control enabled reactor1 1 
 control("shootp", turret1, "@unit", 1)      # Emits: control shootp turret1 @unit 1 0 0
 ```
 
-#### Mindustry v160.7 Control Mode Mapping Reference
+#### Mindustry v160.9 Control Mode Mapping Reference
 
 | Method | Arguments | Emitted MLog | Engine Semantics |
 | :--- | :--- | :--- | :--- |
@@ -721,7 +746,7 @@ control("shootp", turret1, "@unit", 1)      # Emits: control shootp turret1 @uni
 
 ### Operation Callable Namespace Object (`op.<method>`)
 
-The compiler implements a **Callable Namespace Object** pattern for Mindustry operations (`op`). The `op` symbol is both callable as a legacy function (supporting all 45 Mindustry v160.7 logic operations) and equipped with methods corresponding to 42 operations (excluding Python keywords `not`, `and`, `or` which remain fully supported via legacy `op(...)` and Python infix operators):
+The compiler implements a **Callable Namespace Object** pattern for Mindustry operations (`op`). The `op` symbol is both callable as a legacy function (supporting all 45 Mindustry v160.9 logic operations) and equipped with methods corresponding to 42 operations (excluding Python keywords `not`, `and`, `or` which remain fully supported via legacy `op(...)` and Python infix operators):
 
 ```python
 from mlog import op
@@ -817,10 +842,70 @@ if state == State.MINING:
   - Explicit integer values (`IDLE = 0`, `ERROR = -1`).
   - Static compile-time constant expressions (`NEXT = BASE + 1`, bitwise flags `FLAG_A = 1 << 0`).
 - **Validation & Safety Invariants**:
-  - Only `IntEnum` subclasses are permitted; general classes, `enum.Enum`, `Flag`, `StrEnum`, or custom methods/attributes are strictly rejected at compile time.
+  - `IntEnum` and `IntFlag` subclasses are permitted; general classes, `enum.Enum`, `Flag`, `StrEnum`, or custom methods/attributes are strictly rejected at compile time.
   - Member values must evaluate statically to integers (floats, strings, or dynamic expressions are rejected).
   - Undefined member references (e.g. `State.UNKNOWN`) trigger compile-time `CompileError`.
   - Duplicate member names within the same enum raise compile-time validation errors.
+
+### Bitmask Flags (`enum.IntFlag` & `auto()`)
+
+Compile-time bitmask flags are supported via `from enum import IntFlag, auto`:
+
+```python
+from enum import IntFlag, auto
+
+class Mode(IntFlag):
+    NONE = 0
+    MINE = auto()      # 1
+    HAUL = auto()      # 2
+    DEFEND = auto()    # 4
+    ACTIVE = MINE | HAUL
+
+mode = Mode.ACTIVE
+if mode & Mode.MINE:
+    print("Mining enabled")
+```
+
+- `auto()` assigns sequential powers of two (`1, 2, 4, 8, ...`).
+- Bitwise composition (`|`, `&`, `^`, `~`) on `IntFlag` constants folds at compile time with zero runtime overhead, while plain integer `~x` preserves native `op not` lowering.
+
+### Compile-Time Constant Tuples (`ConstTable`)
+
+Read-only module or local tuples of compile-time constants (`int`, `float`, `bool`, `str`, `IntEnum`/`IntFlag`, `mlog.content.*` tokens) act as zero-overhead constant tables:
+
+```python
+from mlog import sensor
+from mlog.content import items
+
+ORES = (items.copper, items.lead, items.titanium)
+first = ORES[0]        # Constant-folded (0 extra instructions)
+count = len(ORES)      # Constant-folded to 3
+
+for ore in ORES:       # Unrolled at compile time (supports break/continue/else)
+    amt = sensor("core1", ore)
+```
+
+### Python Math Built-ins (`abs` & `math.*`)
+
+Built-in `abs(x)` and a verified `math.*` subset (`floor`, `ceil`, `sqrt`, `sin`, `cos`, `atan2`, `hypot`, `log` 1/2-arg, `log10`, plus constants `math.pi`, `math.e`, `math.tau`) lower directly to native Mindustry `op` instructions (`op abs`, `op floor`, `op ceil`, `op sqrt`, `op sin`, `op cos`, `op angle`, `op len`, `op log`, `op log10`):
+
+> [!NOTE]
+> Mindustry's native `op sin`, `op cos`, and `op angle` operate in **degrees** (`[0, 360)`), not radians.
+
+### Compile-Time Flags (`-D` / `--define`) & `static_assert`
+
+Compile-time constants can be overridden from the CLI (`-D KEY=VAL` / `--define KEY=VAL`) or `compile_py(..., defines={"DEBUG": False})`. When a top-level constant is overridden, dead `if`/`elif`/`else` branches are pruned cleanly with `0` emitted instructions, and `static_assert(cond[, msg])` enforces compile-time invariants with zero runtime cost:
+
+```python
+from mlog import static_assert
+
+DEBUG = False
+LIMIT = 16
+static_assert(LIMIT > 0, "limit must be positive")
+
+if DEBUG:
+    print("debug trace")  # Pruned completely when DEBUG is False
+```
 
 ---
 
@@ -839,26 +924,26 @@ Python Source (.py)
  [compiler.py]        AST Lowering to Symbolic IR & Temporary Variable Generation
        │
        ▼
- [optimizer.py]       PassThrough Optimization Interface
+ [optimizer.py]       Opt-In IR Optimizer (-O / optimize=True; default False)
        │
        ▼
  [emitter.py]         Two-Pass Address Resolution (Labels -> Numeric Line Targets)
        │
        ▼
- [validator.py]       Static Grammar & Processor Limits Validation
+ [validator.py]       Static Grammar, 64-Byte Link Names & Processor Limits
        │
        ▼
- [Mindustry Harness]  Live Mindustry Engine Assembly (LParser & LAssembler)
+ [Mindustry Harness]  Live Mindustry v160.9 Engine Assembly (LParser & LAssembler)
        │
        ▼
 Vanilla MLog (.mlog)
 ```
 
-### Pass 1: AST Parsing & Whitelisting (`src/parser.py`)
+### Pass 1: AST Parsing & Whitelisting (`mlog/parser.py`)
 
 Validates that every AST node belongs to the supported subset. Reports syntax errors with precise source coordinates (`filename:line:col`).
 
-### Pass 2: Compile-Time Constant Folding & Symbolic IR Lowering (`src/compiler.py`)
+### Pass 2: Compile-Time Constant Folding & Symbolic IR Lowering (`mlog/compiler.py`, `mlog/_compiler_*.py`)
 
 #### Compile-Time Constant Folding (`ConstantFolder`)
 
@@ -896,24 +981,25 @@ Lowers AST statements and expressions into symbolic IR nodes (`IRLabel`, `IRSet`
   - `a or b`: if `a` is true, jumps immediately to then-branch without evaluating `b`.
 - **Loop Scoping**: Maintains loop context stacks so `break` and `continue` jump accurately to the loop's exit label and latch label respectively.
 
-### Pass 3: Optimization Pass (`src/optimizer.py`)
+### Pass 3: Opt-In Optimization Pass (`mlog/optimizer.py`)
 
-The `PassThroughOptimizer` verifies IR integrity and preserves instruction sequencing and register assignments.
+By default (`optimize=False`), `PassThroughOptimizer` preserves exact instruction ordering and register assignments. When opted in via `optimize=True` (`-O`), `IROptimizerPipeline` runs safe IR passes (`SelfCopyEliminationPass`, `SingleUseTempPropagationPass`, `JumpThreadingPass`, `FallthroughJumpEliminationPass`, `UnreachableCodeEliminationPass`, and bitset-backed `TempRegisterReusePass`).
 
-### Pass 4: Two-Pass Address Resolution (`src/emitter.py`)
+### Pass 4: Two-Pass Address Resolution (`mlog/emitter.py`)
 
 MLog jump instructions require 0-indexed numeric line numbers, whereas labels occupy 0 slots in the final output:
 
 1. **Pass 1 (Label Table Construction)**: Scans all IR nodes. When encountering an `IRLabel`, records its symbolic name mapped to the current instruction index without incrementing the instruction pointer.
 2. **Pass 2 (Address Substitution)**: Iterates over non-label instructions. Replaces all symbolic jump targets with their resolved integer line targets.
 
-### Pass 5: Static Validation (`src/validator.py`)
+### Pass 5: Static Validation (`mlog/validator.py`)
 
-Validates the emitted MLog against vanilla Mindustry processor constraints:
+Validates the emitted MLog against vanilla Mindustry `v160.9` processor constraints:
 
-- Maximum 1000 instructions per processor.
+- Maximum 1,000 instructions per processor.
 - Maximum 500 jump instructions per processor.
 - Maximum 16 arguments/tokens per instruction.
+- Non-fatal warning when hardware link names exceed Mindustry's 64-byte UTF-8 LogicBlock binary limit.
 - Opcode and argument validity checks.
 
 ---
@@ -944,8 +1030,28 @@ mlog-py compile input.py --comments-to-print
 # Reject 'def' definitions and 'return' statements (functions are allowed by default)
 mlog-py compile input.py --no-functions
 
+# Compile with opt-in IR optimizer, resource stats, and compile-time defines
+mlog compile input.py -O --stats -D DEBUG=False
+
+# Show rich caret source snippets on compile errors or watch for edits
+mlog compile input.py --show-source
+mlog compile input.py -o output.mlog --watch
+
+# Export directly to a Mindustry .msch schematic
+mlog compile input.py --msch -o out.msch --processor logic-processor
+
 # Validate with official Mindustry engine (requires Java)
-mlog-py compile input.py --mindustry
+mlog compile input.py --mindustry
+
+# Unified project check (compilation, content validation, budgets, SARIF 2.1.0)
+mlog check src/ --strict --cache --format sarif
+
+# Execute on the real Mindustry v160.9 JVM engine with variable watch/trace
+mlog run input.py --ticks 20 --watch-vars x,y --dump-vars
+
+# Build .msch or clipboard-ready Base64 schematic from .py or .mlog
+mlog schematic input.py -o processor.msch
+mlog schematic input.py --base64 --clipboard
 ```
 
 User-defined functions are enabled by default so that every program in the documented

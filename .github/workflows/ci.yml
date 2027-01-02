@@ -42,7 +42,9 @@ jobs:
         run: isort --check-only .
 
       - name: Run mypy typecheck
-        run: mypy mlog
+        run: |
+          mypy mlog
+          mypy mlog/arrays.pyi mlog/beta/__init__.pyi mlog/decompiler/__init__.pyi
 
   test-matrix:
     name: Python ${{ matrix.python-version }} (${{ matrix.os }})

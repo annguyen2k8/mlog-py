@@ -50,6 +50,7 @@ target-version = "py311"
 line-length = 88
 # Exclude only the 7 auto-generated typing stubs (SSOT: python -m mlog.metadata)
 # and the single UTF-16 LE decompiler fixture. Hand-maintained stubs remain checked:
+# mlog/arrays.pyi, src/arrays.pyi,
 # mlog/beta/__init__.pyi, src/beta/__init__.pyi,
 # mlog/decompiler/__init__.pyi, src/decompiler/__init__.pyi.
 extend-exclude = [
@@ -113,3 +114,7 @@ extend_skip = [
     "src/content/__init__.pyi",
     "tests/fixtures/3-7segments.py",
 ]
+
+[tool.mypy]
+python_version = "3.11"
+pretty = false

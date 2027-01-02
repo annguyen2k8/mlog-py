@@ -29,10 +29,11 @@ Every agent working on this codebase must adhere strictly to these 7
 non-negotiable rules:
 
 1. **Read Existing Architecture First**: Always inspect the relevant passes
-   in `docs/` and `src/` before proposing or implementing changes.
+   in `docs/` and `mlog/` before proposing or implementing changes.
 2. **Leverage SSOT Metadata**: All property validation, opcode signatures,
-   and typing stems from `src/metadata.py` and `src/mlog_registry.py`. Never
-   invent or hardcode custom token maps.
+   and typing stems from `mlog/metadata.py` and `mlog/mlog_registry.py`. Never
+   invent or hardcode custom token maps. Keep `src/` synchronized via
+   `python tools/sync_src_mirror.py --write`.
 3. **Uphold the Zero Guessing Principle**: Never synthesize high-level
    constructs (loops, expressions, OOP) without mathematical proof
    (dominance frontiers, single-use Use-Def chains).
@@ -58,25 +59,37 @@ mlog-py/
 ├── SKILL.md                 # Single authoritative agent skill manual
 ├── README.md                # User-facing overview, quick-start, workflows
 ├── compiler.py              # CLI entry point for compiler
-├── mlog/                    # Primary Python package (compiler, optimizer, decompiler, content)
-├── mlog.pyi                 # Top-level IDE typing stub
-├── docs/                    # Detailed technical specifications
+├── mlog/                    # Primary Python package (canonical source of truth)
+│   ├── __init__.py          # Public API exports & CLI (compile, decompile, check, run, schematic)
+│   ├── metadata.py          # Single Source of Truth (SSOT) & .pyi stub generator
+│   ├── parser.py            # AST whitelist validation & intrinsic parsing
+│   ├── compiler.py          # AST -> IR lowering (+ _compiler_*.py helper modules)
+│   ├── arrays.py            # Hardware-honest typed arrays & in-game type tokens (ADR-007)
+│   ├── optimizer.py         # Opt-in IR optimizer (-O / optimize=True; default False)
+│   ├── emitter.py           # Two-pass address resolution
+│   ├── validator.py         # Static grammar, 64-byte link names & processor limits
+│   ├── content/             # Extracted Mindustry v160.9 content registry
+│   ├── content_*.py         # Static analyzer, validator, dataflow (_content_dataflow_*.py), cache
+│   ├── checker.py           # Unified mlog check (budgets, cache, text/JSON/SARIF 2.1.0)
+│   ├── runner.py            # Real Mindustry JVM mlog run execution & trace CLI
+│   ├── schematic.py         # Pure-Python .msch & Base64 SchematicBuilder/exporter
+│   └── decompiler/          # Decompiler subsystem (Phases 1–5, _structurer_*.py)
+├── mlog.pyi                 # Top-level generated IDE typing stub
+├── docs/                    # Detailed technical specifications & ADRs
 │   ├── architecture.md      # Unified system architecture
-│   ├── compiler.md          # Python-to-MLog compiler pipeline
+│   ├── compiler.md          # Python-to-MLog compiler pipeline & DSL reference
 │   ├── decompiler.md        # MLog-to-Python decompiler pipeline
 │   ├── source-mapping.md    # Provenance tracking and SourceMap JSON
-│   └── semantic-arguments.md# Semantic role recovery & device quoting
+│   ├── semantic-arguments.md# Semantic role recovery & device quoting
+│   └── adr/                 # Durable Architecture Decision Records (ADR-001+)
 ├── examples/                # Real, compilable and decompilable examples
 │   ├── compiler/            # Python DSL -> MLog examples
 │   └── decompiler/          # MLog -> Python DSL examples
-├── src/                     # Byte-identical mirror of mlog/ (verified by test_mirror_parity.py)
-│   ├── metadata.py          # Single Source of Truth (SSOT)
-│   ├── compiler.py          # AST -> IR lowering (+ _compiler_*.py helper modules)
-│   ├── optimizer.py         # Opt-in IR optimizer (-O / optimize=True)
-│   ├── emitter.py           # Two-pass address resolution
-│   ├── validator.py         # Static grammar & processor limits
-│   └── decompiler/          # Decompiler subsystem (Phases 1–5)
-└── tests/                   # Comprehensive test suite (2,350+ tests)
+├── tools/                   # Mirror sync, benchmarks, CI hygiene & JVM harness
+│   ├── sync_src_mirror.py   # Automated mlog/ -> src/ mirror sync & parity gate
+│   └── harness/             # MindustryHarness.java (live Mindustry v160.9 engine)
+├── src/                     # Automated byte-identical mirror of mlog/ (never hand-edit)
+└── tests/                   # Comprehensive test suite (2,430+ tests: --fast + --jvm)
     └── corpus/              # 32-case real-world corpus
 ```
 
@@ -160,26 +173,41 @@ The Python DSL is strongly typed and checked against Mindustry's engine classes:
 ## 4. Compiler Pipeline (Python → MLog)
 
 $$
-\text{Python AST} \xrightarrow{\text{parser.py}} \text{Symbolic IR}
-\xrightarrow{\text{compiler.py}} \text{PassThrough}
+\text{Python AST} \xrightarrow{\text{parser.py}} \text{Validated AST}
+\xrightarrow{\text{compiler.py}} \text{Symbolic IR}
+\xrightarrow{\text{optimizer.py (opt-in -O)}} \text{IR}
 \xrightarrow{\text{emitter.py}} \text{Two-Pass Resolution}
 \xrightarrow{\text{validator.py}} \text{Vanilla MLog}
 $$
 
-1. **AST Whitelist (`parser.py`)**: Whitelists supported AST nodes (including
-   `for ... in range(...)`). Rejects unsupported features (`class`, `list`,
-   `dict`, non-range iterators) with source locations.
-2. **IR Lowering (`compiler.py`)**: Generates symbolic nodes (`IRLabel`,
-   `IRSet`, `IROp`, `IRJump`, `IRRaw`) with compiler temporaries (`__tmp0`).
-   Implements short-circuit evaluation for `and`, `or`, `not`.
-3. **Two-Pass Resolution (`emitter.py`)**:
+1. **AST Whitelist (`mlog/parser.py`)**: Whitelists supported AST nodes
+   (including `for ... in range(...)`, `IntEnum`/`IntFlag`, compile-time
+   constant tuples `ConstTable`, `abs`/`math.*`, and `static_assert`). Rejects
+   unsupported features (`class`, `list`, `dict`, dynamic iterators) with
+   source locations.
+2. **IR Lowering (`mlog/compiler.py`, `mlog/_compiler_*.py`)**: Runs
+   compile-time constant folding, `-D`/`--define` overrides with dead-branch
+   pruning, and hardware-honest typed arrays (`LocalArray`/`BlockArray`,
+   ADR-007). Generates symbolic nodes (`IRLabel`, `IRSet`, `IROp`, `IRJump`,
+   `IRRaw`) with temporaries (`__tmp0`), short-circuit boolean logic, and
+   chained comparisons.
+3. **Opt-In Optimization (`mlog/optimizer.py`)**: Defaults to `optimize=False`
+   (pass-through). Under `optimize=True` (`-O`), applies safe IR passes
+   (`SelfCopy`, `SingleUseTemp`, `JumpThreading`, `FallthroughJump`,
+   `UnreachableCode`, and bitset `TempRegisterReuse`).
+4. **Two-Pass Resolution (`mlog/emitter.py`)**:
    - Pass 1: Maps labels to instruction addresses (labels occupy 0 slots).
    - Pass 2: Replaces symbolic labels with 0-indexed numeric line targets.
-4. **Limits Validation (`validator.py`)**: Enforces $\le 1000$ instructions,
-   $\le 500$ jumps, $\le 16$ tokens.
-5. **Java Engine Harness**: Verifies against Mindustry's live `LParser` and
-   `LAssembler`.
-6. **Function Support Flag**: `def` / `return` are gated by `allow_functions`.
+5. **Limits Validation (`mlog/validator.py`)**: Enforces $\le 1000$ instructions,
+   $\le 500$ jumps, $\le 16$ tokens, and warns on $> 64$-byte UTF-8 link names.
+6. **Java Engine Harness (`mlog/mindustry_validator.py`)**: Verifies against
+   Mindustry `v160.9`'s live `LParser`, `LAssembler`, `LExecutor`, and
+   `Schematics`.
+7. **Ecosystem CLIs (`mlog/checker.py`, `mlog/runner.py`, `mlog/schematic.py`)**:
+   Provides `mlog check` (text/JSON/SARIF 2.1.0 + budgets), `mlog run` (real
+   JVM execution & traces), and `mlog schematic` / `mlog compile --msch`
+   (pure-Python `.msch` & Base64 schematic exporter).
+8. **Function Support Flag**: `def` / `return` are gated by `allow_functions`.
    `compile_py()` defaults to `False` (strict subset for API callers); the
    `mlog-py compile` CLI enables it by default so every documented example compiles,
    and exposes `--no-functions` to opt back out.
@@ -257,7 +285,7 @@ Python DSL Source (.py) / SourceMap (.json)
 
 ### 4. Semantic Argument Recovery
 
-Classifies tokens into 6 distinct semantic roles using `src/metadata.py`:
+Classifies tokens into 6 distinct semantic roles using `mlog/metadata.py`:
 
 1. *Program Variables*: `x`, `val`, `total` $\to$ unquoted identifiers.
 2. *Named Hardware Links*: `"cell1"`, `"display1"`, `"message1"`,
@@ -295,7 +323,7 @@ The framework provides guaranteed round-trip verification across three flows:
 
 ## 7. Testing Requirements & Corpus Structure
 
-- **Test Suite**: 2,350+ automated tests in `tests/test_*.py` (`--fast` pure-Python + `--jvm` Mindustry engine tiers).
+- **Test Suite**: 2,430+ automated tests in `tests/test_*.py` (`--fast` pure-Python + `--jvm` Mindustry `v160.9` engine tiers).
 - **Hardening Corpus (`tests/corpus/`)**: 32 real-world programs across 6
   categories:
   - `handwritten/`: Real game controller scripts (turrets, mining drones,
@@ -324,7 +352,7 @@ The framework provides guaranteed round-trip verification across three flows:
 2. **Temporary Scope**: Temporaries read multiple times, or ordered around
    side-effecting operations (e.g. `read` feeding `write`), are not inlined.
    They are preserved as explicit assignments under a renamed valid DSL
-   identifier (`tmp_val_N`) by `src/decompiler/naming.py`, so the output stays
+   identifier (`tmp_val_N`) by `mlog/decompiler/naming.py`, so the output stays
    recompilable; the recompiled MLog then carries an extra explicit `set`.
 3. **Flat Memory Model**: Mindustry has no heap or object system;
    object-oriented constructs, classes, and Python collections (`list`,

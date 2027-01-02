@@ -8,7 +8,6 @@ terminal instructions), and establishes directed control-flow edges.
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Optional
 
 from .instruction import MlogInstruction
 from .parser import parse_mlog
@@ -92,7 +91,7 @@ class BasicBlock:
         return last.jump_target if (last and last.is_jump) else None
 
     @property
-    def fallthrough_block(self) -> Optional["BasicBlock"]:
+    def fallthrough_block(self) -> "BasicBlock | None":
         """Successor block reached via fallthrough (condition false or normal sequence)."""
         for edge in self.outgoing_edges:
             if edge.edge_type == EdgeType.FALLTHROUGH:
@@ -100,7 +99,7 @@ class BasicBlock:
         return None
 
     @property
-    def jump_target_block(self) -> Optional["BasicBlock"]:
+    def jump_target_block(self) -> "BasicBlock | None":
         """Successor block reached via jump branch (conditional true or unconditional)."""
         for edge in self.outgoing_edges:
             if edge.edge_type in (EdgeType.COND_JUMP_TRUE, EdgeType.UNCOND_JUMP):
